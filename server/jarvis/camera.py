@@ -1,4 +1,5 @@
-"""Jarvis's eyes until the helmet has its own camera: the computer's webcam (or a test image).
+"""Jarvis's eyes: the camera on the helmet (the crown turret's, through the camera_snap command)
+when the helmet offers one, otherwise the computer's webcam (or a test image).
 
 A frame is taken only when Jarvis calls the `look` tool. By default the camera is opened for
 that one frame and released again, so the camera light is on for about a second per look and
@@ -7,6 +8,8 @@ never while idle. Nothing is saved unless vision.save_last is on.
 macOS asks once whether the app that started the server (Terminal) may use the camera.
 """
 import asyncio
+import base64
+import binascii
 import io
 import logging
 import threading
@@ -35,6 +38,36 @@ def test_picture():
 
 class CameraError(RuntimeError):
     pass
+
+
+class HelmetCamera:
+    """A camera on the helmet itself (the crown turret's). Jarvis asks for one frame with the
+    camera_snap command; the helmet answers {"jpg": base64, "w", "h"} in the ack."""
+
+    MAX_BYTES = 2 * 1024 * 1024
+
+    def __init__(self, sess):
+        self.sess = sess
+
+    async def capture(self):
+        r = await self.sess.call("camera_snap", {}, timeout=4.0)
+        if not r.get("ok"):
+            raise CameraError(r.get("error") or "the helmet camera gave no picture")
+        res = r.get("result") if isinstance(r.get("result"), dict) else {}
+        data = res.get("jpg")
+        if not isinstance(data, str) or len(data) > self.MAX_BYTES * 4 // 3 + 4:
+            raise CameraError("the helmet camera sent no usable picture")
+        try:
+            jpg = base64.b64decode(data, validate=True)
+        except (binascii.Error, ValueError):
+            raise CameraError("the helmet camera sent a damaged picture") from None
+        if not jpg.startswith(b"\xff\xd8"):
+            raise CameraError("the helmet camera did not send a JPEG")
+        try:
+            size = (int(res.get("w") or 0), int(res.get("h") or 0))
+        except (TypeError, ValueError):
+            size = (0, 0)
+        return jpg, size
 
 
 class Camera:

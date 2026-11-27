@@ -7,6 +7,8 @@
 Audio: played directly when sounddevice is installed; otherwise saved to sim_out/ and played with afplay.
 """
 import argparse
+import base64
+import io
 import asyncio
 import json
 import shutil
@@ -95,7 +97,7 @@ class Player:
 class Helmet:
     def __init__(self, a):
         self.a = a
-        self.caps = ["visor", "face", "battery"] + (["turret"] if a.turret else [])
+        self.caps = ["visor", "face", "battery"] + (["turret"] if a.turret else []) + (["camera"] if a.camera else [])
         self.state = {"battery": 87, "visor": "open", "turret": {"yaw": 0, "pitch": 0} if a.turret else None}
         self.player = Player(enabled=not a.mute)
         self.ws = None
@@ -139,6 +141,13 @@ class Helmet:
         if name == "turret_home" and self.state["turret"] is not None:
             self.state["turret"] = {"yaw": 0, "pitch": 0}
             return await self.send(P.ACK, id=cid, ok=True, result=self.state["turret"])
+        if name == "camera_snap" and self.a.camera:
+            from PIL import Image
+            img = Image.open(self.a.camera).convert("RGB")
+            buf = io.BytesIO()
+            img.save(buf, "JPEG", quality=85)
+            return await self.send(P.ACK, id=cid, ok=True, result={
+                "jpg": base64.b64encode(buf.getvalue()).decode(), "w": img.width, "h": img.height})
         await self.send(P.ACK, id=cid, ok=False, error=f"unsupported: {name}")
 
     async def login(self, node="sim-helmet"):
@@ -277,6 +286,7 @@ def args(argv=None):
     ap.add_argument("--wav")
     ap.add_argument("--fast", action="store_true", help="send the recording faster than real time")
     ap.add_argument("--turret", action="store_true", help="pretend a turret is installed")
+    ap.add_argument("--camera", help="pretend the helmet has a camera; answer camera_snap with this picture")
     ap.add_argument("--block-visor", action="store_true", help="pretend the visor is blocked")
     ap.add_argument("--mute", action="store_true", help="do not play audio")
     ap.add_argument("--timeout", type=float, default=90)

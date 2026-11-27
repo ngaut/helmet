@@ -2,6 +2,7 @@
     python tests/test_e2e.py
 (Conversation content is Mandarin on purpose.)"""
 import asyncio
+import base64
 import copy
 import json
 import math
@@ -640,6 +641,50 @@ async def e2e():
     check("camera failure: no vision call; the LLM explains the error",
           not m.get("fast_path") and len(fake["llm_requests"]) - n0 == 2 and "camera" in m["reply"],
           (m.get("reply"), len(fake["llm_requests"]) - n0))
+
+    print("helmet camera (the crown turret's): preferred over the webcam")
+    green = Path("/tmp/jarvis_test_green.png")
+    Image.new("RGB", (640, 480), (30, 200, 60)).save(green)
+    n0, v0 = len(fake["llm_requests"]), len(fake["vision_requests"])
+    h = await sim("--text", "What do you see?", "--turret", "--camera", str(green)).run()
+    m = h.metrics[-1]
+    sysmsg = fake["llm_requests"][n0]["messages"][0]["content"]
+    check("eyes from the helmet: camera_snap answered, its picture reaches the model",
+          ("camera_snap", {}) in h.cmds and "green card" in m["reply"] and len(fake["vision_requests"]) - v0 == 1,
+          (h.cmds, m.get("reply")))
+    check("the prompt describes the turret camera, not the webcam",
+          "crown turret" in sysmsg and "it sees where the turret points" in sysmsg and "webcam" not in sysmsg,
+          sysmsg[-300:])
+    h = await sim("--text", "Describe the room for me.", "--turret", "--camera", str(green)).run()
+    m = h.metrics[-1]
+    check("look through the helmet camera", m.get("fast_path") == "look" and "green card" in m["reply"]
+          and ("camera_snap", {}) in h.cmds, (m.get("fast_path"), m.get("reply"), h.cmds))
+    bad = Path("/tmp/jarvis_test_bad.txt")
+    bad.write_text("not a picture")
+    from jarvis.camera import HelmetCamera, CameraError
+
+    class FakeSess:
+        def __init__(self, res):
+            self.res = res
+
+        async def call(self, name, args, timeout=6.0):
+            return self.res
+    errs = []
+    for res in ({"ok": False, "error": "lens covered"}, {"ok": True, "result": {"jpg": "@@@"}},
+                {"ok": True, "result": {"jpg": base64.b64encode(b"GIF89a....").decode()}},
+                {"ok": True, "result": "x"}):
+        try:
+            await HelmetCamera(FakeSess(res)).capture()
+        except CameraError as e:
+            errs.append(str(e))
+    check("helmet camera: errors, damaged and non-JPEG pictures are refused", len(errs) == 4, errs)
+    saved_vision = ctx.pop("vision")
+    n0 = len(fake["llm_requests"])
+    await sim("--text", "你好", "--camera", str(green)).run()
+    req = fake["llm_requests"][n0]
+    check("a helmet camera without a vision model: no look tool",
+          "look" not in [t["function"]["name"] for t in req.get("tools", [])])
+    ctx["vision"] = saved_vision
 
     ctx.pop("server_caps")
     n0 = len(fake["llm_requests"])

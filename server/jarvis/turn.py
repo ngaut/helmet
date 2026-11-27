@@ -71,9 +71,32 @@ def quick_ack(text, calls):
 PART_NAMES = {"visor": "a visor that opens and closes", "face": "face displays on the ear badges",
               "battery": "a battery", "turret": "a crown turret (laser disabled)",
               "camera": "a camera (for now the home computer's webcam, so you only see what is in front of that computer)"}
+HELMET_CAMERA = ("a camera on the crown turret: it sees where the turret points, so turn the turret "
+                 "first (turret_aim) to look elsewhere")
+CAMERA_WHERE = {False: "For now it is the webcam of the home computer.",
+                True: "It is the camera on the helmet's crown turret; it sees where the turret points."}
+
+
+def effective_caps(sess, ctx):
+    """What Jarvis may use for this helmet: its own caps and the server's (the webcam). A camera
+    is only offered when a vision model is configured to look through it."""
+    caps = set(sess.caps) | set(ctx.get("server_caps") or ())
+    if not ctx.get("vision"):
+        caps.discard("camera")
+    return caps
+
+
+def camera_for(sess, ctx):
+    """The helmet's own camera when it has one, else the server's webcam; None without vision."""
+    if not ctx.get("vision"):
+        return None
+    if "camera" in sess.caps:
+        from .camera import HelmetCamera
+        return HelmetCamera(sess)
+    return ctx.get("camera") if "camera" in (ctx.get("server_caps") or ()) else None
 
 VISION_PROMPT = """You are {name}, the voice assistant of a smart helmet, modelled on JARVIS from Iron Man: composed, understated, matter-of-fact.
-You are looking through a camera. For now it is the webcam of the home computer.
+You are looking through a camera. {where}
 - Answer the user's question from the picture. Everything you say is read aloud: 1 to 3 short sentences in plain spoken phrasing, no lists, Markdown, emoji, dashes or brackets. Mention what matters for the question, not every detail.
 - Reply in the language the user spoke in.
 - Only describe what you can actually see. If the picture is too dark, blurry or does not show what was asked, say so.
@@ -150,10 +173,11 @@ def pick_thought(llm_cfg, text):
     return llm_cfg.get("thought") or ""
 
 
-def system_prompt(cfg, caps):
+def system_prompt(cfg, caps, helmet_camera=False):
     if cfg["jarvis"]["system_prompt"]:
         return cfg["jarvis"]["system_prompt"]
-    parts = ", ".join(PART_NAMES[c] for c in sorted(caps) if c in PART_NAMES) or "no controllable parts"
+    names = dict(PART_NAMES, camera=HELMET_CAMERA) if helmet_camera else PART_NAMES
+    parts = ", ".join(names[c] for c in sorted(caps) if c in names) or "no controllable parts"
     return SYSTEM_PROMPT.format(name=cfg["jarvis"]["name"], parts=parts)
 
 
@@ -183,7 +207,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
         if not text:
             return
         m["transcript"] = text
-        cam = ctx.get("camera") if "camera" in (ctx.get("server_caps") or ()) else None
+        cam = camera_for(sess, ctx)
         if eyes and not wants_eyes(text):
             eyes.cancel()                                    # the partial guess was wrong
             eyes = None
@@ -217,8 +241,8 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
             for s in splitter.feed(piece):
                 say(s)
 
-        caps = set(sess.caps) | set(ctx.get("server_caps") or ())
-        system = system_prompt(cfg, caps)
+        caps = effective_caps(sess, ctx)
+        system = system_prompt(cfg, caps, "camera" in sess.caps)
         # The status note is kept in the history too, so that every prompt extends the previous one
         # exactly: Splash reuses its cached prompt state only for a strict prefix.
         # A spoken turn uses the note prewarm made when the wearer started talking, so the prompt
@@ -478,7 +502,7 @@ def _context(history, n=6):
 
 async def look(ctx, sess, text, arguments, on_text, m):
     """The look tool: grab a frame, ask the vision model, stream its answer straight to speech."""
-    cam, vision, cfg = ctx.get("camera"), ctx.get("vision"), ctx["cfg"]
+    cam, vision, cfg = camera_for(sess, ctx), ctx.get("vision"), ctx["cfg"]
     info = m.setdefault("look", {})
     if not cam or not vision:
         return {"ok": False, "error": "no camera is configured"}
@@ -495,7 +519,7 @@ async def look(ctx, sess, text, arguments, on_text, m):
         return {"ok": False, "error": f"camera: {e}"}
     info.update(capture_ms=round((time.monotonic() - t0) * 1000), size=list(size), kb=len(jpg) // 1024)
     url = "data:image/jpeg;base64," + base64.b64encode(jpg).decode()
-    messages = [{"role": "system", "content": VISION_PROMPT.format(name=cfg["jarvis"]["name"])}] \
+    messages = [{"role": "system", "content": VISION_PROMPT.format(name=cfg["jarvis"]["name"], where=CAMERA_WHERE["camera" in sess.caps])}] \
         + _context(sess.history) + [{"role": "user", "content": [
             {"type": "text", "text": f'The user said: "{text}"\nWhat to look for: {question}'},
             {"type": "image_url", "image_url": {"url": url}}]}]
@@ -539,7 +563,7 @@ def prewarm(sess, ctx, frame=None, for_turn=False, delay=0.0):
     cfg = ctx["cfg"]
     if not cfg["llm"].get("prewarm", True) or not ctx.get("llm"):
         return None
-    caps = set(sess.caps) | set(ctx.get("server_caps") or ())
+    caps = effective_caps(sess, ctx)
     if frame is not None and getattr(sess, "turn_status", None):
         status_text = sess.turn_status
     else:
@@ -552,7 +576,7 @@ def prewarm(sess, ctx, frame=None, for_turn=False, delay=0.0):
     if sess.prewarmed == key:
         return None
     sess.prewarmed = key
-    messages = [{"role": "system", "content": system_prompt(cfg, caps)}] + sess.history + [status]
+    messages = [{"role": "system", "content": system_prompt(cfg, caps, "camera" in sess.caps)}] + sess.history + [status]
     if frame is not None:
         messages.append(eyes_message(frame))
     tool_list = [t for t in tools.schemas(caps) if t["function"]["name"] not in STATUS_TOOLS]

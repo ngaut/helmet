@@ -13,7 +13,7 @@ from . import auth, pairing, sim
 from . import protocol as P
 from . import tools
 from .session import Session
-from .turn import _snap, prewarm, run_turn, wants_eyes
+from .turn import _snap, camera_for, prewarm, run_turn, wants_eyes
 
 log = logging.getLogger("jarvis.gateway")
 ADMIN_HTML = (Path(__file__).parent / "admin.html").read_text(encoding="utf-8")
@@ -153,7 +153,7 @@ def peek(sess, ctx):
     """While the wearer is still talking, transcribe the audio so far (Qwen3-ASR takes well under
     0.1 s) and, if it already asks for eyes, start the camera. Opening it takes about a second,
     which then overlaps the rest of the sentence instead of following it."""
-    cam = ctx.get("camera") if "camera" in (ctx.get("server_caps") or ()) else None
+    cam = camera_for(sess, ctx)
     if not cam or sess.eyes or (sess.peek_task and not sess.peek_task.done()):
         return
     if len(sess.rec) - sess.peek_at < PEEK_BYTES:

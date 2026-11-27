@@ -88,8 +88,9 @@ The server sends `cmd`; the helmet executes it and answers `ack`. With no ack wi
 | --- | --- | --- |
 | `visor_set` | `visor` | `open`: true = open fully, false = close (the visor has no positions in between) |
 | `badge_face` | `face` | `mood`: neutral, happy, sad, angry, surprised, sleepy, thinking, love |
-| `turret_aim` | `turret` | `yaw` −180–180, `pitch` −35–60 (laser stays off) |
+| `turret_aim` | `turret` | `yaw` −180–180 (+ right), `pitch` −35–60 (+ up); laser stays off |
 | `turret_home` | `turret` | — |
+| `camera_snap` | `camera` | — (not an LLM tool: Jarvis sends it to take one picture, see below) |
 | `status_get` | — | Handled by the server: reads `state` |
 | `time_now` | — | Handled by the server |
 
@@ -99,6 +100,24 @@ The server sends `cmd`; the helmet executes it and answers `ack`. With no ack wi
   moving, about 0.4 s), and offers the `visor` cap only while the receiver answers.
 - The mainboard must check every command again (interlocks, limits, current) and may refuse it.
 - There is no laser tool.
+- Turret commands are acked when the sensor head has arrived (about 0.5 s for 90°), so a picture
+  taken right after shows the new direction. While the visor moves the turret holds still and the
+  command waits. The helmet reports `state {"turret": {"yaw", "pitch", "moving", "mode", "laser": false}}`
+  (`mode`: idle, moving, tracking, target lost); a turret that breaks away (magnetic mount) drops
+  the `turret` and `camera` caps and fails the command in flight.
+
+## Helmet camera
+
+A helmet with its own camera (the crown turret's) lists `camera` in its caps. Jarvis then looks
+through it instead of the computer's webcam (only when a vision model is configured): for the
+`look` tool and for the early picture taken while the wearer is still talking, it sends
+`cmd camera_snap {}` and the helmet answers
+
+```json
+{"v":1,"type":"ack","id":9,"ok":true,"result":{"jpg":"<base64 JPEG>","w":640,"h":480}}
+```
+
+within 4 s (at most 2 MB). The camera's status light is on while a picture is taken.
 
 # Visor receiver radio (left badge ↔ ESP32-C3, ESP-NOW)
 
