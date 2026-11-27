@@ -22,19 +22,23 @@ TURRET_PITCH = ("turret_head", "turret_lens", "turret_laser_ring", "turret_emitt
 MAX_FACES = 90000
 
 
+# The finishes the CAD project orders (its README "嘉立创下单" and TURRET.md), as colours:
+#   shell, pod cover, turret base and stage: matte light grey (RAL 7035-7040);
+#   visor brow band + side frames, chin bar: dyed black, sprayed matte dark grey (RAL 7016-7021);
+#   visor shield: 2 mm deep smoke PETG, 15-20 % light through (the viewer makes it see-through);
+#   covers, doors, gears, bezels, turret sensor head: dyed black;
+#   visor hubs and the turret's rings: signal orange (Pantone 021 C, #FE5000).
+# (An older render had a white shell and a light, clear visor; the order sheet is what gets made.)
+LIGHT_GREY, DARK_GREY, BLACK, ORANGE, SMOKE = "#c9cecb", "#3a3f43", "#1c1e21", "#fe5000", "#0b0d10"
+
+
 def colour(n):
     if n in ("servo_hub_l", "servo_hub_r", "turret_ring", "turret_laser_ring"):
-        return "#ff8a1f"
+        return ORANGE
     if n == "visor_shield":
-        return "#8fa6bb"
-    if n == "visor":
-        return "#6c7178"
-    if n == "chin_bar":
-        return "#8a8f96"
-    if n in ("bezel_l", "bezel_r", "bezel_rear"):
-        return "#2a2d31"
-    if n in GEAR or n.startswith(("gear_cover", "servo_door")):
-        return "#4a4e54"
+        return SMOKE
+    if n in ("visor", "chin_bar"):
+        return DARK_GREY
     if n == "turret_lens":
         return "#08090b"
     if n == "turret_led":
@@ -43,7 +47,9 @@ def colour(n):
         return "#ff3020"
     if n == "turret_slip":
         return "#c8a24a"
-    return "#e4e6e9"            # shell, pod cover, covers, turret body
+    if n in ("shell", "pod_cover", "turret_base", "turret_stage"):
+        return LIGHT_GREY
+    return BLACK                # covers, doors, gears, gear covers, bezels, the turret's sensor head
 
 
 def main():

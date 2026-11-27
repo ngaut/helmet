@@ -105,8 +105,12 @@ export class HelmetView {
       g.setAttribute('position', new THREE.BufferAttribute(p.v, 3));
       g.setIndex(new THREE.BufferAttribute(p.i, 1));
       g.computeVertexNormals();
-      const mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.45, metalness: 0.12, side: THREE.DoubleSide });
-      if (p.name === 'visor_shield') Object.assign(mat, { transparent: true, opacity: 0.38, roughness: 0.06, metalness: 0.25, depthWrite: false });
+      // The colours are paint (sRGB); three.js r128 takes a hex as linear, which showed every part
+      // much lighter than ordered (the dark grey brow band and chin bar came out near white).
+      const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(p.color).convertSRGBToLinear(),
+        roughness: 0.55, metalness: 0.08, side: THREE.DoubleSide });
+      // 2 mm deep smoke PETG: about 15-20 % of the light through, glossy
+      if (p.name === 'visor_shield') Object.assign(mat, { transparent: true, opacity: 0.84, roughness: 0.08, metalness: 0.35, depthWrite: false });
       if (p.name === 'turret_led') { mat.emissive = new THREE.Color('#34e0ff'); mat.emissiveIntensity = 0; }
       const m = new THREE.Mesh(g, mat);
       if (p.name === 'visor_shield') m.renderOrder = 2;
