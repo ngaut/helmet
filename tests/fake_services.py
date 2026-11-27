@@ -73,6 +73,10 @@ async def chat(request):
             for i in range(0, len(args), 4):
                 await r.write(_sse({"choices": [{"delta": {"tool_calls": [
                     {"index": 0, "function": {"arguments": args[i:i + 4]}}]}}]}))
+    elif "turret" in last["content"].lower() and "turret_aim" in tools:
+        args = '{"yaw": -30, "pitch": -20}'
+        await r.write(_sse({"choices": [{"delta": {"tool_calls": [
+            {"index": 0, "id": "call_t", "type": "function", "function": {"name": "turret_aim", "arguments": args}}]}}]}))
     elif "look" in tools and any(w in last["content"].lower() for w in ("see", "看", "describe")):
         args = json.dumps({"question": last["content"]})
         await r.write(_sse({"choices": [{"delta": {"tool_calls": [

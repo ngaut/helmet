@@ -175,6 +175,25 @@ async def main():
         await page.evaluate("document.getElementById('tAttached').click()")
         await asyncio.sleep(0.5)
         check("and back", {"turret", "camera"} <= sess.caps, sess.caps)
+        # aiming by hand: the yaw slider turns the turret left and right through the controller
+        await page.evaluate("const e=document.getElementById('tYaw'); e.value=-75; e.dispatchEvent(new Event('input'))")
+        await asyncio.sleep(1.2)
+        tp = await page.evaluate("window.__sim.turretPose")
+        check("manual yaw slider turns the turret (to -75)", abs(tp["yaw"] + 75) < 0.2, tp)
+        await page.evaluate("const e=document.getElementById('tPitch'); e.value=40; e.dispatchEvent(new Event('input'))")
+        await asyncio.sleep(1.2)
+        tp = await page.evaluate("window.__sim.turretPose")
+        check("manual pitch slider (to 40, yaw kept)", abs(tp["pitch"] - 40) < 0.3 and abs(tp["yaw"] + 75) < 0.2, tp)
+        await page.set_viewport_size({"width": 820, "height": 1100})
+        await asyncio.sleep(0.5)
+        await page.screenshot(path=str(SHOTS / "4_narrow.png"), full_page=True)
+        wide = await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1 && "
+                                   "document.querySelector('footer').getBoundingClientRect().top >= "
+                                   "document.querySelector('main').getBoundingClientRect().bottom - 1 && "
+                                   "[...document.querySelectorAll('main > div')].every(d => d.scrollHeight <= d.clientHeight + 1)")
+        check("narrow window: nothing overflows or overlaps", wide)
+        await page.set_viewport_size({"width": 1440, "height": 960})
+
         # head motion through the right badge's own IMU fusion and gesture detector
         await page.click("#nod")
         await page.wait_for_function("window.__sim.lastGesture === 'nod'", timeout=4000)

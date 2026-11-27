@@ -659,6 +659,18 @@ async def e2e():
     m = h.metrics[-1]
     check("look through the helmet camera", m.get("fast_path") == "look" and "green card" in m["reply"]
           and ("camera_snap", {}) in h.cmds, (m.get("fast_path"), m.get("reply"), h.cmds))
+    v0 = len(fake["vision_requests"])
+    h = await sim("--text", "Turn the turret to the left and tell me what you see there.", "--turret",
+                  "--camera", str(green)).run()
+    m = h.metrics[-1]
+    names = [c[0] for c in h.cmds]
+    check("turn the turret and look: no picture before it turns; aim, then a picture, then the answer",
+          names == ["turret_aim", "camera_snap"] and m.get("fast_path") == "aim+look" and "green card" in m["reply"]
+          and len(fake["vision_requests"]) - v0 == 1, (names, m.get("fast_path"), m.get("reply")))
+    h = await sim("--text", "Point the turret right.", "--turret", "--camera", str(green)).run()
+    m = h.metrics[-1]
+    check("only turning the turret: no picture", [c[0] for c in h.cmds] == ["turret_aim"] and m.get("fast_path") == "ack",
+          (h.cmds, m.get("fast_path")))
     bad = Path("/tmp/jarvis_test_bad.txt")
     bad.write_text("not a picture")
     from jarvis.camera import HelmetCamera, CameraError

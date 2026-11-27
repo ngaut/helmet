@@ -208,12 +208,12 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
             return
         m["transcript"] = text
         cam = camera_for(sess, ctx)
-        if eyes and not wants_eyes(text):
-            eyes.cancel()                                    # the partial guess was wrong
-            eyes = None
+        if eyes and (not wants_eyes(text) or aims_turret(sess, text)):
+            eyes.cancel()                                    # the partial guess was wrong, or the
+            eyes = None                                      # camera is about to turn elsewhere
         elif eyes:
             m["eyes_early"] = True
-        elif cam and wants_eyes(text):
+        elif cam and wants_eyes(text) and not aims_turret(sess, text):
             eyes = asyncio.create_task(_snap(cam))
 
         async def speak():
@@ -334,6 +334,23 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
                                    "ms": round((time.monotonic() - t1) * 1000)})
                 new.append({"role": "tool", "tool_call_id": c["id"],
                             "content": json.dumps(result, ensure_ascii=False)})
+            turned = any(c["name"] in ("turret_aim", "turret_home") for c in calls)
+            if (looked is None and turned and all(r.get("ok") for r in results)
+                    and not any(c["name"] == "look" for c in calls) and "camera" in sess.caps
+                    and asks_to_see(text) and camera_for(sess, ctx)):
+                # The camera sits on the turret: once it has arrived, look where it now points
+                # and answer, instead of only saying that the turret turned.
+                if not replies:
+                    splitter.first = True
+                result = await look(ctx, sess, text, json.dumps({"question": text}), on_text, m)
+                for s in splitter.flush():
+                    say(s)
+                m["tools"].append({"name": "look", "args": "(after aiming)", "ok": result.get("ok")})
+                if result.get("ok"):
+                    looked = result["answer"]
+                    m["fast_path"] = "aim+look"
+                    new.append({"role": "assistant", "content": looked})
+                    break
             if looked is not None and all(r.get("ok") for r in results):
                 m["fast_path"] = "look"                   # the vision answer was already spoken
                 new.append({"role": "assistant", "content": looked})
@@ -484,6 +501,22 @@ _EYES_ZH = re.compile(r"看|瞧|拿着|手里|手上|穿着|戴着|读一下|念
 
 def wants_eyes(text):
     return bool(_EYES_EN.search(text or "") or _EYES_ZH.search(text or ""))
+
+
+# Turning the turret (which carries the camera): a picture taken before it turns would show the
+# wrong place, so no early eyes; after the turn, a request that asks about what is there gets a look.
+_AIM_EN = re.compile(r"\bturret\b|\b(turn|point|aim|swing)\b.*\b(left|right|up|down|behind|around|back)\b", re.I)
+_AIM_ZH = re.compile(r"炮塔|转向|转到|往左|往右|向左|向右|朝左|朝右|左边|右边|后面|抬高|放低")
+_ASK_EN = re.compile(r"\b(what|which|who|describe|see|look|tell me|show me|read|is there|are there|any)\b", re.I)
+_ASK_ZH = re.compile(r"什么|看|有没有|有几|描述|告诉我|是谁|哪")
+
+
+def aims_turret(sess, text):
+    return "turret" in sess.caps and bool(_AIM_EN.search(text or "") or _AIM_ZH.search(text or ""))
+
+
+def asks_to_see(text):
+    return wants_eyes(text) or bool(_ASK_EN.search(text or "") or _ASK_ZH.search(text or ""))
 
 
 async def _snap(cam):

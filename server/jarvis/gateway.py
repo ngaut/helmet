@@ -13,7 +13,7 @@ from . import auth, pairing, sim
 from . import protocol as P
 from . import tools
 from .session import Session
-from .turn import _snap, camera_for, prewarm, run_turn, wants_eyes
+from .turn import _snap, aims_turret, camera_for, prewarm, run_turn, wants_eyes
 
 log = logging.getLogger("jarvis.gateway")
 ADMIN_HTML = (Path(__file__).parent / "admin.html").read_text(encoding="utf-8")
@@ -168,7 +168,7 @@ async def _peek(sess, ctx, cam, pcm):
     except Exception as e:
         log.debug("partial transcript failed: %s", e)
         return
-    if sess.listening and not sess.eyes and wants_eyes(partial):
+    if sess.listening and not sess.eyes and wants_eyes(partial) and not aims_turret(sess, partial):
         log.info("eyes early #%d: %r", sess.id, partial)
         sess.eyes = asyncio.create_task(_snap(cam))
         sess.eyes.add_done_callback(lambda t: _eyes_ready(sess, ctx, t))

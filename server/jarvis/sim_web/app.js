@@ -302,6 +302,14 @@ $('tTrack').addEventListener('change', (e) => {
   log(`T tracking ${e.target.checked ? 'on' : 'off'}`);
 });
 $('tHome').addEventListener('click', () => { $('tTrack').checked = false; turret.home(0); });
+// Aim by hand (yaw: + to the wearer's right; pitch: + up), through the same controller as Jarvis.
+for (const id of ['tYaw', 'tPitch']) {
+  $(id).addEventListener('input', () => {
+    $('tTrack').checked = false;
+    const err = turret.aim(0, +$('tYaw').value, +$('tPitch').value);
+    if (err) log(`T ${err}`);
+  });
+}
 
 // ---------- the helmet model ----------
 async function loadModel() {
@@ -430,6 +438,10 @@ function frame(once = false) {
   if (now - lastPanel > 120) {
     const tm = turret.mode();
     $('tPose').textContent = sim.turretAttached ? `${tp.yaw.toFixed(1)}° / ${tp.pitch.toFixed(1)}°` : '—';
+    for (const [id, v] of [['tYaw', tp.yaw], ['tPitch', tp.pitch]]) {
+      if (document.activeElement !== $(id)) $(id).value = Math.round(v);
+      $(`${id}Out`).textContent = `${Math.round(+$(id).value)}°`;
+    }
     $('tMode').textContent = tm + (turret.held() ? ' (waiting for the visor)' : '');
     $('tLight').textContent = light ? 'on (camera in use)' : 'off';
     $('tcap').textContent = `yaw ${tp.yaw.toFixed(0)}°  pitch ${tp.pitch.toFixed(0)}°  ${tm}`;
