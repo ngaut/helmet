@@ -41,6 +41,9 @@ void voice_snapshot(voice_snapshot_t *out);
 /* Battery percentage for Jarvis's status note. */
 void voice_battery(int percent);
 
+/* Text for Jarvis as if the wearer had said it (a debug console; the web simulator's text box). */
+void voice_text(const char *text);
+
 /* Forget the pairing and pair again (the wearer held the link dot). */
 void voice_forget(void);
 

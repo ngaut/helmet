@@ -14,9 +14,9 @@ Open it with `19-web-simulator.command` after starting `3-jarvis-server.command`
 | Side lighting, leader on the left, follower with channel search on the right | WebAssembly | `firmware/common/helmet_light/` |
 | Right ear badge screen | WebAssembly | `firmware/ear-motion/main/apps/ui_helloapp.c`, `ui_face.c` |
 | Under the client: the WebSocket, the discovery answer, the clock, the key (in place of NVS) | JavaScript | `sim/web/badges/sim_ws.c`, `sim_net.c`, `sim_jv_port.c`, `badges.js` |
-| The helmet mainboard (a second Jarvis node: `turret`, `camera`) | JavaScript | `client.js` (protocol/PROTOCOL.md), `app.js` |
+| The helmet mainboard: a second Jarvis node (`turret`, `camera`) with the same jv_client.c | WebAssembly + Asyncify | `firmware/mainboard/core`, `firmware/common/turret_ctl` (`badges/mainboard_wasm.c`) |
 | Microphone up / voice down (pcm16, 16 kHz) | Web Audio | `audio.js` |
-| Crown turret: aim / home confirmed on arrival, servo speeds and steps, visor interlock, tracking with IMU feed-forward, breakaway, camera light | WebAssembly | `firmware/common/turret_ctl` (`badges/turret_wasm.c`) |
+| Crown turret: aim / home confirmed on arrival, servo speeds and steps, visor interlock, tracking with IMU feed-forward, breakaway, camera light | WebAssembly | `firmware/common/turret_ctl`, inside the mainboard |
 | Turret camera: live view, pictures for Jarvis (`camera_snap`), the detector (~6 a second, 120 ms late) | three.js | `view3d.js`, `app.js` |
 | The room it looks at: whiteboard, table with a mug and a book, plant, mannequin, two target stickers (one on a moving cart) | three.js | `scene.js` |
 | Helmet in 3D: visor turned by the receiver's servo travel, pinions geared, turret, badge screens in the bezels | three.js r128 (vendored) | `view3d.js`, model from the CAD parts |
@@ -25,10 +25,12 @@ The page plays only network, radio, microphone, speaker and the helmet mainboard
 Jarvis's turret commands, the head pose and the camera's detections to the turret controller);
 everything the badges and the turret decide comes from the firmware code.
 
-Two nodes reach Jarvis, as on the real helmet: `left-badge` (the firmware's own client, with
-`face`, `battery`, and `visor` once the receiver answers) and `mainboard` (`turret` and `camera`
-while the turret is on; typed text goes in here). Jarvis treats them as one helmet and routes each
-command to the node that has its cap (`server/jarvis/helmet.py`).
+Two nodes reach Jarvis, as on the real helmet, both running firmware: `left-badge` (`face`,
+`battery`, and `visor` once the receiver answers; typed text goes in here, through the badge's
+`voice_text()`) and `mainboard` (`turret` and `camera` while the turret is on). Jarvis treats them
+as one helmet and routes each command to the node that has its cap (`server/jarvis/helmet.py`).
+The simulator is its own helmet ("sim"), never mixed with the wearer's real one; opened in a
+second tab or browser, the newer one takes over and the older page lets go.
 
 How the badge's blocking network task runs in a browser: the firmware's waits (`jv_sleep_ms`,
 `jv_ws_connect`, `jv_ws_poll`, `jv_key_load`) are imports that return a promise to the page;
@@ -45,7 +47,7 @@ one (the mainboard fetches its new key by itself).
 ## Building
 
 ```
-bash sim/web/badges/build.sh       # left.wasm, right.wasm, turret.wasm (pip install ziglang; npm install binaryen)
+bash sim/web/badges/build.sh       # left.wasm, right.wasm, mainboard.wasm (pip install ziglang; npm install binaryen)
 python3 sim/web/build_model.py <helmet CAD folder> helmet_model.bin   # from parts/*.stl + helmet.py
 ```
 

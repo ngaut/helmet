@@ -196,6 +196,11 @@ void voice_battery(int percent)
     jv_client_state(s_client, "battery", v);
 }
 
+void voice_text(const char *text)
+{
+    if (s_client) jv_client_text(s_client, text);
+}
+
 void voice_forget(void)
 {
     if (s_client) jv_client_forget(s_client);

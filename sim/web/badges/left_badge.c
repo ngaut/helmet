@@ -225,6 +225,9 @@ __attribute__((export_name("left_net_start"))) void left_net_start(void)
     if (task_fn) task_fn(task_arg);
 }
 
+/* Typed text for Jarvis (the page's text box), in scratch 0: voice_text(), as if said. */
+__attribute__((export_name("left_text"))) void left_text(void) { voice_text(sim_scratch(0)); }
+
 /* The microphone: up to 1024 samples (16 kHz mono) the page put in left_mic_buf(). The codec
    streams all the time; jv_client keeps the last 3 s and sends from 300 ms before a press. */
 __attribute__((export_name("left_mic_buf"))) int16_t *left_mic_buf(void) { return mic_buf; }

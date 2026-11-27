@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds the two badges for the web simulator from the firmware sources:
-#   server/jarvis/sim_web/left.wasm, right.wasm (badges), turret.wasm (crown turret controller)
+#   server/jarvis/sim_web/left.wasm, right.wasm (badges), mainboard.wasm (the mainboard's Jarvis
+#   node with the crown turret controller)
 # Needs Zig's C compiler (pip install ziglang): wasm32-wasi libc, reactor modules with no imports
 # other than the page's "sim" functions and a few WASI ones the page stubs; and Binaryen's
 # wasm-opt (npm install binaryen, or WASM_OPT=...) for the left badge's Asyncify pass.
@@ -42,25 +43,37 @@ build() {  # <name> <firmware> <stub dir> <glue.c> <out.wasm> <extra sources...>
 }
 mkdir -p "$OUT"
 VJ="$FW/ear-voice/main/jarvis"
-# The left badge runs the firmware's Jarvis client: jv_client.c unchanged, its UDP discovery calls
-# pointed at sim_net.c by a forced include (only in that file), then Asyncify so its blocking
-# waits (sleep, WebSocket open and receive, the key from the page) return to the page.
+# The firmware's Jarvis client (left badge and mainboard): jv_client.c unchanged, its UDP
+# discovery calls pointed at sim_net.c by a forced include (only in that file). Both modules then
+# get Asyncify, so their blocking waits (sleep, WebSocket open and receive, the key from the page)
+# return to the page.
+$CC -target wasm32-wasi -O2 -w -c -include "$HERE/sim_net.h" -I"$VJ" -I"$HERE/stub_left" -I"$CJSON" \
+  "$VJ/jv_client.c" -o "$WORK/jv_client.o"
+asyncify() {  # <in.wasm> <out.wasm> <entry export>
+  $WASM_OPT "$1" --enable-bulk-memory --enable-sign-ext --enable-mutable-globals \
+    --enable-nontrapping-float-to-int --asyncify \
+    --pass-arg=asyncify-imports@sim.sleep_ms,sim.ws_wait,sim.ws_wait_open,sim.key_load \
+    --pass-arg=asyncify-ignore-indirect --pass-arg=asyncify-addlist@"$3" \
+    -O2 --strip-debug --strip-producers -o "$2"
+}
 left() {
-  $CC -target wasm32-wasi -O2 -w -c -include "$HERE/sim_net.h" -I"$VJ" -I"$HERE/stub_left" -I"$CJSON" \
-    "$VJ/jv_client.c" -o "$WORK/jv_client.o"
   STRIP= build left ear-voice stub_left left_badge.c "$WORK/left.wasm" "$FW/ear-voice/main/voice.c" "$WORK/jv_client.o" \
     "$VJ/jv_crypto.c" "$VJ/jv_visor.c" "$VJ/jv_visor_link.c" "$HERE/sim_jv_port.c" "$HERE/sim_ws.c" "$HERE/sim_net.c" \
     "$HERE/sim_receiver.c" "$CJSON/cJSON.c"
-  $WASM_OPT "$WORK/left.wasm" --enable-bulk-memory --enable-sign-ext --enable-mutable-globals \
-    --enable-nontrapping-float-to-int --asyncify \
-    --pass-arg=asyncify-imports@sim.sleep_ms,sim.ws_wait,sim.ws_wait_open,sim.key_load \
-    --pass-arg=asyncify-ignore-indirect --pass-arg=asyncify-addlist@left_net_start \
-    -O2 --strip-debug --strip-producers -o "$OUT/left.wasm"
+  asyncify "$WORK/left.wasm" "$OUT/left.wasm" left_net_start
+}
+TC="$FW/common/turret_ctl"
+MB="$FW/mainboard/core"
+mainboard() {  # firmware/mainboard/core + turret_ctl + the firmware's Jarvis client
+  $CC -target wasm32-wasi -mexec-model=reactor -O2 -Wall -Wextra -Wno-unused-parameter -Wl,-z,stack-size=1048576 \
+    -I"$HERE" -I"$HERE/stub_left" -I"$VJ" -I"$MB/include" -I"$TC/include" -I"$CJSON" \
+    "$MB/mainboard.c" "$TC/turret_ctl.c" "$WORK/jv_client.o" "$VJ/jv_crypto.c" "$HERE/sim_jv_port.c" "$HERE/sim_ws.c" \
+    "$HERE/sim_net.c" "$HERE/sim_port.c" "$HERE/mainboard_wasm.c" "$CJSON/cJSON.c" -o "$WORK/mainboard.wasm"
+  asyncify "$WORK/mainboard.wasm" "$OUT/mainboard.wasm" mb_net_start
 }
 left &
 build right ear-motion stub_right right_badge.c "$OUT/right.wasm" "$FW/ear-motion/main/motion_fusion.c" "$FW/ear-motion/main/motion_gesture.c" &
-TC="$FW/common/turret_ctl"
-$CC -target wasm32-wasi -mexec-model=reactor -O2 -s -Wall -Wextra -I"$HERE" -I"$TC/include" -I"$FW/ear-voice/main/jarvis" \
-  "$TC/turret_ctl.c" "$HERE/sim_port.c" "$HERE/turret_wasm.c" -o "$OUT/turret.wasm" &
+mainboard &
 wait %1 && wait %2 && wait %3
-ls -la "$OUT"/left.wasm "$OUT"/right.wasm "$OUT"/turret.wasm
+rm -f "$OUT/turret.wasm"
+ls -la "$OUT"/left.wasm "$OUT"/right.wasm "$OUT"/mainboard.wasm

@@ -1,15 +1,15 @@
 // The simulator page: wires the badges (firmware in WebAssembly), audio and the 3D helmet together.
 // The left badge is the firmware end to end: its screen and pad, voice.c and jv_client.c (Jarvis
 // discovery, handshake, turns, acks, reconnects), the visor link and the side lighting. The page
-// plays the network, radio, microphone and speaker, and the helmet mainboard: a second Jarvis
-// node (client.js) with the crown turret and its camera, as the real mainboard will be.
+// plays the network, radio, microphone and speaker. The helmet mainboard is firmware too
+// (firmware/mainboard/core with common/turret_ctl and the same jv_client.c): a second Jarvis node
+// with the crown turret and its camera; the page plays its camera, IMU input and detector.
 // SPDX-License-Identifier: Apache-2.0
 
 import { Audio } from './audio.js';
 import { loadBadges, LINK, PHASE } from './badges.js';
-import { JarvisClient } from './client.js';
 import { decodeModel, encodeModel, partsFromPreviewHtml } from './model.js';
-import { loadTurret } from './turret.js';
+import { loadMainboard } from './mainboard.js';
 import { CAM_H, CAM_W, HelmetView } from './view3d.js';
 
 const $ = (id) => document.getElementById(id);
@@ -53,26 +53,13 @@ function say(kind, text) {
   return d;
 }
 
-// ---------- the mainboard's commands and acks ----------
-let nextTag = 1;
-const pending = new Map();       // tag -> {id, conn}
-function ack(tag, ok, result, error) {
-  const p = pending.get(tag);
-  pending.delete(tag);
-  if (!p || p.conn !== client.conn) return;       // for an earlier connection: that command is gone
-  const m = { id: p.id, ok };
-  if (ok) m.result = result ? JSON.parse(result) : {};
-  else m.error = error || 'failed';
-  client.send('ack', m);
-}
-
 // ---------- the badges ----------
 function fatal(msg) {
   $('linkDot').className = 'dot bad';
   $('linkText').textContent = msg;
   throw new Error(msg);
 }
-const [lb, rb, tb] = await Promise.all(['left.wasm', 'right.wasm', 'turret.wasm'].map((f) => fetch(f).then((r) => {
+const [lb, rb, mbb] = await Promise.all(['left.wasm', 'right.wasm', 'mainboard.wasm'].map((f) => fetch(f).then((r) => {
   if (!r.ok) fatal(`cannot load ${f} (${r.status})`);
   return r.arrayBuffer();
 })));
@@ -103,43 +90,32 @@ const badges = await loadBadges(lb, rb, {
 }, performance.now());
 badges.receiverPower(true);
 
-// ---------- the crown turret (the page plays the mainboard it hangs off) ----------
-const turret = await loadTurret(tb, (tag, ok, error) => {
-  sim.turret = turret.state();              // the pose first, so Jarvis knows it when the ack comes
-  client.setState('turret', sim.turret);
-  ack(tag, ok, ok ? JSON.stringify(sim.turret) : '', error);
+// ---------- the mainboard: its Jarvis node, the crown turret and its camera ----------
+const turret = await loadMainboard(mbb, {
+  log: (side, text) => log(`${side} ${text}`),
+  wsUrl: (path) => wsBase + path,
+  port: () => +location.port || (location.protocol === 'https:' ? 443 : 80),
+  getKey: async () => { const k = await simKey(); return `${k.device}:${k.key}`; },
+  tap: (text) => { try { onMainboardMessage(JSON.parse(text)); } catch { /* not JSON */ } },
+  tapOut: (text) => {
+    let m;
+    try { m = JSON.parse(text); } catch { return; }
+    if (Array.isArray(m?.caps)) sim.mbCaps = m.caps;
+    if (m?.type === 'hello') log(`M hello: node ${m.node}, fw ${m.fw}, device ${m.device}`);
+    if (m?.type === 'ack') log(`M ack ${m.id}: ${m.ok ? 'ok' : m.error}`);
+  },
+  closed: () => { if (sim.mainboard === 'online') log('M mainboard offline'); sim.mainboard = 'offline'; },
+  // The turret camera: the 3D view from its lens, as of now (pictures need the CAD model's turret).
+  cameraReady: () => view.loaded && view.hasTurret,
+  camera: () => {
+    frame(true);
+    log('T camera: picture for Jarvis');
+    return { jpg: view.snapshot(), w: CAM_W, h: CAM_H };
+  },
 }, performance.now());
 turret.attach(true);
+function allCaps() { return sim.mbCaps || []; }
 
-// What the mainboard offers Jarvis: the turret and its camera, while attached (the badge reports
-// its own caps: face, battery, and visor once the receiver answers).
-function allCaps() {
-  const caps = [];
-  if (sim.turretAttached) caps.push('turret');
-  if (sim.turretAttached && view.hasTurret) caps.push('camera');     // pictures need the 3D model
-  return caps;
-}
-function pushCaps() { client.setCaps(JSON.stringify(allCaps())); }
-
-// ---------- the mainboard's Jarvis connection ----------
-const client = new JarvisClient({
-  url: `${wsBase}/helmet`,
-  node: 'mainboard', fw: 'sim-mainboard-0.1', caps: allCaps(),
-  getKey: simKey,
-  on: {
-    link: (state, detail) => {
-      if (state !== sim.mainboard) log(`M mainboard ${state}${detail ? `: ${detail}` : ''}`);
-      sim.mainboard = state;
-    },
-    welcome: (m) => log(`M welcome: session ${m.session}, tools ${m.tools.join(', ')}`),
-    closed: () => { pending.clear(); },
-    audio: (pcm) => audio.play(pcm),
-    message: onMessage,
-  },
-});
-
-// The chat log: what Jarvis says to either node (the badge's messages are read along, the
-// firmware handles them).
 let replyEl = null;
 function onChat(m) {
   switch (m.type) {
@@ -165,6 +141,8 @@ function onChat(m) {
     case 'cmd':
       log(`J cmd ${m.id} → ${m.node}: ${m.name} ${JSON.stringify(m.args || {})}`);
       break;
+    case 'welcome':
+      break;
     default:
       break;
   }
@@ -182,38 +160,23 @@ function replaced() {
   sim.replaced = true;
   badges.sockets.frozen = true;
   badges.sockets.closeAll();
-  client.stop();
+  turret.sockets.frozen = true;
+  turret.sockets.closeAll();
   audio.flush();
   $('takenOver').classList.add('show');
   log('this simulator was opened somewhere else: it took over the connection to Jarvis');
 }
 $('takeBack').addEventListener('click', () => location.reload());
 
-// The mainboard's commands: the turret (common/turret_ctl in WebAssembly) and its camera.
-function onMessage(m) {
-  if (m.type === 'error' && String(m.message).startsWith('replaced')) { replaced(); return; }
-  if (m.type !== 'cmd') { onChat(m); return; }
-  onChat({ ...m, node: 'mainboard' });
-  const tag = nextTag++;
-  pending.set(tag, { id: m.id, conn: client.conn });
-  if (m.name === 'turret_aim' || m.name === 'turret_home') {
-    const yaw = Number(m.args?.yaw), pitch = Number(m.args?.pitch);
-    const err = m.name === 'turret_home' ? turret.home(tag)
-      : Number.isFinite(yaw) && Number.isFinite(pitch) ? turret.aim(tag, yaw, pitch) : 'turret_aim needs yaw and pitch';
-    if (err) ack(tag, false, '', err);
-    else $('tTrack').checked = false;                  // a command ends tracking
-  } else if (m.name === 'camera_snap') {
-    if (!sim.turretAttached || !view.hasTurret) {
-      ack(tag, false, '', sim.turretAttached ? 'no camera: the helmet model has no turret' : 'no camera: the turret is not attached');
-    } else {
-      turret.cameraUsed();
-      frame(true);                                     // the pose as of now, then the picture
-      ack(tag, true, JSON.stringify({ jpg: view.snapshot(), w: CAM_W, h: CAM_H }), '');
-      log('T camera: picture for Jarvis');
-    }
-  } else {
-    ack(tag, false, '', `${m.name} is not available on the mainboard`);
+function onMainboardMessage(m) {
+  if (m?.type === 'error' && String(m.message).startsWith('replaced')) { replaced(); return; }
+  if (m?.type === 'welcome') {
+    sim.mainboard = 'online';
+    log(`M welcome: session ${m.session}, tools ${m.tools.join(', ')}`);
+    return;
   }
+  if (m?.type === 'cmd') m.node = 'mainboard';
+  onChat(m);
 }
 
 function showMetrics(m) {
@@ -247,7 +210,8 @@ $('text').addEventListener('keydown', async (e) => {
   audio.flush();
   const text = e.target.value.trim();
   e.target.value = '';
-  if (!client.send('text', { text })) say('sys', 'the mainboard is not connected to Jarvis');
+  if (sim.link !== LINK.ONLINE) say('sys', 'the badge is not connected to Jarvis');
+  else badges.text(text);              // the badge firmware sends it, as if the wearer had said it
 });
 
 // The talk button and Space press the badge's own pad, so the firmware decides.
@@ -309,20 +273,18 @@ $('tAttached').addEventListener('change', (e) => {
   turret.attach(sim.turretAttached);
   view.setTurretAttached(sim.turretAttached);
   if (!sim.turretAttached) $('tTrack').checked = false;
-  pushCaps();
-  client.setState('turret', sim.turretAttached ? turret.state() : null);
   log(`T turret ${sim.turretAttached ? 'attached' : 'came off (magnetic mount)'}`);
 });
 $('tTrack').addEventListener('change', (e) => {
   turret.track(e.target.checked);
   log(`T tracking ${e.target.checked ? 'on' : 'off'}`);
 });
-$('tHome').addEventListener('click', () => { $('tTrack').checked = false; turret.home(0); });
+$('tHome').addEventListener('click', () => { $('tTrack').checked = false; turret.home(); });
 // Aim by hand (yaw: + to the wearer's right; pitch: + up), through the same controller as Jarvis.
 for (const id of ['tYaw', 'tPitch']) {
   $(id).addEventListener('input', () => {
     $('tTrack').checked = false;
-    const err = turret.aim(0, +$('tYaw').value, +$('tPitch').value);
+    const err = turret.aim(+$('tYaw').value, +$('tPitch').value);
     if (err) log(`T ${err}`);
   });
 }
@@ -336,7 +298,6 @@ async function loadModel() {
   }
   view.load(decodeModel(await r.arrayBuffer()));
   $('drop').classList.remove('show');
-  pushCaps();
 }
 
 async function importFile(file) {
@@ -433,7 +394,7 @@ function showLink(v) {
 function caps() {
   const out = {};
   for (const c of sim.badgeCaps || []) out[c] = 'badge';
-  if (client.online) for (const c of allCaps()) out[c] = 'mainboard';
+  if (sim.mainboard === 'online') for (const c of allCaps()) out[c] = 'mainboard';
   return out;
 }
 const GESTURES = ['', 'nod', 'shake', 'recenter'];
@@ -457,10 +418,7 @@ function frame(once = false) {
   const visorMoving = Math.abs(travel - lastTravel) > 1e-5;
   lastTravel = travel;
   view.room.update(now);
-  if (turret.step(now, sim.pose, visorMoving)) {
-    sim.turret = turret.state();
-    client.setState('turret', sim.turret);
-  }
+  if (turret.step(now, sim.pose, visorMoving)) sim.turret = turret.state();
   const tp = turret.pose(), light = turret.light();
   view.pose(travel, sim.pose, { yaw: tp.yaw, pitch: tp.pitch, light });
   if (once) return;
@@ -511,7 +469,6 @@ function frame(once = false) {
 }
 
 sim.turret = turret.state();
-client.setState('turret', sim.turret);
-client.start();
+turret.start();
 loadModel();
 requestAnimationFrame(() => frame());

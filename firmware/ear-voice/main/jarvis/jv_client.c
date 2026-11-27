@@ -36,10 +36,11 @@ struct jv_client {
     int16_t *ring;
     uint64_t wr, rd;                 /* sample counters, rd only meaningful while talking */
     bool want_talk, talking, forget;
-    struct { char key[16]; char value[48]; bool dirty; } state[STATE_KEYS];
+    struct { char key[16]; char value[96]; bool dirty; } state[STATE_KEYS];
     char caps[128];
     bool caps_dirty;
-    struct { uint32_t id; bool ok; char text[160]; bool used; } acks[ACKS];
+    struct { uint32_t id; bool ok; char *text; bool used; } acks[ACKS];   /* text: heap (a picture is ~40 KB) */
+    char typed[512];                 /* text typed for Jarvis (jv_client_text), "" if none */
     /* Commands taken by on_command and not yet answered, with the connection they came on: an
        answer for an earlier connection is dropped (the server numbers commands per connection). */
     struct { uint32_t tag, id, conn; bool used; } taken[ACKS];
@@ -145,23 +146,43 @@ void jv_client_ack(jv_client_t *c, uint32_t tag, bool ok, const char *result_jso
             c->taken[i].used = false;
         }
     }
+    const char *text = ok ? (result_json ? result_json : "{}") : (error ? error : "failed");
     for (int i = 0; i < ACKS && current; i++) {
         if (!c->acks[i].used) {
+            size_t n = strlen(text) + 1;
+            char *copy = n > 256 ? jv_alloc_big(n) : malloc(n);
+            if (!copy) {                       /* say so rather than drop the answer */
+                copy = malloc(32);
+                if (!copy) break;
+                ok = false;
+                snprintf(copy, 32, "out of memory");
+            } else {
+                memcpy(copy, text, n);
+            }
             c->acks[i].used = true;
             c->acks[i].id = id;
             c->acks[i].ok = ok;
-            snprintf(c->acks[i].text, sizeof c->acks[i].text, "%s",
-                     ok ? (result_json ? result_json : "{}") : (error ? error : "failed"));
+            c->acks[i].text = copy;
             break;
         }
     }
     jv_unlock(c->mu);
 }
 
+void jv_client_text(jv_client_t *c, const char *text)
+{
+    jv_lock(c->mu);
+    snprintf(c->typed, sizeof c->typed, "%s", text ? text : "");
+    jv_unlock(c->mu);
+}
+
+static cJSON *msg_new(const char *type);
+static int send_json(jv_client_t *c, cJSON *j);
+
 /* Network task: the pending state fields and acks as messages. all = every field (after connect). */
 static int flush_outbox(jv_client_t *c, bool all)
 {
-    static char buf[1024];                 /* network task only; 8 keys of 16 + 48 bytes and the caps fit */
+    static char buf[1600];                 /* network task only; 8 keys of 16 + 96 bytes and the caps fit */
     int n = snprintf(buf, sizeof buf, "{\"v\":1,\"type\":\"state\"");
     bool any = false;
     cJSON *acks[ACKS] = {0};
@@ -195,7 +216,12 @@ static int flush_outbox(jv_client_t *c, bool all)
         }
         acks[i] = a;
         c->acks[i].used = false;
+        free(c->acks[i].text);
+        c->acks[i].text = NULL;
     }
+    char typed[sizeof c->typed];
+    snprintf(typed, sizeof typed, "%s", c->typed);
+    c->typed[0] = 0;
     jv_unlock(c->mu);
     int r = 0;
     if (any) {
@@ -209,6 +235,11 @@ static int flush_outbox(jv_client_t *c, bool all)
         } else if (send_json(c, acks[i]) < 0) {    /* send_json frees what it sends */
             r = -1;
         }
+    }
+    if (typed[0] && r >= 0) {
+        cJSON *t = msg_new("text");
+        cJSON_AddStringToObject(t, "text", typed);
+        if (send_json(c, t) < 0) r = -1;
     }
     return r < 0 ? -1 : 0;
 }
@@ -595,7 +626,11 @@ static session_end_t session(jv_client_t *c)
     }
     jv_lock(c->mu);
     c->conn++;                               /* answers to the last connection's commands are dropped */
-    for (int i = 0; i < ACKS; i++) c->acks[i].used = false;
+    for (int i = 0; i < ACKS; i++) {
+        c->acks[i].used = false;
+        free(c->acks[i].text);
+        c->acks[i].text = NULL;
+    }
     jv_unlock(c->mu);
     c->online = true;
     report(c, JV_ONLINE, c->host);

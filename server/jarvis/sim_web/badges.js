@@ -11,14 +11,14 @@ const W = 360;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-function cstr(mem, ptr) {
+export function cstr(mem, ptr) {
   const b = new Uint8Array(mem.buffer, ptr);
   let n = 0;
   while (b[n]) n++;
   return dec.decode(b.subarray(0, n));
 }
 
-async function instantiate(bytes, sim) {
+export async function instantiate(bytes, sim) {
   const mod = await WebAssembly.compile(bytes);
   const imports = {};
   for (const imp of WebAssembly.Module.imports(mod)) {
@@ -33,8 +33,9 @@ async function instantiate(bytes, sim) {
 // Asyncify (Binaryen): an import that has to wait starts an unwind and keeps a promise; when the
 // export it was called from returns, the task is parked; when the promise settles, the task is
 // rewound into the same import, which this time returns the promise's value.
-class Task {
-  constructor() {
+export class Task {
+  constructor(areaExport) {
+    this.areaExport = areaExport;
     this.x = null;
     this.pending = null;
     this.value = 0;
@@ -43,7 +44,7 @@ class Task {
   }
   bind(x) {
     this.x = x;
-    this.area = x.left_async_area();
+    this.area = x[this.areaExport]();
   }
   wrap(fn) {
     return (...args) => {
@@ -78,10 +79,11 @@ class Task {
 }
 
 // The left badge's WebSockets: a handle per jv_ws_connect, frames queued for jv_ws_poll.
-class Sockets {
-  constructor(url, tap) {
+export class Sockets {
+  constructor(url, tap, onClose) {
     this.url = url;
     this.tap = tap;
+    this.onClose = onClose;
     this.map = new Map();
     this.next = 1;
     this.opened = 0;
@@ -101,7 +103,7 @@ class Sockets {
       else s.q.push({ op: 2, b: new Uint8Array(ev.data) });
       wake();
     };
-    s.ws.onclose = () => { s.closed = true; wake(); };
+    s.ws.onclose = () => { s.closed = true; wake(); this.onClose?.(); };
     this.map.set(h, s);
     return h;
   }
@@ -121,6 +123,62 @@ class Sockets {
     this.map.delete(h);
     if (s) { s.closed = true; s.ws.close(); }
   }
+}
+
+// The firmware's Jarvis client underneath (sim_ws.c, sim_net.c, sim_jv_port.c): its WebSocket,
+// the discovery answer, the clock, the device key in place of NVS, and the log.
+// x: () => the module's exports; side: the log prefix.
+export function netImports(x, task, socks, hooks, side) {
+  let saved = null;            // a key this node got by pairing with a code (jv_key_save)
+  const str = (p) => cstr(x().memory, p);
+  return {
+    log: (p) => hooks.log?.(side, str(p)),
+    now_ms: () => performance.now() >>> 0,
+    sleep_ms: task.wrap((ms) => new Promise((r) => setTimeout(r, ms >>> 0))),
+    key_load: task.wrap(async (buf, size) => {
+      const key = saved ?? await Promise.resolve(hooks.getKey?.()).catch(() => null);
+      if (!key) return 0;
+      const b = enc.encode(key);
+      if (b.length >= size) return 0;
+      const v = new Uint8Array(x().memory.buffer, buf, b.length + 1);
+      v.set(b);
+      v[b.length] = 0;
+      return 1;
+    }),
+    key_save: (p) => { saved = str(p); return 1; },
+    key_erase: () => { saved = null; },
+    jarvis_port: () => hooks.port(),
+    ws_open: (host, port, path) => socks.open(str(path)),
+    ws_wait_open: task.wrap((h, ms) => Promise.resolve(socks.wait(h, ms >>> 0, (s) => s.open || s.closed)).then(() => {
+      const s = socks.map.get(h);
+      return s && s.open && !s.closed ? 1 : 0;
+    })),
+    ws_send: (h, op, ptr, len) => {
+      const s = socks.map.get(h);
+      if (!s || !s.open || s.closed) return -1;
+      const b = new Uint8Array(x().memory.buffer, ptr, len);
+      if (op === 1) {
+        const text = dec.decode(b);
+        s.ws.send(text);
+        hooks.tapOut?.(text);
+      }
+      else if (op === 2) s.ws.send(b.slice());
+      return len;                // the browser answers pings itself
+    },
+    ws_recv: (h, buf, cap, opPtr) => {
+      const s = socks.map.get(h);
+      if (!s) return -2;
+      if (!s.q.length) return s.closed ? -2 : -1;
+      const m = s.q[0];
+      if (m.b.length > cap) return -3;
+      s.q.shift();
+      new Uint8Array(x().memory.buffer, buf, m.b.length).set(m.b);
+      new Int32Array(x().memory.buffer, opPtr, 1)[0] = m.op;
+      return m.b.length;
+    },
+    ws_wait: task.wrap((h, ms) => socks.wait(h, ms >>> 0, (s) => s.q.length > 0 || s.closed)),
+    ws_close: (h) => socks.close(h),
+  };
 }
 
 class Badge {
@@ -174,56 +232,10 @@ export async function loadBadges(leftBytes, rightBytes, hooks, now) {
     log: (p) => hooks.log?.('R', right.str(p)),
   });
   right = new Badge(rx, 'right');
-  const task = new Task();
+  const task = new Task('left_async_area');
   const socks = new Sockets(hooks.wsUrl, hooks.tap);
-  let saved = null;            // a key this badge got by pairing with a code (jv_key_save)
   const lx = await instantiate(leftBytes, {
-    log: (p) => hooks.log?.('L', left.str(p)),
-    now_ms: () => performance.now() >>> 0,
-    sleep_ms: task.wrap((ms) => new Promise((r) => setTimeout(r, ms >>> 0))),
-    key_load: task.wrap(async (buf, size) => {
-      const key = saved ?? await Promise.resolve(hooks.getKey?.()).catch(() => null);
-      if (!key) return 0;
-      const b = enc.encode(key);
-      if (b.length >= size) return 0;
-      const v = new Uint8Array(lx.memory.buffer, buf, b.length + 1);
-      v.set(b);
-      v[b.length] = 0;
-      return 1;
-    }),
-    key_save: (p) => { saved = left.str(p); return 1; },
-    key_erase: () => { saved = null; },
-    jarvis_port: () => hooks.port(),
-    ws_open: (host, port, path) => socks.open(left.str(path)),
-    ws_wait_open: task.wrap((h, ms) => Promise.resolve(socks.wait(h, ms >>> 0, (s) => s.open || s.closed)).then(() => {
-      const s = socks.map.get(h);
-      return s && s.open && !s.closed ? 1 : 0;
-    })),
-    ws_send: (h, op, ptr, len) => {
-      const s = socks.map.get(h);
-      if (!s || !s.open || s.closed) return -1;
-      const b = new Uint8Array(lx.memory.buffer, ptr, len);
-      if (op === 1) {
-        const text = dec.decode(b);
-        s.ws.send(text);
-        hooks.tapOut?.(text);
-      }
-      else if (op === 2) s.ws.send(b.slice());
-      return len;                // the browser answers pings itself
-    },
-    ws_recv: (h, buf, cap, opPtr) => {
-      const s = socks.map.get(h);
-      if (!s) return -2;
-      if (!s.q.length) return s.closed ? -2 : -1;
-      const m = s.q[0];
-      if (m.b.length > cap) return -3;
-      s.q.shift();
-      new Uint8Array(lx.memory.buffer, buf, m.b.length).set(m.b);
-      new Int32Array(lx.memory.buffer, opPtr, 1)[0] = m.op;
-      return m.b.length;
-    },
-    ws_wait: task.wrap((h, ms) => socks.wait(h, ms >>> 0, (s) => s.q.length > 0 || s.closed)),
-    ws_close: (h) => socks.close(h),
+    ...netImports(() => lx, task, socks, hooks, 'L'),
     audio_out: (ptr, n) => hooks.audio?.(new Int16Array(lx.memory.buffer, ptr, n).slice()),
     audio_flush: () => hooks.flush?.(),
     speaker_level: () => hooks.speaker?.() ?? -1,
@@ -269,6 +281,8 @@ export async function loadBadges(leftBytes, rightBytes, hooks, now) {
         detail: left.str(lx.left_detail()), heard: left.str(lx.left_heard()), mood: left.str(lx.left_mood()) };
     },
     task, sockets: socks,
+    // Typed text for Jarvis: the badge firmware sends it as if the wearer had said it.
+    text(t) { left.put(0, t); lx.left_text(); },
     battery(p) { lx.left_battery(p | 0); },
     receiverPower(on) { lx.receiver_power(on ? 1 : 0); },
     receiverTravel() { return lx.receiver_travel(); },

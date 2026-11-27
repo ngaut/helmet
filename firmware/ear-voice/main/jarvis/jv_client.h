@@ -73,6 +73,10 @@ void jv_client_caps(jv_client_t *c, const char *caps_json);
 void jv_client_ack(jv_client_t *c, uint32_t tag, bool ok, const char *result_json, const char *error);
 
 /* Any thread. Forget the device key: the next connection pairs again. */
+/* Text for Jarvis as if it had been said (a debug console; the web simulator's text box). Sent
+   from the network task when online; a newer text replaces one not sent yet. Any thread. */
+void jv_client_text(jv_client_t *c, const char *text);
+
 void jv_client_forget(jv_client_t *c);
 
 bool jv_client_online(jv_client_t *c);
