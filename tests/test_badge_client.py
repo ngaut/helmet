@@ -1,0 +1,296 @@
+"""The left-ear badge's Jarvis client (C, firmware/ear-voice/main/jarvis) against the real Jarvis
+server and fake ASR/LLM/TTS: discovery, pairing approved on the admin API, the challenge-response
+hello, a spoken hold-to-talk turn with pre-roll, Jarvis's voice coming back, a badge_face command,
+the battery state, revocation, and a rogue "Jarvis" on the network that answers discovery.
+Builds the client with tests/host/build.sh first.
+Run: python tests/test_badge_client.py"""
+import asyncio
+import json
+import math
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "server"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+import numpy as np                       # noqa: E402
+
+import fake_services                     # noqa: E402
+from aiohttp import WSMsgType, web       # noqa: E402
+
+from jarvis import audio, auth, pairing, tools  # noqa: E402
+from test_e2e import FAKE, JV, check, jarvis, results, start  # noqa: E402
+
+UDP = 18866
+ROGUE_UDP, ROGUE_WS = 18867, 18868
+
+
+async def main():
+    build = ROOT / "firmware/ear-voice/tests/host/build.sh"
+    subprocess.run([str(build)], check=True, capture_output=True)
+
+    fake = fake_services.make_app()
+    fr = await start(fake, FAKE)
+    base = f"http://127.0.0.1:{FAKE}/v1"
+    Path("/tmp/jarvis_badge_devices.json").unlink(missing_ok=True)
+    ctx, jr, http = await jarvis({"server": {"device_key": "secret-k", "log_dir": "/tmp/jarvis_test_logs",
+                                             "devices_file": "/tmp/jarvis_badge_devices.json"},
+                                  "llm": {"url": base}, "asr": {"backend": "mlx", "url": base},
+                                  "tts": {"backend": "mlx", "url": base}})
+    disc = await pairing.start_discovery("127.0.0.1", UDP, JV)
+
+    tmp = Path(tempfile.mkdtemp())
+    key_file, wav = tmp / "key", tmp / "speech.wav"
+    pcm = (0.2 * 32767 * np.sin(2 * math.pi * 220 * np.arange(16000 * 2) / 16000)).astype("<i2").tobytes()
+    wav.write_bytes(audio.pcm_to_wav(pcm, 16000))
+    fake["asr_calls"].clear()
+
+    proc = await asyncio.create_subprocess_exec(
+        "/tmp/badge_sim", "127.0.0.1", str(UDP), str(wav), "14",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        env=dict(os.environ, JV_KEY_FILE=str(key_file), ASAN_OPTIONS="detect_leaks=0"))
+    lines, t0, faced, battery = [], time.monotonic(), None, []
+
+    async def read():
+        nonlocal faced
+        while True:
+            raw = await proc.stdout.readline()
+            if not raw:
+                return
+            line = raw.decode().strip()
+            lines.append((round(time.monotonic() - t0, 2), line))
+            if line.startswith("LINK PAIRING "):
+                code = line.split()[2]
+                async with http.post(f"http://127.0.0.1:{JV}/api/pair", json={"code": code, "approve": True}) as r:
+                    assert r.status == 200
+            if line == "PHASE idle" and any(x[1].startswith("HEARD") for x in lines) and faced is None:
+                sess = next(iter(ctx["sessions"].values()))
+                battery.append(sess.state.get("battery"))
+                faced = [await tools.execute(sess, "badge_face", '{"mood":"happy"}'),
+                         await tools.execute(sess, "badge_face", '{"mood":"nonsense"}')]
+
+    reader = asyncio.create_task(read())
+    await asyncio.wait_for(proc.wait(), 40)
+    await reader
+    err = (await proc.stderr.read()).decode()
+    text = [l for _, l in lines]
+
+    check("finds Jarvis by UDP discovery and asks to pair with a six-digit code",
+          "LINK FINDING " in text[0] + " " and any(l.startswith("LINK PAIRING ") and len(l.split()[2]) == 6 for l in text),
+          text[:4])
+    stored = key_file.read_text() if key_file.exists() else ""
+    dev, _, key = stored.partition(":")
+    check("after approval the badge stores its own device id and key and connects with the handshake",
+          ctx["devices"].key_for(dev) == key and len(key) == 64 and key != "secret-k"
+          and any(l.startswith("LINK ONLINE") for l in text), (stored[:20], text[:6]))
+    m = ctx["turns"][0] if ctx["turns"] else {}
+    heard = fake["asr_calls"][-1] if fake["asr_calls"] else 0
+    check("hold-to-talk turn: 2 s of speech plus about 0.3 s of pre-roll reach the server",
+          m.get("input") == "audio" and 2.2 <= heard <= 2.45, (heard, m.get("input")))
+    check("the server's phases arrive in order", [l for l in text if l.startswith("PHASE")][:4]
+          == ["PHASE listening", "PHASE thinking", "PHASE speaking", "PHASE idle"],
+          [l for l in text if l.startswith("PHASE")])
+    audio_n = int(next(l for l in text if l.startswith("AUDIO")).split()[1])
+    check("Jarvis's voice comes back as 16 kHz PCM", audio_n > 16000 * 0.5, audio_n)
+    check("transcript and reply texts arrive", any(l.startswith("TEXT transcript") for l in text)
+          and any(l.startswith("TEXT reply") for l in text))
+    check("badge_face: shown and acknowledged; an unknown mood is refused",
+          faced and faced[0].get("ok") is True and faced[0].get("result") == {"mood": "happy"}
+          and faced[1].get("ok") is False and "FACE happy" in text, faced)
+    check("battery state sent after connecting", battery == [64], battery)
+    check("no memory errors in the C client (AddressSanitizer)", "ERROR: AddressSanitizer" not in err
+          and "runtime error" not in err, err[-600:])
+
+    # second run: the key is already stored, so no pairing
+    proc = await asyncio.create_subprocess_exec(
+        "/tmp/badge_sim", "127.0.0.1", str(UDP), "-", "3", stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE, env=dict(os.environ, JV_KEY_FILE=str(key_file), ASAN_OPTIONS="detect_leaks=0"))
+    out = (await asyncio.wait_for(proc.communicate(), 20))[0].decode().splitlines()
+    check("restart with a stored key: straight online, no pairing",
+          any(l.startswith("LINK ONLINE") for l in out) and not any(l.startswith("LINK PAIRING") for l in out), out[:4])
+
+    async def run_badge(seconds, approve=False, env=None, port=UDP):
+        proc = await asyncio.create_subprocess_exec(
+            "/tmp/badge_sim", "127.0.0.1", str(port), "-", str(seconds), stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=dict(os.environ, JV_KEY_FILE=str(key_file), ASAN_OPTIONS="detect_leaks=0", **(env or {})))
+        out = []
+        while True:
+            raw = await asyncio.wait_for(proc.stdout.readline(), 90)
+            if not raw:
+                break
+            line = raw.decode().strip()
+            out.append(line)
+            if approve and line.startswith("LINK PAIRING "):
+                async with http.post(f"http://127.0.0.1:{JV}/api/pair",
+                                     json={"code": line.split()[2], "approve": True}) as r:
+                    assert r.status == 200
+        err = (await proc.stderr.read()).decode()
+        await proc.wait()
+        return out, err
+
+    # revoked on the admin page: the badge says so, keeps its key and does not pair by itself
+    async with http.post(f"http://127.0.0.1:{JV}/api/device", json={"device": dev, "revoke": True}) as r:
+        assert r.status == 200
+    out2, _ = await run_badge(4)
+    check("revoked: the badge reports it, keeps its key and does not pair again by itself",
+          any("does not know this badge" in l for l in out2) and not any(l.startswith("LINK PAIRING") for l in out2)
+          and key_file.read_text() == stored, out2[:5])
+    out3, _ = await run_badge(12, approve=True, env={"JV_AUTO_FORGET": "1"})
+    dev3, _, key3 = key_file.read_text().partition(":")
+    check("holding the dot forgets the pairing; the badge pairs again and comes back online",
+          any(l.startswith("LINK PAIRING") for l in out3) and any(l.startswith("LINK ONLINE") for l in out3)
+          and dev3 != dev and ctx["devices"].key_for(dev3) == key3, out3[:8])
+
+    # the visor receiver (ESP32-C3) behind the badge: jv_visor_link + a fake receiver in badge_sim
+    async def visor_run(mode, seconds):
+        task = asyncio.create_task(run_badge(seconds, env={"JV_FAKE_VISOR": mode}))
+        got = {"caps": None, "results": [], "states": []}
+        t_end = time.monotonic() + seconds
+        while time.monotonic() < t_end and not task.done():
+            sess = next((s for s in ctx["sessions"].values() if s.node == "left-badge"), None)
+            if sess and "visor" in sess.caps and not got["results"]:
+                got["caps"] = sorted(sess.caps)
+                got["states"].append(sess.state.get("visor"))
+                t1 = time.monotonic()
+                r1 = await tools.execute(sess, "visor_set", '{"open": true}')
+                got["ms"] = round((time.monotonic() - t1) * 1000)
+                await asyncio.sleep(0.8)
+                got["states"].append(sess.state.get("visor"))
+                r2 = await tools.execute(sess, "visor_set", '{"open": false}')
+                r3 = await tools.execute(sess, "visor_set", '{"open": "maybe"}')
+                await asyncio.sleep(0.8)
+                got["states"].append(sess.state.get("visor"))
+                got["results"] = [r1, r2, r3]
+            elif sess and got["caps"] is None and mode == "dead":
+                got["caps"] = sorted(sess.caps)
+            await asyncio.sleep(0.05)
+        out, err = await task
+        return got, out, err
+
+    vis, vout, verr = await visor_run("1", 6)
+    r = vis["results"]
+    check("visor receiver answering: the badge adds the visor to its caps and reports it closed",
+          vis["caps"] == ["battery", "face", "visor"] and vis["states"][:1] == ["closed"], (vis, vout[:6]))
+    check("visor_set(open) is acknowledged once the receiver confirms, within a few ticks",
+          r and r[0].get("ok") is True and r[0].get("result", {}).get("visor") == "opening" and vis["ms"] < 300
+          and "RECEIVER open" in vout, (r, vis.get("ms")))
+    check("the badge's visor state follows the receiver: open after the move, closed after closing",
+          vis["states"][1:] == ["open", "closed"] and r[1].get("ok") is True and "RECEIVER close" in vout, vis["states"])
+    check("a malformed visor argument is refused before it reaches the badge", r[2].get("ok") is False, r[2:])
+    vis2, vout2, verr2 = await visor_run("dead", 4)
+    check("visor receiver silent (unpaired or off): no visor in caps, so Jarvis offers no visor tool",
+          vis2["caps"] == ["battery", "face"], (vis2, vout2[:4]))
+    task = asyncio.create_task(run_badge(11, env={"JV_FAKE_VISOR": "vanish"}))
+    lost, caps_seen = None, None
+    for _ in range(200):
+        sess = next((s for s in ctx["sessions"].values() if s.node == "left-badge"), None)
+        if sess and "visor" in sess.caps:
+            caps_seen = True
+            await asyncio.sleep(1.6)                     # the receiver loses power
+            t1 = time.monotonic()
+            lost = await tools.execute(sess, "visor_set", '{"open": true}')
+            lost["s"] = round(time.monotonic() - t1, 1)
+            await asyncio.sleep(2.5)
+            lost["caps_after"] = sorted(sess.caps)
+            break
+        await asyncio.sleep(0.05)
+    vout3, verr3 = await task
+    check("receiver lost: the command fails with a reason before Jarvis's own timeout, then the visor leaves the caps",
+          caps_seen and lost and lost.get("ok") is False and "receiver" in lost.get("error", "")
+          and "timeout" not in lost.get("error", "") and 5.0 <= lost["s"] <= 6.0
+          and lost["caps_after"] == ["battery", "face"], lost)
+    # a reconnect while a visor command is in flight: Jarvis numbers commands per connection, so
+    # the badge must not answer the new connection's command 1 with the old command 1's result
+    task = asyncio.create_task(run_badge(14, env={"JV_FAKE_VISOR": "slow"}))
+    stale = {}
+    for _ in range(200):
+        sess = next((s for s in ctx["sessions"].values() if s.node == "left-badge"), None)
+        if sess and "visor" in sess.caps:
+            first = asyncio.create_task(tools.execute(sess, "visor_set", '{"open": true}'))
+            await asyncio.sleep(0.3)
+            await sess.ws.close()                             # the Wi-Fi drops mid-command
+            for _ in range(100):                              # the badge comes back
+                s2 = next((s for s in ctx["sessions"].values() if s.node == "left-badge" and s is not sess), None)
+                if s2 and "visor" in s2.caps:
+                    break
+                await asyncio.sleep(0.05)
+            stale["second"] = await tools.execute(s2, "visor_set", '{"open": false}')   # replaces the first
+            stale["first"] = await first
+            break
+        await asyncio.sleep(0.05)
+    vout4, verr4 = await task
+    check("after a reconnect the new connection's command gets its own answer, not the old command's",
+          stale.get("second", {}).get("ok") is True and stale["second"].get("result", {}).get("visor") in ("closed", "closing")
+          and stale.get("first", {}).get("ok") is False, stale)
+    verr3 += verr4
+    check("no memory errors in the visor runs", all("ERROR: AddressSanitizer" not in e and "runtime error" not in e
+                                                    for e in (verr, verr2, verr3)), (verr + verr2 + verr3)[-400:])
+
+    # a rogue "Jarvis": answers discovery first (its own WebSocket port), then the real one's
+    seen = {"hello": None, "after": []}
+
+    async def rogue_ws(request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        first = True
+        async for m in ws:                    # every connection: hello, then anything else
+            if m.type == WSMsgType.TEXT and first:
+                first = False
+                seen["hello"] = json.loads(m.data)
+                await ws.send_str(json.dumps({"v": 1, "type": "challenge", "snonce": auth.new_nonce(),
+                                              "proof": "0" * 64}))
+            else:
+                seen["after"].append(json.loads(m.data).get("type") if m.type == WSMsgType.TEXT else m.type.name)
+        return ws
+    rapp = web.Application()
+    rapp.router.add_get("/helmet", rogue_ws)
+    rr = await start(rapp, ROGUE_WS)
+    loop = asyncio.get_running_loop()
+
+    class RogueDiscovery(asyncio.DatagramProtocol):
+        def connection_made(self, tr):
+            self.tr = tr
+
+        def datagram_received(self, data, addr):
+            self.tr.sendto(json.dumps({"v": 1, "type": "here", "port": ROGUE_WS}).encode(), addr)
+            if self.real:
+                self.tr.sendto(json.dumps({"v": 1, "type": "here", "port": JV}).encode(), addr)
+    rd_tr, rd = await loop.create_datagram_endpoint(RogueDiscovery, local_addr=("127.0.0.1", ROGUE_UDP))
+    rd.real = False
+    out4, err4 = await run_badge(3, port=ROGUE_UDP)
+    hello = seen["hello"] or {}
+    check("a rogue answering discovery gets no key: the hello carries only an id and a nonce",
+          hello.get("type") == "hello" and "key" not in hello and hello.get("device") == dev3
+          and len(hello.get("cnonce", "")) == 32, hello)
+    check("its fake proof is refused: no auth, no audio, nothing more is sent to it",
+          not [t for t in seen["after"] if t not in ("CLOSE", "CLOSED", "CLOSING")]
+          and any("pretends to be Jarvis" in l for l in out4)
+          and not any(l.startswith("LINK ONLINE") for l in out4), (seen["after"], out4[:5]))
+    seen.update(hello=None, after=[])
+    rd.real = True
+    out5, err5 = await run_badge(4, port=ROGUE_UDP)
+    check("with the real Jarvis answering too, the badge skips the rogue and connects to the one that proves the key",
+          seen["hello"] is not None and any(l == "LINK ONLINE 127.0.0.1" for l in out5), out5[:6])
+    check("no memory errors in these runs either", all("ERROR: AddressSanitizer" not in e and "runtime error" not in e
+                                                     for e in (err4, err5)), (err4 + err5)[-400:])
+    rd_tr.close()
+    await rr.cleanup()
+
+    disc.close()
+    await http.close()
+    await jr.cleanup()
+    await fr.cleanup()
+
+
+if __name__ == "__main__":
+    t = time.time()
+    asyncio.run(main())
+    ok = sum(r for _, r in results)
+    print(f"\n{ok}/{len(results)} passed in {time.time() - t:.1f}s")
+    sys.exit(0 if ok == len(results) else 1)

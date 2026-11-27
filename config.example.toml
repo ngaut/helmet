@@ -1,0 +1,66 @@
+# Copied to config.toml on first run (by any script in scripts/), with a random device key.
+
+[server]
+host = "0.0.0.0"          # the helmet connects over the LAN
+port = 8765               # 8000 is the LLM, 8001 is ASR / TTS
+device_key = "change-me"  # replaced with a random string on first run; the helmet and simulator use the same key
+admin_from_lan = false    # admin page / API are localhost-only (they show conversations and can move the visor)
+
+[llm]                     # your existing OpenAI-compatible LLM server
+url = "http://127.0.0.1:8000/v1"
+model = "unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M"
+temperature = 0.6
+max_tokens = 16384        # reasoning counts too; Inkling reasons at length, so leave plenty of room
+history_messages = 40     # recent messages Jarvis remembers (each turn adds a status note, a question and a reply); trimmed by half at once
+extra = { reasoning_effort = "none" }   # merged verbatim into every request
+# Inkling-2-Mini writes a thinking message before every answer, even at reasoning_effort none
+# (~200 chars, ~0.4 s); enable_thinking=false and thinking budgets do not stop it. Jarvis hands it a
+# finished thought instead, so its first token is the answer: first output 557 -> 168 ms, still
+# right 29/30 (5-reasoning-test.command). This needs Splash started with our template
+# (15-splash-fast.command); with Splash's own template the thought is ignored. "" turns it off.
+# A Chinese question gets a Chinese thought: with the English one the model added reasoning of its
+# own in 10 of 15 Chinese turns, with this one in 0 of 15 (17-multi-turn-test.command, 2026-11-26).
+# "in English" keeps English questions in English after Chinese ones (0 of 36 replies in the wrong
+# language, against 1 without it; a few more turns reason: 7 of 33 against 4).
+thought = "Thought done. Reply in English, in one or two short spoken sentences, or call the needed tool."
+thought_zh = "想好了。用一两句简短的口语回答，或调用需要的工具。"
+# Between turns Jarvis prefills the next prompt (system prompt, history, status note and an early
+# camera frame), so a question only adds its own words: prefill costs ~90 ms + 0.9 ms a token.
+prewarm = true
+# Splash request priority: Jarvis's turns go ahead of other apps' requests; prewarm runs in the
+# background. Leave "" for servers that do not take a priority field.
+priority = "foreground"
+
+[asr]                     # speech recognition: mlx-audio (scripts/start_audio.sh)
+backend = "mlx"           # mlx | mock
+url = "http://127.0.0.1:8001/v1"
+model = "mlx-community/Qwen3-ASR-0.6B-8bit"
+language = ""             # empty = auto-detect (English and Mandarin both work); or force e.g. "English"
+
+[tts]                     # speech synthesis: the same mlx-audio service
+backend = "mlx"           # mlx | say (macOS built-in, no model) | tone (beeps only)
+url = "http://127.0.0.1:8001/v1"
+model = "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16"
+voice = "Ryan"            # English: Ryan, Aiden; Mandarin: Vivian, Serena, Uncle_Fu, Dylan (Beijing), Eric (Sichuan)
+instruct = ""             # speaking style, e.g. "calm, composed British butler" (1.7B models only; 0.6B ignores it)
+lang_code = "auto"        # follows the reply language (Jarvis speaks English by default)
+streaming_interval = 0.32 # seconds of audio per streamed chunk; smaller = earlier first audio
+say_voice = "Tingting"    # macOS voice used when the TTS service is unreachable
+
+[vision]                  # Jarvis's eyes until the helmet has a camera: the Mac's webcam
+enabled = true
+source = "0"              # camera index (0 = built-in; an iPhone used as Continuity Camera may take 0), or "file:/path.jpg"
+settle_s = 0.6            # auto-exposure time after the camera opens
+keep_open = false         # true = faster looks, but the camera light stays on all the time
+max_side = 1280           # 1280x720 = the camera's own size and exactly 32x18 Inkling tokens (40 px each), no padding
+save_last = false         # true = keep the last picture in logs/last_look.jpg (debugging)
+# Vision model: empty = the [llm] server and model (Inkling-2-Mini reads images itself).
+# Optional separate model: url = "http://127.0.0.1:8002/v1", model = "mlx-community/Qwen3.5-9B-4bit"
+# (scripts/start_vision.sh; about 6 GB of disk).
+url = ""
+model = ""
+
+[jarvis]
+name = "Jarvis"
+system_prompt = ""        # empty = built-in prompt
+error_phrase = "Sorry, something went wrong on my end."   # spoken to the wearer when a turn fails

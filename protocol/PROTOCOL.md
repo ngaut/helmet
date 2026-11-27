@@ -1,0 +1,152 @@
+# Helmet ↔ Jarvis server protocol (v1, M0)
+
+WebSocket: `ws://<Mac address>:8765/helmet`. Defined in `server/jarvis/protocol.py`; the firmware C header will follow this document.
+
+## Frames
+
+- **Text frames**: JSON objects with at least `{"v": 1, "type": "..."}`. Anything that is not an object is ignored.
+- **Binary frames**: the first byte is the kind, the rest is audio.
+  - `0x01` up: microphone.
+  - `0x02` down: Jarvis's voice.
+- **Audio**: M0 uses `pcm16`: 16 kHz, mono, 16-bit little-endian, 20 ms per frame (640 bytes). `opus` comes later.
+
+## Finding Jarvis and pairing (badges on the LAN)
+
+- **Discovery**: the badge broadcasts `{"v":1,"type":"discover","node":"left-badge"}` to UDP port
+  8766 (`server.discovery_port`). Jarvis answers the sender with
+  `{"v":1,"type":"here","port":8765,"name":"Jarvis"}`. The badge collects every answer (up to 4)
+  and tries them in turn: only one that passes the handshake below is used, so a device that
+  merely answers discovery gets nothing.
+- **Pairing**: a badge without a key sends, as its first WebSocket message,
+  `{"v":1,"type":"pair","node":"left-badge","code":"482913"}` and shows the same six digits.
+  The server answers `{"type":"pairing","state":"waiting"}` and lists the request on the admin page
+  (local only). When the owner approves the code the badge shows, the server makes a key for this
+  badge alone, keeps it in `devices.json` (private, mode 0600) and sends
+  `{"type":"paired","device":"<12 hex>","key":"<64 hex>"}`, then closes. The badge stores both and
+  connects with `hello`. Declined or expired requests (180 s) get an `error`. At most 4 requests
+  wait at a time. First pairing trusts the Jarvis that answered discovery first.
+- **Revoking**: the admin page lists paired badges; Revoke deletes the key and closes the badge's
+  connection. The badge then reports "Jarvis does not know this badge" and keeps retrying slowly; it
+  does not pair again by itself (a device on the network could otherwise make it pair with another
+  "Jarvis"). Holding the badge's link dot for 3 s forgets the pairing and pairs again.
+
+## Connecting
+
+1. Within 10 s of connecting, the helmet sends `hello`. It names its key by id and never sends it:
+
+   ```json
+   {"v":1,"type":"hello","node":"left-badge","fw":"0.1","caps":["face","battery"],"device":"3f9a0c1d2e4b","cnonce":"<32 hex>","codec":"pcm16"}
+   ```
+
+   - `device` is the id from pairing, or `shared` for clients using `server.device_key` from
+     `config.toml` (the simulator, the mainboard). `cnonce` is 16 fresh random bytes, in hex.
+   - `caps` lists what this helmet has right now. Jarvis only sees the matching tools (turret tools need `turret`).
+   - After a reconnect with the same `node`, Jarvis still remembers the conversation.
+   - An old `hello` carrying `key` is refused.
+2. The server proves it knows the key: `challenge {snonce, proof}` with a fresh `snonce` (32 hex) and
+   `proof = HMAC-SHA256(key, "jarvis-server:" + cnonce + ":" + snonce)` as lowercase hex. An unknown
+   device gets `error {message: "unknown device"}` instead. The client checks `proof` (constant
+   time) and sends nothing more to a server that fails it.
+3. The client proves it: `auth {mac}`, `mac = HMAC-SHA256(key, "jarvis-client:" + snonce + ":" + cnonce)`.
+   A wrong `mac` gets `error {message: "bad key"}`; either error closes the connection.
+4. The server answers `welcome`: `{"session": 3, "tools": ["visor_set", …]}`.
+5. The helmet may send `state` at any time. Its fields are merged into the session state, e.g. `{"battery": 87, "visor": "closed"}`; the `status_get` tool reads it. A `caps` list in `state` replaces the capabilities.
+
+The handshake keeps the key off the network and stops impersonation in both directions. It does
+not encrypt the connection: audio and text after `welcome` are plain WebSocket, readable by a device
+that can intercept the LAN traffic.
+
+## A turn
+
+| Direction | Message | Meaning |
+| --- | --- | --- |
+| helmet → | `turn {action:"start"}` | The wearer starts talking. Interrupts any reply in progress (the server sends `audio_flush`) |
+| helmet → | binary `0x01` + pcm | The speech, up to 30 s |
+| helmet → | `turn {action:"end"}` | Done talking (under 0.25 s counts as an accidental press) |
+| helmet → | `turn {action:"cancel"}` | Never mind / interrupt |
+| helmet → | `text {text}` | Typed text (debugging; skips speech recognition) |
+| ← server | `status {phase}` | `listening` / `thinking` / `speaking` / `idle`. The badge changes its face accordingly; `idle` comes only after the audio has played |
+| ← server | `transcript {text}` | What was heard |
+| ← server | `reply {text}` | One sentence Jarvis is about to say |
+| ← server | binary `0x02` + pcm | Audio, paced to playback, at most 0.6 s ahead |
+| ← server | `audio_end` | All audio for this turn has been sent |
+| ← server | `audio_flush` | Drop audio that has not been played yet |
+| ← server | `metrics {…}` | Per-stage latency of this turn (ms) |
+| ← server | `error {message}` | Something failed (Jarvis also speaks a short apology) |
+
+## Tool calls
+
+The server sends `cmd`; the helmet executes it and answers `ack`. With no ack within 6 s the call counts as failed.
+
+```json
+{"v":1,"type":"cmd","id":7,"name":"visor_set","args":{"open":false}}
+{"v":1,"type":"ack","id":7,"ok":true,"result":{"visor":"closing"}}
+{"v":1,"type":"ack","id":7,"ok":false,"error":"visor blocked: motor current limit, stopped"}
+```
+
+| Tool | Needs cap | Arguments |
+| --- | --- | --- |
+| `visor_set` | `visor` | `open`: true = open fully, false = close (the visor has no positions in between) |
+| `badge_face` | `face` | `mood`: neutral, happy, sad, angry, surprised, sleepy, thinking, love |
+| `turret_aim` | `turret` | `yaw` −180–180, `pitch` −35–60 (laser stays off) |
+| `turret_home` | `turret` | — |
+| `status_get` | — | Handled by the server: reads `state` |
+| `time_now` | — | Handled by the server |
+
+- Commands carry a target value (`visor_set(open)`), never a toggle, so a retry is harmless.
+- The `visor` state is `"closed"`, `"open"`, `"closing"` or `"opening"`. The left badge acks
+  `visor_set` once the visor receiver has confirmed the new target (the servos are then still
+  moving, about 0.4 s), and offers the `visor` cap only while the receiver answers.
+- The mainboard must check every command again (interlocks, limits, current) and may refuse it.
+- There is no laser tool.
+
+# Visor receiver radio (left badge ↔ ESP32-C3, ESP-NOW)
+
+The visor servos are driven by an ESP32-C3 Super Mini (firmware: JonahXplorer/esp32c3supermini,
+`esp32c3/`). The left badge talks to it directly with ESP-NOW on the home Wi-Fi channel
+(`firmware/ear-voice/main/jarvis/jv_visor.c`); the receiver searches the channels and stays on the
+one its controllers use. It accepts only controllers whose Wi-Fi STA MAC is in its build-time list
+(at most three). The protocol has no encryption or authentication beyond that list.
+
+20 bytes, little-endian: `protocol` u32 = `0x33565253`, `session` u32 (random per controller start),
+`sequence` u32, then u8 `type`, `position`, `speed`, `moving`, `angle_deg`, `angle_limit_deg`,
+`channel`, `light`.
+
+| `type` | Meaning |
+| --- | --- |
+| 1 QUERY | ask for the state |
+| 2 SET_POSITION | `position` 0 = closed (A), 1 = open (B) |
+| 3 SET_SPEED / 4 SET_ANGLE / 6 SET_LIGHT | speed 10–50 µs per 10 ms, B angle, light 1 off / 2 on (the badge does not send these) |
+| 5 STATE | the reply: target `position`, `moving`, `speed`, B angle and its limit, `light` |
+
+- A command runs once: when its session is new or its sequence is higher than the last one run.
+  Every command (and query) is answered with STATE carrying the same session and sequence.
+- `channel` must equal the receiver's current channel, or it drops the packet.
+- The badge resends a command every 180 ms until the matching STATE (at most 5.5 s, the receiver
+  may be scanning), and queries every 0.5 s otherwise, which keeps the receiver on its channel.
+
+# Right-ear badge BLE motion service (for the "Helmet Motion" browser extension)
+
+The browser connects to the right-ear badge directly with Web Bluetooth (no server involved).
+
+| | UUID | |
+| --- | --- | --- |
+| Service | `6a4e3e10-6b3a-4c1e-9a7e-0d1e5b7a4a01` | advertised, so the browser's device picker can filter on it |
+| Pose | `6a4e3e10-6b3a-4c1e-9a7e-0d1e5b7a4a02` | notify, 50–100 Hz, 22 bytes |
+| Gesture | `6a4e3e10-6b3a-4c1e-9a7e-0d1e5b7a4a03` | notify, 1 byte: `1` nod, `2` shake, `3` recenter (long press) |
+
+Pose packet, little-endian:
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | u16 | sequence number |
+| 2 | i16 × 4 | orientation quaternion w, x, y, z, Q14 (16384 = 1.0) |
+| 10 | i16 × 3 | angular rate x, y, z, 0.1 °/s |
+| 16 | i16 × 3 | acceleration x, y, z, mg |
+
+- The badge advertises as `Helmet Motion R` (left-ear build: `Helmet Motion L`) with the service UUID in the advertising data; one central at a time.
+- Both characteristics can also be read (last value). The badge asks for a 15–30 ms connection interval; the central decides.
+- Recenter (gesture 3) comes from a long press on the badge screen.
+- The quaternion is the head orientation in a head frame: **x right, y forward, z up**, already remapped from the badge's mounting (each ear badge has its own axis map).
+- Yaw drifts (no magnetometer); the extension treats the first packet after connecting, and every recenter, as "straight ahead".
+- The extension converts it to pitch (+ nod down), roll (+ right ear down) and yaw (+ turn right), using the rotation order yaw (z), pitch (x), roll (y).

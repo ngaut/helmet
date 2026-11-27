@@ -1,0 +1,16 @@
+menu "Helmet ear voice"
+
+config JV_VISOR
+    bool "Drive the visor receiver (ESP32-C3) over ESP-NOW"
+    default y
+    help
+        The badge talks to the visor's ESP32-C3 receiver directly, so Jarvis can open and close
+        the visor without the reactor controller. The receiver only accepts badges whose Wi-Fi
+        STA MAC is in its pairing list (the badge logs its MAC at start).
+
+config JV_VISOR_RECEIVER_MAC
+    string "Visor receiver Wi-Fi STA MAC"
+    depends on JV_VISOR
+    default "00:00:00:00:00:00"
+
+endmenu

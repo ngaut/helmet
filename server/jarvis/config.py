@@ -1,0 +1,104 @@
+"""Load config.toml; anything missing falls back to these defaults."""
+import copy
+import tomllib
+from pathlib import Path
+
+DEFAULTS = {
+    "server": {
+        "host": "0.0.0.0",          # the helmet connects over the LAN
+        "port": 8765,
+        "discovery_port": 8766,     # UDP: badges find Jarvis on the LAN (0 = off)
+        "device_key": "change-me",  # the shared key (simulator, mainboard); badges get their own
+        "devices_file": "devices.json",   # paired badges and their keys (private; relative to the repo)
+        "log_dir": "logs",
+        "admin_from_lan": False,    # admin page / API: localhost only by default
+    },
+    "llm": {
+        "url": "http://127.0.0.1:8000/v1",
+        "model": "unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M",
+        "api_key": "",
+        "temperature": 0.6,
+        "max_tokens": 16384,        # includes reasoning tokens
+        "timeout": 120,
+        "history_messages": 40,
+        "extra": {},                # merged verbatim into the request body (e.g. reasoning switches)
+        # A finished thought handed to Inkling 2 so it answers without reasoning first (needs Splash
+        # started with server/jarvis/templates/inkling2_jarvis.jinja; config.example.toml). "" = off.
+        "thought": "",
+        "thought_zh": "",           # used when the wearer speaks Chinese; "" = use thought
+        "prewarm": True,            # prefill the next prompt between turns (turn.prewarm)
+        "priority": "",             # Splash: "foreground" puts Jarvis's turns ahead of other apps'
+                                    # requests, and its prewarm then runs as "background"; "" = not sent
+    },
+    "asr": {
+        "backend": "mlx",           # mlx | mock
+        "url": "http://127.0.0.1:8001/v1",
+        "model": "mlx-community/Qwen3-ASR-0.6B-8bit",
+        "language": "",             # empty = auto-detect
+        "mock_text": "close the visor",
+        "timeout": 30,
+    },
+    "tts": {
+        "backend": "mlx",           # mlx | say | tone
+        "url": "http://127.0.0.1:8001/v1",
+        "model": "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16",
+        "voice": "Ryan",
+        "instruct": "",
+        "lang_code": "auto",         # follows the reply language
+        "streaming_interval": 0.32,
+        "sample_rate": 0,           # 0 = probe at startup
+        "say_voice": "Tingting",    # macOS voice used by backend = say (and as fallback)
+        "timeout": 60,
+    },
+    "vision": {
+        "enabled": True,
+        "source": "0",              # camera index (0 = the Mac's built-in camera) or "file:/path/to/image.jpg"
+        "width": 1280,
+        "height": 720,
+        "settle_s": 1.2,            # longest wait for auto-exposure to settle (usually much less)
+        "keep_open": False,         # True = faster looks, but the camera light stays on
+        "max_side": 1280,           # 1280x720: the camera's own size, and exactly 32x18 of Inkling's 40-px tokens (no padding)
+        "jpeg_quality": 85,
+        "save_last": False,         # True = keep the last picture in logs/last_look.jpg (debugging)
+        # The vision model. Empty = the [llm] server and model: Inkling-2-Mini reads images itself.
+        # A separate model (e.g. mlx-vlm via scripts/start_vision.sh) can be set here instead.
+        "url": "",
+        "model": "",
+        "max_tokens": 0,            # 0 = same as [llm]
+        "extra": None,              # None = same as [llm]
+    },
+    "jarvis": {
+        "name": "Jarvis",
+        "system_prompt": "",        # empty = built-in prompt
+        "error_phrase": "Sorry, something went wrong on my end.",   # spoken to the wearer when a turn fails
+    },
+}
+
+
+def _merge(base, over):
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            _merge(base[k], v)
+        else:
+            base[k] = v
+    return base
+
+
+def vision_llm(cfg):
+    """The [llm] settings with the [vision] overrides applied."""
+    v, out = cfg["vision"], dict(cfg["llm"])
+    for k in ("url", "model", "max_tokens"):
+        if v.get(k):
+            out[k] = v[k]
+    if v.get("extra") is not None:
+        out["extra"] = v["extra"]
+    return out
+
+
+def load(path):
+    cfg = copy.deepcopy(DEFAULTS)
+    p = Path(path)
+    if p.exists():
+        with open(p, "rb") as f:
+            _merge(cfg, tomllib.load(f))
+    return cfg

@@ -1,0 +1,16 @@
+[
+ {"id": "u1", "speaker": "aiden", "lang": "English", "text": "Hi Vega, introduce yourself."},
+ {"id": "v1", "speaker": "ryan", "lang": "English", "text": "I'm Vega, your helmet assistant. I can open and close the visor, show a mood on the ear badges, and use the camera to see what's in front of you."},
+ {"id": "u2", "speaker": "aiden", "lang": "English", "text": "Open the visor halfway."},
+ {"id": "v2", "speaker": "ryan", "lang": "English", "text": "The visor only opens fully or closes fully, so I can't set it halfway. Want me to open it fully?"},
+ {"id": "u3", "speaker": "aiden", "lang": "English", "text": "Open the visor."},
+ {"id": "v3", "speaker": "ryan", "lang": "English", "text": "Opening the visor."},
+ {"id": "u4", "speaker": "aiden", "lang": "English", "text": "What number is written here, and what colour is the square?"},
+ {"id": "v4", "speaker": "ryan", "lang": "English", "text": "The number is 42, and the square is red."},
+ {"id": "u5", "speaker": "aiden", "lang": "English", "text": "What's the battery level?"},
+ {"id": "v5", "speaker": "ryan", "lang": "English", "text": "Battery is at 87%."},
+ {"id": "u6", "speaker": "vivian", "lang": "Chinese", "text": "现在几点？"},
+ {"id": "v6", "speaker": "ryan", "lang": "Chinese", "text": "现在是晚上十点零七分。"},
+ {"id": "u7", "speaker": "aiden", "lang": "English", "text": "Close the visor."},
+ {"id": "v7", "speaker": "ryan", "lang": "English", "text": "Closing the visor."}
+]

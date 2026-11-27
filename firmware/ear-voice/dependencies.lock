@@ -1,0 +1,17 @@
+dependencies:
+  idf:
+    source:
+      type: idf
+    version: 5.5.4
+  lvgl:
+    dependencies: []
+    source:
+      path: /home/claude/helmet-os/firmware/ear-voice/components/lvgl
+      type: local
+    version: 8.3.11
+direct_dependencies:
+- idf
+- lvgl/lvgl
+manifest_hash: 38af604a9493b67c99de54285a1b9a1fee848c1061cc5e06db03ea66d9cfe503
+target: esp32s3
+version: 2.0.0

@@ -1,0 +1,20 @@
+# local, private or generated: never committed
+config.toml
+config.toml.old
+devices.json
+devices.tmp
+helmet_model.bin
+helmet_model.tmp
+logs/
+_to_delete/
+sim/sim_out/
+sim/studio_out/
+.venv*/
+__pycache__/
+*.pyc
+.DS_Store
+*.tgz
+*.bundle
+firmware/*/build/
+firmware/*/managed_components/
+firmware/*/sdkconfig.old

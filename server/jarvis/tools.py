@@ -1,0 +1,114 @@
+"""Tools Jarvis can call. Only tools whose capability (cap) the helmet reported are offered.
+The helmet mainboard checks every command again (interlocks, limits); this validation is only
+the first line. There is deliberately no laser tool."""
+import datetime
+import json
+import math
+
+MOODS = ["neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", "love"]
+
+SPECS = {
+    "visor_set": {
+        "cap": "visor",
+        "description": "Open or close the visor (the faceplate). It only opens fully or closes fully.",
+        "parameters": {"type": "object", "properties": {
+            "open": {"type": "boolean", "description": "true = open, false = close"}},
+            "required": ["open"]},
+    },
+    "badge_face": {
+        "cap": "face",
+        "description": "Change the face shown on the ear badge displays, so people nearby can see Jarvis's mood.",
+        "parameters": {"type": "object", "properties": {
+            "mood": {"type": "string", "enum": MOODS}}, "required": ["mood"]},
+    },
+    "turret_aim": {
+        "cap": "turret",
+        "description": "Point the crown turret in a direction (the laser stays off).",
+        "parameters": {"type": "object", "properties": {
+            "yaw": {"type": "number", "minimum": -180, "maximum": 180, "description": "degrees, positive = right"},
+            "pitch": {"type": "number", "minimum": -35, "maximum": 60, "description": "degrees, positive = up"}},
+            "required": ["yaw", "pitch"]},
+    },
+    "turret_home": {
+        "cap": "turret",
+        "description": "Return the turret to straight ahead.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    "look": {
+        "cap": "camera",
+        "description": "Look through the camera and answer a question about what it sees. "
+                       "Use it for anything that needs eyes: what is in front of you, what the user is "
+                       "holding or wearing, reading text, colours, counting things.",
+        "parameters": {"type": "object", "properties": {
+            "question": {"type": "string", "description": "what to find out from the picture, in the user's words"}},
+            "required": ["question"]},
+    },
+    "status_get": {
+        "cap": None, "local": True,
+        "description": "Read the helmet status: battery, visor, which parts are online.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    "time_now": {
+        "cap": None, "local": True,
+        "description": "Read the current date and time.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+}
+
+
+def schemas(caps):
+    out = []
+    for name, s in SPECS.items():
+        if s["cap"] and s["cap"] not in caps:
+            continue
+        out.append({"type": "function", "function": {
+            "name": name, "description": s["description"], "parameters": s["parameters"]}})
+    return out
+
+
+def _check(name, args):
+    props = SPECS[name]["parameters"]["properties"]
+    for k in SPECS[name]["parameters"].get("required", []):
+        if k not in args:
+            raise ValueError(f"missing argument {k}")
+    clean = {}
+    for k, v in args.items():
+        p = props.get(k)
+        if p is None:
+            continue
+        if p["type"] == "boolean":
+            if isinstance(v, str) and v.lower() in ("true", "false"):
+                v = v.lower() == "true"
+            if not isinstance(v, bool):
+                raise ValueError(f"{k} must be true or false")
+        if p["type"] == "number":
+            v = float(v)
+            if not math.isfinite(v):
+                raise ValueError(f"{k} must be a finite number")
+            if ("minimum" in p and v < p["minimum"]) or ("maximum" in p and v > p["maximum"]):
+                raise ValueError(f"{k}={v} is outside {p.get('minimum')}..{p.get('maximum')}")
+        if "enum" in p and v not in p["enum"]:
+            raise ValueError(f"{k}={v} is not one of {p['enum']}")
+        clean[k] = v
+    return clean
+
+
+async def execute(session, name, arguments):
+    """Return the result handed back to the LLM (a dict). Errors are dicts too, so Jarvis can say them."""
+    if name not in SPECS:
+        return {"ok": False, "error": f"no such tool: {name}"}
+    spec = SPECS[name]
+    if spec["cap"] and spec["cap"] not in session.caps:
+        return {"ok": False, "error": "this part is not installed on the helmet"}
+    try:
+        args = json.loads(arguments) if isinstance(arguments, str) and arguments.strip() else (arguments or {})
+        if not isinstance(args, dict):
+            raise ValueError("arguments must be an object")
+        args = _check(name, args)
+    except (ValueError, TypeError, json.JSONDecodeError) as e:
+        return {"ok": False, "error": str(e)}
+    if name == "status_get":
+        return {"ok": True, **session.state, "parts_online": sorted(session.caps)}
+    if name == "time_now":
+        return {"ok": True, "now": datetime.datetime.now().strftime("%Y-%m-%d %H:%M %A")}
+    return await session.call(name, args)

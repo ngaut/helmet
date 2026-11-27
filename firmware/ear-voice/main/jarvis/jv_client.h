@@ -1,0 +1,82 @@
+/*
+ * The badge's side of protocol/PROTOCOL.md: find Jarvis on the LAN, pair once, then hold-to-talk
+ * voice turns. Runs on one network task (jv_client_run never returns); the microphone, the UI
+ * and the speaker talk to it through the thread-safe calls below.
+ * Portable: the same code is tested on a PC against the real Jarvis server.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    JV_FINDING = 0,    /* looking for Jarvis on the LAN */
+    JV_PAIRING,        /* detail = the six-digit code to approve on the admin page */
+    JV_CONNECTING,
+    JV_ONLINE,
+    JV_OFFLINE,        /* detail = why; it retries by itself */
+} jv_link_t;
+
+typedef struct {
+    const char *node;            /* e.g. "left-badge" */
+    const char *fw;
+    const char *caps_json;       /* JSON array at start, e.g. "[\"face\",\"battery\"]" (see jv_client_caps) */
+    const char *discovery_addr;  /* "255.255.255.255" on the badge */
+    uint16_t discovery_port;     /* 8766 */
+    uint32_t preroll_ms;         /* sound from just before the press, sent with the turn (300) */
+
+    /* All callbacks run on the network task. Keep them short; no UI calls. */
+    void (*on_link)(jv_link_t link, const char *detail, void *user);
+    void (*on_phase)(const char *phase, void *user);               /* listening / thinking / speaking / idle */
+    void (*on_audio)(const int16_t *pcm, size_t samples, void *user);  /* Jarvis's voice, 16 kHz mono */
+    void (*on_flush)(void *user);                                   /* drop queued playback */
+    bool (*on_face)(const char *mood, void *user);                  /* badge_face command; false = refused */
+    void (*on_text)(const char *kind, const char *text, void *user);  /* "transcript" / "reply" */
+    /* Any other command (e.g. visor_set). Return true to take it: the badge then answers it
+       later with jv_client_ack(tag, ...), from any thread. false = "not available on this badge".
+       tag is unique per command; an answer arriving after the connection changed is dropped. */
+    bool (*on_command)(uint32_t tag, const char *name, const char *args_json, void *user);
+    void *user;
+} jv_config_t;
+
+typedef struct jv_client jv_client_t;
+
+jv_client_t *jv_client_new(const jv_config_t *config);
+
+/* The network loop: discovery, pairing, connection, reconnects. Never returns. */
+void jv_client_run(jv_client_t *c);
+
+/* For the host test: run until online + idle for this long after the last turn, then return. */
+void jv_client_run_for(jv_client_t *c, uint32_t ms);
+
+/* Any thread. Microphone samples, 16 kHz mono; kept as pre-roll while not talking. */
+void jv_client_mic(jv_client_t *c, const int16_t *samples, size_t count);
+
+/* Any thread. Hold-to-talk: true when the finger goes down, false when it lifts. */
+void jv_client_talk(jv_client_t *c, bool down);
+
+/* Any thread. One state field, value as JSON, e.g. ("battery", "87") or ("visor", "\"closed\"").
+   Sent at once when online, and every field again after each (re)connect. Up to 8 keys. */
+void jv_client_state(jv_client_t *c, const char *key, const char *value_json);
+
+/* Any thread. What the helmet has right now, a JSON array; sent as state and used in hello. */
+void jv_client_caps(jv_client_t *c, const char *caps_json);
+
+/* Any thread. Answer a command taken by on_command (its tag): ok with an optional result object
+   (JSON), or an error text. Dropped if the command came on an earlier connection. */
+void jv_client_ack(jv_client_t *c, uint32_t tag, bool ok, const char *result_json, const char *error);
+
+/* Any thread. Forget the device key: the next connection pairs again. */
+void jv_client_forget(jv_client_t *c);
+
+bool jv_client_online(jv_client_t *c);
+
+#ifdef __cplusplus
+}
+#endif

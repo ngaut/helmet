@@ -1,0 +1,144 @@
+/*
+ * The badge's Jarvis client on a PC, for tests: the real jv_client / jv_ws code, a fake
+ * microphone (silence, or a WAV while "the finger is down") and a fake speaker that counts samples.
+ * Prints one event per line on stdout: LINK <state> <detail> / PHASE <p> / AUDIO <samples> /
+ * FACE <mood> / TEXT <kind> <text> / HEARD <samples sent> / RECEIVER <open|close>.
+ * JV_FAKE_VISOR (see fake_receiver.c) adds the visor receiver behind the real jv_visor_link.
+ *   badge_sim <discovery addr> <discovery port> <wav or -> <seconds to run>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "fake_receiver.h"
+#include "jv_client.h"
+#include "jv_port.h"
+#include "jv_visor_link.h"
+
+static jv_client_t *client;
+static volatile int online, talk_done;
+static volatile uint32_t online_at;
+static long audio_samples;
+static int16_t *wav;
+static size_t wav_n;
+
+static void on_link(jv_link_t l, const char *d, void *u)
+{
+    static const char *N[] = {"FINDING", "PAIRING", "CONNECTING", "ONLINE", "OFFLINE"};
+    printf("LINK %s %s\n", N[l], d);
+    fflush(stdout);
+    if (l == JV_OFFLINE && strstr(d, "does not know") && getenv("JV_AUTO_FORGET")) {
+        jv_client_forget(client);            /* the wearer holding the dot */
+    }
+    if (l == JV_ONLINE && !online) {
+        online_at = jv_now_ms();
+        online = 1;
+    }
+}
+static void on_phase(const char *p, void *u) { printf("PHASE %s\n", p); fflush(stdout); }
+static void on_audio(const int16_t *pcm, size_t n, void *u) { audio_samples += (long)n; }
+static void on_flush(void *u) { printf("FLUSH\n"); fflush(stdout); }
+static bool on_face(const char *mood, void *u)
+{
+    printf("FACE %s\n", mood);
+    fflush(stdout);
+    return strcmp(mood, "nonsense") != 0;
+}
+static void on_text(const char *k, const char *t, void *u) { printf("TEXT %s %s\n", k, t); fflush(stdout); }
+
+static jv_visor_link_t visor;
+
+static bool on_command(uint32_t id, const char *name, const char *args, void *u)
+{
+    printf("CMD %s %s\n", name, args);
+    fflush(stdout);
+    return fake_receiver_present() && jv_visor_link_command(&visor, id, name, args);
+}
+
+/* The radio: what visor.c does over ESP-NOW, here a direct call into the fake receiver. */
+static void send_packet(const jv_servo_msg_t *m, void *u)
+{
+    jv_servo_msg_t out = *m;
+    out.channel = fake_receiver_channel();
+    uint8_t bytes[JV_SERVO_BYTES], reply[JV_SERVO_BYTES];
+    jv_servo_encode(bytes, &out);
+    if (fake_receiver_handle(bytes, sizeof bytes, reply)) {
+        jv_visor_link_packet(&visor, reply, sizeof reply, jv_now_ms());
+    }
+}
+
+static void *radio(void *arg)
+{
+    for (;;) {
+        jv_visor_link_tick(&visor, jv_now_ms(), send_packet, NULL);
+        usleep(10000);
+    }
+    return NULL;
+}
+
+static void *mic(void *arg)
+{
+    int16_t block[256];                       /* 16 ms at 16 kHz, like the badge */
+    size_t pos = 0;
+    int talking = 0;
+    for (;;) {
+        memset(block, 0, sizeof block);
+        /* press 0.6 s after coming online, so the pre-roll has real microphone history */
+        if (online && wav && !talk_done && jv_now_ms() - online_at > 600) {
+            if (!talking) {
+                jv_client_talk(client, true);
+                talking = 1;
+            }
+            size_t k = wav_n - pos < 256 ? wav_n - pos : 256;
+            memcpy(block, wav + pos, k * 2);
+            pos += k;
+            if (pos >= wav_n) {
+                jv_client_talk(client, false);
+                talk_done = 1;
+                printf("HEARD %zu\n", wav_n);
+                fflush(stdout);
+            }
+        }
+        jv_client_mic(client, block, 256);
+        usleep(16000);
+    }
+    return NULL;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 5) return 2;
+    if (strcmp(argv[3], "-") != 0) {
+        FILE *f = fopen(argv[3], "rb");
+        if (!f) return 3;
+        fseek(f, 0, SEEK_END);
+        long sz = ftell(f) - 44;
+        fseek(f, 44, SEEK_SET);
+        wav = malloc((size_t)sz);
+        wav_n = fread(wav, 1, (size_t)sz, f) / 2;
+        fclose(f);
+    }
+    jv_config_t cfg = {
+        .node = "left-badge", .fw = "sim", .caps_json = "[\"face\",\"battery\"]",
+        .discovery_addr = argv[1], .discovery_port = (uint16_t)atoi(argv[2]), .preroll_ms = 300,
+        .on_link = on_link, .on_phase = on_phase, .on_audio = on_audio, .on_flush = on_flush,
+        .on_face = on_face, .on_text = on_text, .on_command = on_command,
+    };
+    client = jv_client_new(&cfg);
+    jv_client_state(client, "battery", "64");
+    pthread_t t;
+    pthread_create(&t, NULL, mic, NULL);
+    fake_receiver_init();
+    if (fake_receiver_present()) {
+        jv_visor_link_init(&visor, client, "\"face\",\"battery\"", jv_random());
+        pthread_create(&t, NULL, radio, NULL);
+    }
+    jv_client_run_for(client, (uint32_t)atoi(argv[4]) * 1000);
+    printf("AUDIO %ld\n", audio_samples);
+    printf("END\n");
+    fflush(stdout);
+    return 0;
+}

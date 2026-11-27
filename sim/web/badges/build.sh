@@ -1,0 +1,46 @@
+#!/bin/bash
+# Builds the two badges for the web simulator from the firmware sources:
+#   server/jarvis/sim_web/left.wasm, server/jarvis/sim_web/right.wasm
+# Needs Zig's C compiler (pip install ziglang): wasm32-wasi libc, reactor modules with no imports
+# other than the page's "sim" functions and a few WASI ones the page stubs.
+set -e
+HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$HERE/../../.."; FW="$ROOT/firmware"; HL="$FW/common/helmet_light"
+OUT="$ROOT/server/jarvis/sim_web"
+CJSON="${IDF_PATH:-$HOME/esp/esp-idf}/components/json/cJSON"
+CC="${ZIGCC:-python3 -m ziglang cc}"
+WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
+
+# The lighting art: the same .rgb565/.bin assets the badge links, as C arrays with the symbol
+# names `ld -r -b binary` gives them (wasm-ld has no binary input).
+for f in "$HL"/assets/*.rgb565 "$HL"/assets/*.bin; do
+  b=$(basename "$f"); sym="_binary_${b//[^A-Za-z0-9]/_}"
+  python3 - "$f" "$sym" > "$WORK/${b//./_}.c" <<'PY'
+import sys
+data = open(sys.argv[1], "rb").read(); s = sys.argv[2]
+print("#include <stddef.h>")
+print(f"const unsigned char {s}_start[{len(data) + 1}] __attribute__((aligned(4))) = {{")
+for i in range(0, len(data), 24):
+    print(",".join(str(b) for b in data[i:i + 24]) + ",")
+print("0};")
+PY
+done
+ASSETS=$(ls "$WORK"/*.c)
+LIGHT="$HL/helmet_light.c $HL/helmet_light_draw.c $HL/lighting_art.c $HL/light_pixels.c $HL/lighting_sync.c $HL/reactor_transition.c"
+
+build() {  # <name> <firmware> <stub dir> <glue.c> <extra sources...>
+  local name=$1 fwd=$2 stub=$3 glue=$4; shift 4
+  local SRC; SRC=$(find "$FW/$fwd/components/lvgl/src" -name '*.c')
+  $CC -target wasm32-wasi -mexec-model=reactor -O2 -s -w \
+    -DLV_CONF_KCONFIG_EXTERNAL_INCLUDE='"host_lv_conf_ext.h"' -DLV_CONF_SKIP \
+    -I"$HERE/$stub" -I"$HERE" -I"$FW/$fwd/components/lvgl" -I"$FW/$fwd/main" -I"$FW/$fwd/main/apps" \
+    -I"$FW/$fwd/main/jarvis" -I"$FW/ear-voice/main/jarvis" -I"$HL/include" -I"$CJSON" \
+    $SRC "$FW/$fwd/components/sdgoods_board/fonts/si_yuan_black_icon_16.c" \
+    "$FW/$fwd/main/apps/ui_helloapp.c" "$FW/$fwd/main/apps/ui_face.c" $LIGHT $ASSETS \
+    "$HERE/sim_port.c" "$HERE/$glue" "$@" -o "$OUT/$name.wasm"
+}
+mkdir -p "$OUT"
+VJ="$FW/ear-voice/main/jarvis"
+build left ear-voice stub_left left_badge.c "$VJ/jv_visor.c" "$VJ/jv_visor_link.c" "$HERE/sim_receiver.c" "$CJSON/cJSON.c" &
+build right ear-motion stub_right right_badge.c &
+wait %1 && wait %2
+ls -la "$OUT"/left.wasm "$OUT"/right.wasm

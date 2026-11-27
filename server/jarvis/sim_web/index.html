@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Helmet simulator</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #0b0d10; --panel: #12161b; --line: #222a33; --ink: #e8edf2; --dim: #8593a1; --faint: #56626e;
+    --accent: #33c8f0; --ok: #3ecf8e; --warn: #f2b84b; --bad: #f06a5f; --orange: #fe5000;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", sans-serif; }
+  body { display: grid; grid-template-rows: auto 1fr auto; min-height: 100vh; }
+  header { display: flex; align-items: baseline; gap: 16px; padding: 14px 22px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: .01em; }
+  header .sub { color: var(--dim); font-size: 13px; }
+  header .link { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dim); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); display: inline-block; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .dot.warn { background: var(--warn); }
+  .dot.bad { background: var(--bad); }
+
+  main { display: grid; grid-template-columns: minmax(250px, 330px) 1fr minmax(250px, 330px); gap: 0; min-height: 0; }
+  .badge { display: flex; flex-direction: column; align-items: center; padding: 22px 18px; gap: 12px; }
+  .badge h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--dim); letter-spacing: .06em; text-transform: uppercase; }
+  .bezel { position: relative; width: min(100%, 288px); aspect-ratio: 1; border-radius: 50%; padding: 14px;
+    background: radial-gradient(circle at 35% 30%, #2a2f36, #0d0f12 70%); box-shadow: 0 0 0 2px #050607, 0 0 0 3px var(--orange), 0 18px 40px #000a; }
+  .bezel canvas { width: 100%; height: 100%; border-radius: 50%; display: block; touch-action: none; cursor: pointer; background: #000; }
+  .badge .hint { color: var(--faint); font-size: 12px; text-align: center; max-width: 260px; }
+  .facts { width: 100%; max-width: 288px; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12.5px; }
+  .facts dt { color: var(--faint); }
+  .facts dd { margin: 0; font-family: var(--mono); color: var(--ink); text-align: right; }
+
+  .stage { position: relative; min-height: 420px; border-left: 1px solid var(--line); border-right: 1px solid var(--line);
+    background: radial-gradient(ellipse at 50% 40%, #1a2129 0%, #0b0d10 70%); cursor: grab; }
+  .stage:active { cursor: grabbing; }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .stage .tag { position: absolute; left: 16px; top: 14px; font-size: 12px; color: var(--dim); pointer-events: none; }
+  .stage .visorbar { position: absolute; left: 16px; right: 16px; bottom: 14px; display: flex; align-items: center; gap: 10px;
+    font-size: 12px; color: var(--dim); pointer-events: none; }
+  .visorbar .track { flex: 1; height: 4px; border-radius: 2px; background: #ffffff14; overflow: hidden; }
+  .visorbar .fill { height: 100%; width: 0; background: var(--accent); }
+  .drop { position: absolute; inset: 40px; display: none; flex-direction: column; align-items: center; justify-content: center;
+    gap: 10px; text-align: center; border: 1.5px dashed #3a4654; border-radius: 14px; color: var(--dim); padding: 24px; cursor: default; }
+  .drop.show { display: flex; }
+  .drop.over { border-color: var(--accent); color: var(--ink); background: #33c8f00d; }
+  .drop b { color: var(--ink); font-weight: 600; font-size: 15px; }
+  .drop label { color: var(--accent); cursor: pointer; text-decoration: underline; }
+
+  footer { display: grid; grid-template-columns: 1.3fr 1fr 1fr; border-top: 1px solid var(--line); min-height: 280px; }
+  footer section { padding: 14px 18px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  footer section:last-child { border-right: 0; }
+  footer h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--dim); letter-spacing: .06em; text-transform: uppercase; }
+  .talk { display: flex; gap: 8px; }
+  button, input[type=text] { font: inherit; color: var(--ink); background: #1a2027; border: 1px solid #2c3640; border-radius: 8px; padding: 8px 12px; }
+  button { cursor: pointer; }
+  button:hover { border-color: #3d4a57; }
+  button.primary { background: #123847; border-color: #1f6077; }
+  button.primary.held { background: var(--accent); color: #04121a; border-color: var(--accent); }
+  input[type=text] { flex: 1; min-width: 0; }
+  .chat { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; max-height: 230px; padding-right: 4px; }
+  .msg { max-width: 92%; padding: 6px 10px; border-radius: 10px; font-size: 13.5px; }
+  .msg.you { align-self: flex-end; background: #1d2a35; }
+  .msg.ai { align-self: flex-start; background: #14232b; border: 1px solid #1d3a47; }
+  .msg.sys { align-self: center; color: var(--faint); font-size: 12px; padding: 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { font-family: var(--mono); font-size: 12px; padding: 3px 8px; border-radius: 6px; background: #ffffff0a; color: var(--dim); }
+  .chip b { color: var(--ink); font-weight: 500; }
+  .row { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+  .row .grow { flex: 1; }
+  .row output { font-family: var(--mono); color: var(--ink); min-width: 42px; text-align: right; }
+  input[type=range] { accent-color: var(--accent); }
+  .switch { position: relative; width: 38px; height: 22px; flex: none; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch span { position: absolute; inset: 0; border-radius: 11px; background: #2a333d; transition: .15s; cursor: pointer; }
+  .switch span::after { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #cfd8e0; transition: .15s; }
+  .switch input:checked + span { background: var(--accent); }
+  .switch input:checked + span::after { transform: translateX(16px); background: #fff; }
+  .log { font-family: var(--mono); font-size: 11.5px; color: var(--dim); overflow-y: auto; max-height: 120px; white-space: pre-wrap; }
+  .note { font-size: 12px; color: var(--faint); }
+  kbd { font-family: var(--mono); font-size: 11px; padding: 1px 5px; border: 1px solid #34404c; border-radius: 4px; color: var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Helmet simulator</h1>
+  <span class="sub">Badge firmware compiled to WebAssembly · live Jarvis on this Mac</span>
+  <span class="link"><span class="dot" id="linkDot"></span><span id="linkText">starting…</span></span>
+</header>
+
+<main>
+  <div class="badge">
+    <h2>Left ear · voice</h2>
+    <div class="bezel"><canvas id="left" width="360" height="360"></canvas></div>
+    <div class="hint">Hold the screen to talk, like the real badge. <kbd>Space</kbd> works too.</div>
+    <dl class="facts">
+      <dt>Phase</dt><dd id="fPhase">idle</dd>
+      <dt>Visor (badge view)</dt><dd id="fVisor">—</dd>
+      <dt>Caps sent to Jarvis</dt><dd id="fCaps">—</dd>
+      <dt>Side light</dt><dd id="fGlowL">—</dd>
+    </dl>
+  </div>
+
+  <div class="stage" id="stage">
+    <div class="tag">Drag to orbit · scroll to zoom</div>
+    <div class="drop" id="drop">
+      <b>Load the helmet model</b>
+      <div>Drop the helmet preview page (“头盔 v2 佩戴版预览”, saved as .html) or a <code>helmet_model.bin</code> here.</div>
+      <div><label>Choose a file<input type="file" id="pick" accept=".html,.htm,.bin" hidden></label></div>
+      <div class="note" id="dropNote">Jarvis keeps it, so this is needed once.</div>
+    </div>
+    <div class="visorbar"><span>Visor</span><div class="track"><div class="fill" id="travel"></div></div><span id="travelText">closed</span></div>
+  </div>
+
+  <div class="badge">
+    <h2>Right ear · motion</h2>
+    <div class="bezel"><canvas id="right" width="360" height="360"></canvas></div>
+    <div class="hint">Follows the left badge's lighting over the simulated radio. Long press to recenter.</div>
+    <dl class="facts">
+      <dt>Listening on channel</dt><dd id="fChan">—</dd>
+      <dt>Side light</dt><dd id="fGlowR">—</dd>
+      <dt>Motion stream</dt><dd id="fStream">off</dd>
+    </dl>
+  </div>
+</main>
+
+<footer>
+  <section>
+    <h3>Conversation</h3>
+    <div class="chat" id="chat"></div>
+    <div class="talk">
+      <button class="primary" id="talkBtn">Hold to talk</button>
+      <input type="text" id="text" placeholder="Or type to Jarvis and press Enter">
+    </div>
+    <div class="chips" id="metrics"></div>
+  </section>
+  <section>
+    <h3>Hardware</h3>
+    <div class="row"><label class="switch"><input type="checkbox" id="rxPower" checked><span></span></label>
+      <span class="grow">Visor receiver (ESP32-C3) powered</span><output id="rxChan">—</output></div>
+    <div class="row"><span>Battery</span><input class="grow" type="range" id="battery" min="0" max="100" value="87"><output id="batteryOut">87%</output></div>
+    <div class="row"><label class="switch"><input type="checkbox" id="stream"><span></span></label>
+      <span class="grow">Browser connected to the right badge (motion stream)</span></div>
+    <div class="row"><span>Head yaw</span><input class="grow" type="range" id="yaw" min="-70" max="70" value="0"><output id="yawOut">0°</output></div>
+    <div class="row"><span>Head pitch</span><input class="grow" type="range" id="pitch" min="-40" max="40" value="0"><output id="pitchOut">0°</output></div>
+    <div class="note">Radio: ESP-NOW between the badges and the receiver is simulated in the page; the receiver scans channels until it hears the left badge.</div>
+  </section>
+  <section>
+    <h3>Firmware log</h3>
+    <div class="log" id="log"></div>
+  </section>
+</footer>
+
+<script src="vendor/three.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

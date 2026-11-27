@@ -1,0 +1,30 @@
+menu "Helmet ear motion"
+
+choice EAR_MOTION_MOUNT
+    prompt "Which ear the badge is mounted on"
+    default EAR_MOTION_MOUNT_RIGHT
+    help
+        Picks the axis map from the badge frame to the head frame (x right, y forward, z up).
+        Both assume the screen faces outward with its top edge up.
+
+config EAR_MOTION_MOUNT_RIGHT
+    bool "Right ear (advertises as \"Helmet Motion R\")"
+config EAR_MOTION_MOUNT_LEFT
+    bool "Left ear (advertises as \"Helmet Motion L\")"
+endchoice
+
+config EAR_MOTION_SEND_DIVIDER
+    int "Send one pose packet every N IMU samples (IMU runs at 100 Hz)"
+    range 1 10
+    default 2
+    help
+        2 = 50 Hz, 1 = 100 Hz. 50 Hz is smooth for browser games and easy on the link.
+
+config EAR_MOTION_SIDE_LIGHT
+    bool "Show the reactor side lighting (ESP-NOW from the left badge or a reactor)"
+    default y
+    help
+        Starts Wi-Fi without joining a network, only to listen for the lighting frames, and
+        shows the lighting instead of the eyes while the visor is closed.
+
+endmenu

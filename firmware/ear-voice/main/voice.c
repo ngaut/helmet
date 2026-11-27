@@ -1,0 +1,202 @@
+/* See voice.h. SPDX-License-Identifier: Apache-2.0 */
+#include "voice.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "esp_log.h"
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "sugarat_audio.h"
+
+#include "jv_port.h"
+#include "visor.h"
+
+static const char *TAG = "voice";
+
+#define BASE_CAPS "\"face\",\"battery\""
+
+#define PEAK 9000                     /* the badge's amplifier clips above about a quarter of full scale */
+#define GAIN_RECOVER (1.0f / 6400)    /* about 0.4 s to recover after a loud peak */
+
+static jv_client_t *s_client;
+static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
+static voice_snapshot_t s_snap;
+static float s_gain = 1.0f;
+static int16_t s_prev[2];
+
+static const char *MOODS[] = {"neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", "love"};
+
+static void on_link(jv_link_t link, const char *detail, void *user)
+{
+    taskENTER_CRITICAL(&s_lock);
+    s_snap.link = link;
+    snprintf(s_snap.detail, sizeof s_snap.detail, "%s", detail);
+    if (link != JV_ONLINE) {
+        s_snap.phase = VOICE_IDLE;
+    }
+    taskEXIT_CRITICAL(&s_lock);
+    ESP_LOGI(TAG, "link %d %s", link, detail);
+    if (link == JV_ONLINE) {
+        esp_wifi_set_ps(WIFI_PS_NONE);       /* no modem-sleep delays, and no amplifier hum */
+    } else if (link == JV_OFFLINE && !visor_active()) {
+        esp_wifi_set_ps(WIFI_PS_MIN_MODEM);      /* not while driving the visor: see visor.c */
+    }
+}
+
+static void on_phase(const char *phase, void *user)
+{
+    voice_phase_t p = VOICE_IDLE;
+    if (strcmp(phase, "listening") == 0) p = VOICE_LISTENING;
+    else if (strcmp(phase, "thinking") == 0) p = VOICE_THINKING;
+    else if (strcmp(phase, "speaking") == 0) p = VOICE_SPEAKING;
+    taskENTER_CRITICAL(&s_lock);
+    s_snap.phase = p;
+    taskEXIT_CRITICAL(&s_lock);
+}
+
+/* Jarvis's voice: limit peaks for this amplifier, soften hiss with a [1 2 1] low-pass, queue it. */
+static void on_audio(const int16_t *pcm, size_t n, void *user)
+{
+    int16_t out[640];
+    while (n) {
+        size_t k = n < 640 ? n : 640;
+        for (size_t i = 0; i < k; i++) {
+            int32_t x = ((int32_t)s_prev[0] + 2 * s_prev[1] + pcm[i]) / 4;
+            s_prev[0] = s_prev[1];
+            s_prev[1] = pcm[i];
+            float a = (float)abs(x);
+            if (a * s_gain > PEAK) {
+                s_gain = PEAK / a;
+            } else {
+                s_gain += (1.0f - s_gain) * GAIN_RECOVER;
+            }
+            out[i] = (int16_t)(x * s_gain);
+        }
+        size_t done = 0;
+        for (int tries = 0; done < k && tries < 400; tries++) {      /* at most ~2 s waiting for room */
+            done += sugarat_audio_stream_write(out + done, k - done);
+            if (done < k) jv_sleep_ms(5);
+        }
+        pcm += k;
+        n -= k;
+    }
+}
+
+static void on_flush(void *user)
+{
+    sugarat_audio_stream_flush();
+}
+
+static bool on_face(const char *mood, void *user)
+{
+    for (size_t i = 0; i < sizeof MOODS / sizeof MOODS[0]; i++) {
+        if (strcmp(mood, MOODS[i]) == 0) {
+            taskENTER_CRITICAL(&s_lock);
+            snprintf(s_snap.mood, sizeof s_snap.mood, "%s", mood);
+            s_snap.mood_seq++;
+            taskEXIT_CRITICAL(&s_lock);
+            return true;
+        }
+    }
+    return false;
+}
+
+static void on_text(const char *kind, const char *text, void *user)
+{
+    if (strcmp(kind, "transcript") == 0) {
+        taskENTER_CRITICAL(&s_lock);
+        snprintf(s_snap.heard, sizeof s_snap.heard, "%s", text);
+        taskEXIT_CRITICAL(&s_lock);
+    }
+}
+
+static bool on_command(uint32_t id, const char *name, const char *args_json, void *user)
+{
+    return visor_command(id, name, args_json);
+}
+
+static void on_mic(const int16_t *samples, size_t count, void *user)
+{
+    jv_client_mic(s_client, samples, count);
+}
+
+static void network_task(void *arg)
+{
+    /* Streaming must be started from a worker task, not the audio task or LVGL. */
+    sugarat_audio_stream_config_t sc = {.on_mic = on_mic, .playback_buffer_ms = 3000};
+    esp_err_t err = sugarat_audio_stream_start(&sc);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "audio stream: %s", esp_err_to_name(err));
+    }
+    jv_client_run(s_client);              /* never returns */
+}
+
+esp_err_t voice_start(void)
+{
+    if (s_client) {
+        return ESP_OK;
+    }
+    jv_config_t cfg = {
+        .node = "left-badge",
+        .fw = "ear-voice-0.1",
+        .caps_json = "[" BASE_CAPS "]",          /* the visor joins once its receiver answers */
+        .discovery_addr = "255.255.255.255",
+        .discovery_port = 8766,
+        .preroll_ms = 300,
+        .on_link = on_link, .on_phase = on_phase, .on_audio = on_audio, .on_flush = on_flush,
+        .on_face = on_face, .on_text = on_text, .on_command = on_command,
+    };
+    s_client = jv_client_new(&cfg);
+    if (!s_client) {
+        return ESP_ERR_NO_MEM;
+    }
+    esp_err_t verr = visor_start(s_client, BASE_CAPS);
+    if (verr != ESP_OK) {
+        ESP_LOGE(TAG, "visor: %s (Jarvis works without it)", esp_err_to_name(verr));
+    }
+    /* Internal-RAM stack: this task writes the device key to NVS (flash), which a PSRAM stack
+       must not do. About 4 KB is used at most (two 640-sample buffers, JSON, a frame). */
+    if (xTaskCreatePinnedToCore(network_task, "jarvis", 6144, NULL, 5, NULL, 1) != pdPASS) {
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+
+bool voice_started(void)
+{
+    return s_client != NULL;
+}
+
+void voice_talk(bool down)
+{
+    if (!s_client) return;
+    if (down) {
+        sugarat_audio_stream_flush();      /* stop Jarvis talking at once; the server flushes too */
+    }
+    jv_client_talk(s_client, down);
+}
+
+void voice_snapshot(voice_snapshot_t *out)
+{
+    taskENTER_CRITICAL(&s_lock);
+    *out = s_snap;
+    taskEXIT_CRITICAL(&s_lock);
+    sugarat_audio_status_t st;
+    out->speaker_level = sugarat_audio_get_status(&st) && st.out_active ? st.out_level_percent : 0;
+}
+
+void voice_battery(int percent)
+{
+    if (!s_client) return;
+    char v[8];
+    snprintf(v, sizeof v, "%d", percent);
+    jv_client_state(s_client, "battery", v);
+}
+
+void voice_forget(void)
+{
+    if (s_client) jv_client_forget(s_client);
+}

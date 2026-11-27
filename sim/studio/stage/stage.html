@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vega helmet film stage</title>
+<style>
+@font-face { font-family: Sora; src: url(fonts/Sora.ttf); font-weight: 100 900; }
+@font-face { font-family: Orbitron; src: url(fonts/Orbitron.ttf); font-weight: 400 900; }
+:root { --ink: #eef3f8; --dim: #8d97a6; --cyan: #5fe3ff; --cyan2: #b9f4ff; --amber: #ffb35c; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: #05070b; }
+body { font-family: Sora, Inter, sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
+#stage { position: absolute; inset: 0; overflow: hidden;
+  background: radial-gradient(1200px 900px at 68% 46%, #142033 0%, #0a0f18 45%, #05070b 100%); }
+#grid { position: absolute; inset: 0; opacity: .18;
+  background-image: linear-gradient(rgba(120,170,220,.10) 1px, transparent 1px),
+                    linear-gradient(90deg, rgba(120,170,220,.10) 1px, transparent 1px);
+  background-size: 60px 60px; mask-image: radial-gradient(900px 700px at 68% 50%, #000 30%, transparent 80%); }
+#sweep { position: absolute; top: -200px; width: 420px; height: 1500px; transform: rotate(18deg);
+  background: linear-gradient(90deg, transparent, rgba(120,200,255,.05), transparent); }
+
+/* helmet */
+#helmet { position: absolute; left: 860px; top: 60px; width: 960px; height: 960px; }
+#floor { position: absolute; left: 980px; top: 905px; width: 760px; height: 90px; border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(0,0,0,.65), transparent); }
+
+/* left panel */
+#panel { position: absolute; left: 110px; top: 96px; width: 700px; height: 900px; }
+#chapter { position: absolute; left: 0; top: 0; }
+#chapter .num { font: 600 18px Sora; letter-spacing: .32em; color: var(--cyan); }
+#chapter .title { font: 600 50px/1.1 Sora; margin-top: 14px; letter-spacing: -.01em; }
+#talk { position: absolute; left: 0; top: 200px; width: 700px; }
+.line { margin-bottom: 34px; }
+.who { display: flex; align-items: center; gap: 14px; font: 600 15px Sora; letter-spacing: .28em; color: var(--dim); height: 26px; }
+.who.vega { color: var(--cyan); }
+.lat { font: 600 15px Sora; letter-spacing: .04em; color: #071018; background: var(--cyan); border-radius: 13px;
+  padding: 3px 11px; }
+.bars { display: flex; gap: 3px; align-items: center; height: 22px; }
+.bars i { display: block; width: 4px; border-radius: 2px; background: currentColor; }
+.text { font: 400 36px/1.32 Sora; margin-top: 10px; color: var(--ink); }
+.vega .text, .text.vega { color: var(--cyan2); }
+.sub { font: 400 22px/1.3 Sora; color: var(--dim); margin-top: 6px; }
+.text .ghost { opacity: .18; }
+
+#badges { position: absolute; left: 0; top: 600px; display: flex; gap: 60px; }
+.badge { width: 250px; text-align: center; }
+.badge .disc { width: 250px; height: 250px; border-radius: 50%; position: relative;
+  background: linear-gradient(145deg, #6f7886, #1c2028 60%, #4a525e); padding: 9px;
+  box-shadow: 0 18px 50px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.04); }
+.badge img { width: 232px; height: 232px; border-radius: 50%; display: block; background: #000; }
+.badge .label { font: 600 14px Sora; letter-spacing: .26em; color: var(--dim); margin-top: 18px; }
+.badge .what { font: 400 15px Sora; color: #5f6876; margin-top: 6px; }
+
+#status { position: absolute; left: 1040px; bottom: 56px; display: flex; gap: 12px; }
+.chip { font: 500 15px Sora; letter-spacing: .06em; color: #c9d3df; border: 1px solid rgba(160,190,220,.22);
+  border-radius: 18px; padding: 8px 16px; background: rgba(20,30,44,.5); }
+.chip b { color: var(--cyan); font-weight: 600; }
+#note { position: absolute; right: 56px; top: 50px; font: 400 14px/1.5 Sora; color: #5e6878; text-align: right; }
+
+/* camera inset */
+#cam { position: absolute; left: 1080px; top: 110px; width: 640px; height: 400px; opacity: 0; }
+#cam .frame { position: absolute; inset: 0; border-radius: 10px; overflow: hidden;
+  box-shadow: 0 30px 80px rgba(0,0,0,.7), 0 0 0 1px rgba(95,227,255,.35); background: #000; }
+#cam img { width: 100%; height: 100%; object-fit: cover; }
+#cam .tag { position: absolute; left: 18px; top: 16px; font: 600 13px Sora; letter-spacing: .24em; color: #071018;
+  background: var(--cyan); padding: 5px 10px; border-radius: 4px; }
+#cam .rec { position: absolute; right: 18px; top: 18px; font: 600 13px Sora; letter-spacing: .2em; color: #fff; }
+#cam .rec::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #ff4b4b;
+  margin-right: 8px; vertical-align: 1px; }
+#cam .scan { position: absolute; left: 0; right: 0; height: 2px; background: rgba(95,227,255,.7);
+  box-shadow: 0 0 18px rgba(95,227,255,.9); }
+.corner { position: absolute; width: 38px; height: 38px; border: 3px solid var(--cyan); }
+.c1 { left: -10px; top: -10px; border-right: 0; border-bottom: 0; } .c2 { right: -10px; top: -10px; border-left: 0; border-bottom: 0; }
+.c3 { left: -10px; bottom: -10px; border-right: 0; border-top: 0; } .c4 { right: -10px; bottom: -10px; border-left: 0; border-top: 0; }
+
+/* title cards */
+.card { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  opacity: 0; text-align: center; }
+.word { font: 800 168px Orbitron; letter-spacing: .34em; margin-right: -.34em; color: #f4f8fc;
+  text-shadow: 0 0 60px rgba(95,227,255,.35); }
+.tagline { font: 300 44px Sora; color: #c8d3e0; margin-top: 26px; letter-spacing: .01em; }
+#intro { justify-content: flex-end; padding-bottom: 120px; }
+#outro { background: radial-gradient(1100px 800px at 50% 50%, #101a2a, #05070b 75%); }
+.feats { display: flex; gap: 70px; margin-top: 10px; }
+.feat { width: 420px; text-align: left; }
+.feat .k { font: 600 17px Sora; letter-spacing: .26em; color: var(--cyan); }
+.feat .v { font: 500 40px/1.2 Sora; margin-top: 16px; }
+.feat .d { font: 400 21px/1.45 Sora; color: var(--dim); margin-top: 14px; }
+#end { justify-content: center; background: radial-gradient(1100px 800px at 50% 50%, #101a2a, #05070b 75%); }
+#end .small { font: 400 20px/1.6 Sora; color: #6e7888; margin-top: 60px; }
+#fade { position: absolute; inset: 0; background: #000; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="grid"></div>
+  <div id="sweep"></div>
+  <div id="floor"></div>
+  <svg id="helmet" viewBox="0 0 900 900">
+    <defs>
+      <linearGradient id="shellG" x1="0" y1="0" x2="0.2" y2="1">
+        <stop offset="0" stop-color="#3a4250"/><stop offset=".45" stop-color="#1f242d"/><stop offset="1" stop-color="#0d1015"/>
+      </linearGradient>
+      <radialGradient id="shellHi" cx=".45" cy=".18" r=".6">
+        <stop offset="0" stop-color="#9fb1c8" stop-opacity=".38"/><stop offset=".5" stop-color="#9fb1c8" stop-opacity=".06"/>
+        <stop offset="1" stop-color="#9fb1c8" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="visorG" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#1b3550"/><stop offset=".35" stop-color="#0a1522"/><stop offset="1" stop-color="#03060b"/>
+      </linearGradient>
+      <linearGradient id="visorRefl" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#ffffff" stop-opacity="0"/><stop offset=".5" stop-color="#cfefff" stop-opacity=".22"/>
+        <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+      </linearGradient>
+      <linearGradient id="bezelG" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#c3ccd8"/><stop offset=".35" stop-color="#5b6370"/><stop offset=".7" stop-color="#20242b"/>
+        <stop offset="1" stop-color="#8b94a1"/>
+      </linearGradient>
+      <linearGradient id="chinG" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#2a303a"/><stop offset="1" stop-color="#0b0d11"/>
+      </linearGradient>
+      <radialGradient id="innerG" cx=".55" cy=".45" r=".7">
+        <stop offset="0" stop-color="#0f141c"/><stop offset="1" stop-color="#020305"/>
+      </radialGradient>
+      <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+      <filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2"/></filter>
+      <clipPath id="badgeClip"><circle cx="0" cy="0" r="80"/></clipPath>
+      <clipPath id="shellClip"><path id="shellPathClip" d=""/></clipPath>
+    </defs>
+    <!-- rim light behind -->
+    <path id="rim" d="" fill="none" stroke="#5fe3ff" stroke-opacity=".20" stroke-width="12" filter="url(#glow)"/>
+    <!-- shell -->
+    <path id="shell" d="" fill="url(#shellG)"/>
+    <!-- lower band (darker titanium) below the seam -->
+    <path d="M 560 330 C 650 318, 740 340, 805 392 C 812 420, 806 440, 792 458 C 784 500, 800 530, 772 562
+             C 742 602, 690 640, 640 650 C 600 657, 560 660, 520 662 L 520 520 Z" fill="#0b0e13" opacity=".55"/>
+    <path id="shellHiP" d="" fill="url(#shellHi)"/>
+    <path d="M 560 330 C 650 318, 740 340, 805 392" fill="none" stroke="#5c6878" stroke-opacity=".55" stroke-width="2.5"/>
+    <!-- face opening, seen when the visor is up -->
+    <path d="M 186 312 C 250 276, 360 270, 446 330 A 106 106 0 0 0 446 470 C 360 506, 250 512, 180 500
+             C 164 440, 166 370, 186 312 Z" fill="url(#innerG)"/>
+    <path d="M 206 330 C 262 302, 350 298, 420 340" stroke="#2a3442" stroke-width="3" fill="none" opacity=".8"/>
+    <!-- chin guard -->
+    <path d="M 172 498 C 252 512, 362 508, 446 470 L 470 520 C 450 590, 380 640, 300 650 C 240 652, 186 632, 152 600
+             C 146 560, 156 524, 172 498 Z" fill="url(#chinG)"/>
+    <path d="M 196 560 L 262 552 M 192 584 L 254 577 M 196 608 L 248 602" stroke="#3a4352" stroke-width="5" stroke-linecap="round"/>
+    <!-- tail vents -->
+    <path d="M 742 228 L 772 262 M 760 210 L 790 244" stroke="#07090c" stroke-width="8" stroke-linecap="round"/>
+    <!-- light strip (the visor receiver's light output: on while the visor is closed and still) -->
+    <path id="strip" d="M 300 160 C 430 100, 640 118, 760 262" fill="none" stroke="#5fe3ff" stroke-width="5" stroke-linecap="round"/>
+    <path id="stripGlow" d="M 300 160 C 430 100, 640 118, 760 262" fill="none" stroke="#5fe3ff" stroke-width="18" stroke-linecap="round" filter="url(#glow)"/>
+    <!-- visor, rotates about the ear badge -->
+    <g id="visor">
+      <path d="M 178 300 C 246 258, 362 252, 441 321 A 112 112 0 0 0 441 479 C 360 516, 248 522, 168 506
+               C 148 438, 152 360, 178 300 Z" fill="url(#visorG)"/>
+      <path d="M 196 318 C 246 292, 300 284, 352 288 L 292 470 C 252 474, 214 470, 182 462 C 176 410, 180 360, 196 318 Z"
+            fill="url(#visorRefl)" opacity=".9"/>
+      <path d="M 178 300 C 246 258, 362 252, 441 321" fill="none" stroke="#9fb3c8" stroke-opacity=".5" stroke-width="3"/>
+      <path d="M 441 479 C 360 516, 248 522, 168 506" fill="none" stroke="#000" stroke-opacity=".6" stroke-width="3"/>
+      <path d="M 441 321 A 112 112 0 0 0 441 479" fill="none" stroke="#5a6676" stroke-opacity=".7" stroke-width="3"/>
+    </g>
+    <!-- ear badge: the visor hinge -->
+    <g id="badge" transform="translate(520 400)">
+      <circle r="100" fill="url(#bezelG)"/>
+      <circle r="89" fill="#0b0d11"/>
+      <image id="badgeImg" href="" x="-80" y="-80" width="160" height="160" clip-path="url(#badgeClip)"/>
+      <circle r="80" fill="none" stroke="#000" stroke-opacity=".5" stroke-width="2"/>
+      <path d="M -60 -52 A 80 80 0 0 1 40 -70" fill="none" stroke="#fff" stroke-opacity=".10" stroke-width="7" stroke-linecap="round"/>
+    </g>
+  </svg>
+
+  <div id="cam"><div class="frame"><img id="camImg" src=""><div class="scan" id="scan"></div>
+    <div class="tag">HELMET CAMERA</div><div class="rec">LIVE</div></div>
+    <div class="corner c1"></div><div class="corner c2"></div><div class="corner c3"></div><div class="corner c4"></div></div>
+
+  <div id="panel">
+    <div id="chapter"><div class="num" id="chNum"></div><div class="title" id="chTitle"></div></div>
+    <div id="talk">
+      <div class="line" id="uLine"><div class="who"><span>YOU</span><span class="bars" id="uBars"></span></div>
+        <div class="text" id="uText"></div><div class="sub" id="uSub"></div></div>
+      <div class="line vega" id="vLine"><div class="who vega"><span>VEGA</span><span class="lat" id="lat"></span>
+        <span class="bars" id="vBars"></span></div><div class="text" id="vText"></div><div class="sub" id="vSub"></div></div>
+    </div>
+    <div id="badges">
+      <div class="badge"><div class="disc"><img id="leftImg" src=""></div><div class="label">LEFT EAR</div>
+        <div class="what">voice, face, visor link</div></div>
+      <div class="badge"><div class="disc"><img id="rightImg" src=""></div><div class="label">RIGHT EAR</div>
+        <div class="what">head tracking, side light</div></div>
+    </div>
+  </div>
+  <div id="status"><div class="chip">Visor <b id="visorState">closed</b></div><div class="chip">Battery <b>87%</b></div>
+    <div class="chip">AI runs <b>on your computer</b></div></div>
+  <div id="note">Simulated helmet hardware. Vega's replies and response times come from the real<br>
+  assistant running locally on a Mac; voices by the helmet's own speech model.</div>
+
+  <div class="card" id="intro"><div class="word">VEGA</div><div class="tagline">The AI that lives in your helmet.</div></div>
+  <div class="card" id="outro">
+    <div class="feats">
+      <div class="feat"><div class="k">PRIVATE</div><div class="v">Runs on your own computer.</div>
+        <div class="d">Speech, language and vision models run locally. No cloud, no account.</div></div>
+      <div class="feat"><div class="k">FAST</div><div class="v">Acts in a tenth of a second.</div>
+        <div class="d">Helmet commands start in 0.1 s, status and time in about half a second, longer answers in about one.</div></div>
+      <div class="feat"><div class="k">CAPABLE</div><div class="v">Talks, sees, acts.</div>
+        <div class="d">Opens the visor, reads what the camera sees, answers in English and Mandarin.</div></div>
+    </div>
+  </div>
+  <div class="card" id="end"><div class="word">VEGA</div><div class="tagline">Your helmet, now with a mind of its own.</div>
+    <div class="small">Helmet hardware simulated in this film. Vega's replies are the assistant's own answers, with response<br>
+    times measured on a Mac (M4 Max); voices generated with the helmet's speech model (Qwen3-TTS).</div></div>
+  <div id="fade"></div>
+</div>
+
+<script>
+// Helmet geometry. The shell path in viewBox units (helmet faces left).
+const SHELL = "M 152 600 C 140 560, 150 520, 168 500 L 176 470 C 170 400, 168 300, 210 230 " +
+  "C 250 175, 300 150, 350 138 C 470 100, 620 115, 710 190 C 790 255, 815 360, 792 458 " +
+  "C 784 500, 800 530, 772 562 C 742 602, 690 640, 640 650 C 560 665, 470 668, 400 662 " +
+  "C 300 655, 210 640, 152 600 Z";
+const RIM = "M 350 138 C 470 100, 620 115, 710 190 C 790 255, 815 360, 792 458 C 784 500, 800 530, 772 562";
+document.getElementById("shell").setAttribute("d", SHELL);
+document.getElementById("shellHiP").setAttribute("d", SHELL);
+document.getElementById("rim").setAttribute("d", RIM);
+
+const ease = x => x < 0 ? 0 : x > 1 ? 1 : x * x * (3 - 2 * x);
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const $ = id => document.getElementById(id);
+for (const id of ["uBars", "vBars"]) for (let i = 0; i < 5; i++) $(id).appendChild(document.createElement("i"));
+
+let TL = null;               // set by the filming script: window.TL = {...}
+let lastSrc = {};
+
+function setImg(el, src) {
+  if (lastSrc[el.id] === src) return null;
+  lastSrc[el.id] = src;
+  if (el.tagName === "image") { el.setAttribute("href", src); return null; }
+  el.src = src;
+  return el.decode().catch(() => {});
+}
+
+function words(text, frac, cjk) {
+  // reveal text with the voice: words already said full, the rest faint
+  if (frac >= 1) return text;
+  const units = cjk ? Array.from(text) : text.split(" ");
+  const n = Math.floor(units.length * clamp(frac, 0, 1) + 0.0001);
+  const sep = cjk ? "" : " ";
+  const said = units.slice(0, n).join(sep), rest = units.slice(n).join(sep);
+  return said + (said && rest && !cjk ? " " : "") + '<span class="ghost">' + rest + "</span>";
+}
+
+function bars(id, level, t) {
+  const kids = $(id).children;
+  for (let i = 0; i < kids.length; i++) {
+    const h = 4 + level * (8 + 10 * Math.abs(Math.sin(t * 9 + i * 1.7)));
+    kids[i].style.height = h.toFixed(1) + "px";
+  }
+}
+
+async function render(f) {
+  const t = f / TL.fps, F = TL.frames;
+  const k = clamp(f, 0, F.visor.length - 1);
+  // background
+  $("sweep").style.left = (-600 + ((t * 60) % 2800)) + "px";
+  // helmet
+  const ang = F.visor[k];                                   // 0 closed .. 1 open
+  $("visor").setAttribute("transform", `rotate(${(ang * 72).toFixed(2)} 520 400)`);
+  const light = F.light[k];
+  $("strip").setAttribute("stroke-opacity", (0.12 + 0.88 * light).toFixed(3));
+  $("stripGlow").setAttribute("stroke-opacity", (0.6 * light).toFixed(3));
+  $("visorState").textContent = F.visorText[k];
+  const expo = F.expo[k];
+  $("helmet").style.filter = `brightness(${(0.15 + 0.85 * expo).toFixed(3)})`;
+  $("floor").style.opacity = expo.toFixed(3);
+  // the panel
+  const ui = F.ui[k];                                        // 0 hidden .. 1 shown
+  for (const id of ["panel", "status", "note"]) $(id).style.opacity = ui.toFixed(3);
+  const ex = F.ex[k] >= 0 ? TL.exchanges[F.ex[k]] : null;
+  if (!ex) {
+    $("chapter").style.opacity = "0"; $("uLine").style.opacity = "0"; $("vLine").style.opacity = "0";
+  } else {
+    $("chNum").textContent = ex.num; $("chTitle").textContent = ex.chapter;
+    const cfade = ease((t - ex.chapterAt) / 0.5);
+    $("chapter").style.opacity = cfade.toFixed(3);
+    $("chapter").style.transform = `translateY(${(1 - cfade) * 14}px)`;
+    const uf = (t - ex.u.t0) / (ex.u.t1 - ex.u.t0);
+    $("uLine").style.opacity = ease((t - ex.u.t0 + 0.25) / 0.25).toFixed(3);
+    $("uText").innerHTML = words(ex.u.text, uf, ex.cjk);
+    $("uSub").textContent = ex.u.sub || "";
+    const vf = (t - ex.v.t0) / (ex.v.t1 - ex.v.t0);
+    const vOn = ease((t - ex.v.t0 + 0.05) / 0.25);
+    $("vLine").style.opacity = vOn.toFixed(3);
+    $("vText").innerHTML = words(ex.v.text, vf, ex.cjk);
+    $("vSub").textContent = ex.v.sub || "";
+    $("lat").textContent = ex.latency;
+    $("lat").style.opacity = ex.latency ? "1" : "0";
+    $("uLine").style.transform = $("vLine").style.transform = "none";
+  }
+  bars("uBars", F.uEnv[k], t); bars("vBars", F.vEnv[k], t);
+  // camera inset
+  const cam = F.cam[k];
+  $("cam").style.opacity = cam.toFixed(3);
+  $("cam").style.transform = `translateY(${((1 - cam) * 30).toFixed(1)}px) scale(${(0.96 + 0.04 * cam).toFixed(3)})`;
+  $("scan").style.top = (((t * 0.6) % 1) * 400).toFixed(1) + "px";
+  // cards
+  $("intro").style.opacity = F.intro[k].toFixed(3);
+  $("outro").style.opacity = F.outro[k].toFixed(3);
+  $("end").style.opacity = F.end[k].toFixed(3);
+  $("fade").style.opacity = F.fade[k].toFixed(3);
+  $("intro").style.transform = `translateY(${((1 - F.intro[k]) * 20).toFixed(1)}px)`;
+  // images: the badge screens, rendered by the firmware's own UI code
+  const name = String(k).padStart(5, "0");
+  const waits = [setImg($("leftImg"), `frames/left/${name}.jpg`), setImg($("rightImg"), `frames/right/${name}.jpg`),
+                 setImg($("camImg"), TL.camera)];
+  setImg($("badgeImg"), `frames/left/${name}.jpg`);
+  await Promise.all(waits.filter(Boolean));
+  return true;
+}
+window.render = render;
+</script>
+</body>
+</html>

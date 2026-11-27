@@ -1,0 +1,258 @@
+# helmet-os · M0: Jarvis server + helmet simulator
+
+Runs "the helmet speaks → Jarvis answers → the visor moves" on a Mac, with no hardware. Architecture: project doc `system_architecture.md`; measurements: `m0_results.md`; protocol: `protocol/PROTOCOL.md`.
+
+```
+helmet simulator (later: the left-ear badge)
+   │  WebSocket :8765 (PCM 16 kHz + JSON, device key)
+   ▼
+Jarvis server (server/jarvis)
+   ├─ ASR ─┐
+   ├─ TTS ─┴→ mlx-audio :8001 (Qwen3-ASR-0.6B / Qwen3-TTS-0.6B)
+   └─ LLM  → your existing server :8000 (Inkling-2-Mini)
+```
+
+## Running
+
+Double-click in Finder (Terminal opens; output also goes to `logs/`):
+
+| File | What it does |
+| --- | --- |
+| `1-speech-service.command` | ASR + TTS service (first run downloads the models: ASR ~1 GB, TTS ~2 GB) |
+| `2-self-check.command` | Tests the LLM (incl. tool calling), TTS and ASR with latencies → `logs/check.log` |
+| `3-jarvis-server.command` | Jarvis server; admin page at http://127.0.0.1:8765/ |
+| `4-simulated-helmet.command` | A simulated helmet says seven things (two use the camera), English and Mandarin (Jarvis's voice plays on the Mac speaker) → `logs/sim.log` |
+| `5-reasoning-test.command` | Compares parameters that shorten LLM reasoning → `logs/think.log` |
+| `6-open-motion-game.command` | Opens the default motion game (Cyber Orb) in Chrome |
+| `7-badge-inspect.command` | Read-only look at the badge on USB: chip, flash, partition table, installed app |
+| `8-badge-flash.command` | Writes a badge firmware: right-ear motion or left-ear voice (shows the plan, asks, backs up first) |
+| `10-splash-info.command` | Read-only: how Splash (the Inkling server) was started, its vision options, `/v1/models` |
+| `11-splash-vision.command` | Upgrades Splash to 1.7.3 (Inkling vision) and restarts Inkling; asks before each step |
+| `9-vision-test.command` | Can the LLM read a test picture, and does the Mac camera work? → `logs/vision.log` |
+| `12-splash-status.command` | Read-only: Splash's version, start options and `/status` (Neural Engine, cache, memory) → `logs/splash_status.log` |
+| `13-gpu-usage.command` | Read-only: GPU busy % and tokens/s with one answer and four at once → `logs/gpu_usage.log` |
+| `14-fast-reply-test.command` | Experiment: answers with and without the model's own reasoning (text completions) → `logs/fast_reply.log` |
+| `15-splash-fast.command` | Restarts Splash with Jarvis's chat template and `--idle-release off` (see Latency) |
+| `16-cache-diag.command` | Read-only: where the next prompt stops matching Splash's cache → `logs/cache_diag.log` |
+| `17-multi-turn-test.command` | Experiment: thought wordings over 11-turn conversations → `logs/multi_turn.log` |
+
+Or from a terminal:
+
+```bash
+scripts/start_audio.sh
+scripts/check.sh            # --think also runs the reasoning comparison
+scripts/start_jarvis.sh     # -v for debug logging
+scripts/sim.sh                         # interactive: type + Enter to talk; /r talk via the Mac mic (Enter stops); /stop interrupts; /q quits
+scripts/sim.sh --text "Close the visor."
+scripts/sim.sh --turret                # pretend a turret is installed
+scripts/sim.sh --block-visor           # pretend the visor is blocked and see how Jarvis reports it
+```
+
+- Needs Python 3.11+ (`uv` preferred). The scripts create their own virtualenvs and reinstall when `requirements.txt` changes.
+- The first run creates `config.toml` with a random device key (printed in the terminal; the helmet firmware uses the same key).
+- If the TTS service is down, Jarvis falls back to macOS `say` and retries the service after a minute.
+- Per-turn latencies go to `logs/turns.jsonl` and the admin page.
+
+## The left-ear badge: Jarvis's face, microphone and speaker
+
+`firmware/ear-voice/` joins the home Wi-Fi, finds Jarvis on the Mac by UDP broadcast (port 8766),
+pairs once (approve the six-digit code shown on the badge on the admin page) and then uses the
+protocol in `protocol/PROTOCOL.md`: hold the screen to talk. Details: `firmware/ear-voice/README.md`.
+`python tests/test_badge_client.py` runs the badge's C client against this server.
+
+## The helmet without the reactor controller
+
+The two ear badges are enough. The left badge also drives the visor: it talks to the visor's
+ESP32-C3 receiver over ESP-NOW on the home Wi-Fi's channel, so `visor_set {"open": true|false}`
+goes Jarvis → left badge → receiver, and the visor state (closed / open / closing / opening)
+comes back the same way. Both badges show the reactor's side lighting while the visor is closed.
+The reactor controller is optional: with `firmware/reactor` it finds the badges' channel and
+takes over the lighting and its sound cues. The receiver must list the left badge's MAC
+(`7-badge-inspect` says whether it does; otherwise `firmware/visor-receiver`).
+
+## Latency
+
+What a turn costs, and what the server does about it (measured on the Mac, 2026-11-25):
+
+| Turn | First audio | How |
+| --- | --- | --- |
+| "Close the visor." / "把面罩合上" | 0.10 s | plain visor orders are matched locally (`local_command`): no LLM; the acknowledgement is spoken while the visor moves |
+| "What is the battery level?" | 0.35 s (0.7 s before the thought and prewarm below) | a live status note (battery, visor, time) goes with each question, so no tool round |
+| "现在几点？" | 0.7-1.35 s (1.2 s before) | same; slower when the model still adds a thought of its own, which "你好，现在几点？" often gets |
+| Spoken "take a look and tell me what you see" | 0.63 s after speech ends (1.3 s before prewarm) | partial transcripts while talking start the camera early; the frame is prefilled while the wearer is still talking |
+
+- Splash reuses its cached prompt only for a strict prefix, so the conversation is append-only:
+  the status notes stay in the history, and the history is cut by half at once, not a turn at a time.
+- It also forbids announcing an action without its tool call, which the earlier "acknowledge in
+  the same reply" wording sometimes caused.
+
+### Inkling without its reasoning (2026-11-26)
+
+Inkling 2 opens its own messages and writes a thinking message before every answer, even at
+`reasoning_effort = "none"` (about 200 characters, 0.4 s). Splash's code shows why nothing stops
+it: the effort only reaches the model as a "Thinking effort level: 0" line, `enable_thinking: false`
+renders the same, and a thinking budget acts only where generation starts inside a thinking block,
+which never happens for this model (`server/chat_format.py`, `docs/server.md` in Splash 1.7.3).
+
+So Jarvis writes the thought itself. `server/jarvis/templates/inkling2_jarvis.jinja` is Inkling's
+own template plus one variable, `jarvis_thought`: when a request sets it, the prompt ends with
+that thinking message already closed, and the model's first token is its answer or a tool call.
+Requests that do not set it (any other app using Splash) render exactly as before. Jarvis sends
+the thought back as each reply's `reasoning_content`, which renders the same tokens, so the next
+prompt still extends the cached one. `[llm] thought` / `thought_zh` set the wording; a Chinese
+question gets a Chinese thought, because with the English one the model added reasoning of its
+own in 10 of 15 Chinese turns (0 of 15 with the Chinese one).
+
+| Measured | Model's own reasoning | Our thought |
+| --- | --- | --- |
+| First output, 30 single questions (`5-reasoning-test`) | 557 ms | 168 ms |
+| Answer done | 679 ms | 317 ms |
+| Right answer or tool | 30/30 | 29/30 (asked about a bike ride, it chose to `look` at the weather) |
+| 11-turn conversations, later turns that still reasoned (`17-multi-turn-test`) | all | 2 of 30 |
+| Tool choice in those conversations | | 33/33 |
+
+`15-splash-fast.command` restarts Splash with `--chat-template-file` pointing at that template, and
+with `--idle-release off`: by default Splash frees the model after 10 minutes without a request,
+and the next question then waits about 1 s (`Weights restored in 1.01 s`, longer if macOS has
+dropped the files from memory). Without our template the thought is ignored and Inkling reasons
+as before.
+
+### Prewarm: prefill before the question (2026-11-26)
+
+Splash prefills about 90 ms plus 0.9 ms a token (fit over 107 requests), and keeps a conversation's
+state only at whole 32-token pages, so every turn used to prefill 100-400 tokens: the end of the
+previous reply, a local visor turn, the new status note, the question. Now Jarvis sends a
+one-token request with everything up to where the next question goes (system prompt, history, a
+status note) after each turn, when a helmet connects and when the wearer starts talking; an early
+camera frame goes in as a message of its own right before the question, so it is prefilled while
+the wearer is still talking (about 600 tokens, 0.75 s). The question then adds only its own words
+and the thought, about 50 tokens. The turn reuses the status note made when the wearer started
+talking, so the prompt matches even if the minute changes. With `priority = "foreground"` Jarvis's
+turns go ahead of other apps' requests and the prewarm runs as `background`. A prefill that is
+already running still delays a turn that starts during it (Splash runs one at a time), so the one
+at connect waits 1.5 s and is dropped if a turn has started.
+
+What does not help (measured or read in Splash's code): the Neural Engine (Splash uses it only for
+long prompts of dense models; Inkling-2-Mini is a mixture of experts, `/status` says "the target's
+FFN layers are not all dense"); `temperature 0` (within noise); a bigger GPU share (one answer
+already keeps the GPU 99% busy at about 96 tokens/s; four at once reach 191 tokens/s, so a single
+reply is limited by the time of each decode step, not by free cores). What remains per turn is
+prefilling the new part of the prompt (the previous reply, the status note, the question and the
+thought, about 80-130 tokens, 150-250 ms) and the answer itself.
+
+## Vision: the Mac camera for now
+
+Until the helmet has a camera, Jarvis looks through the Mac's webcam. Ask "what do you see?",
+"what am I holding?", "read this for me".
+
+- When the words suggest eyes are needed (English or Chinese, `wants_eyes` in `turn.py`), the
+  camera starts the moment the transcript is ready and the frame goes into the first LLM
+  request: one model call, with the conversation and tools, no tool round. A false guess costs
+  a camera blink and ~0.3 s of image prefill.
+- Otherwise the model can still call the `look` tool: one frame, a vision call, and that answer
+  is spoken directly.
+- The camera waits for auto-exposure by watching the frames' brightness (`settle_s` is only the
+  upper limit), not a fixed delay.
+
+The vision model is Inkling-2-Mini itself, on the same server as the conversation (it reads
+images natively), so no second model is needed. Splash 1.7.2 serves Inkling as text only;
+1.7.3 adds its vision tower and downloads the 0.64 GB projector at the next start
+(`11-splash-vision.command` does the upgrade and restart). A separate vision model can
+be configured in `[vision]` (`scripts/start_vision.sh` runs mlx-vlm on port 8002), but is not needed.
+
+- The camera opens only for a look and is released right after (about a second of camera light).
+  Set `keep_open = true` in `[vision]` for faster looks with the light always on.
+- No picture is stored unless `save_last = true`. Pictures never leave the Mac.
+- macOS asks once whether Terminal may use the camera; allow it, then restart the Jarvis server.
+- `9-vision-test.command` checks that the model reads a test picture (text "HELMET 42", a red
+  square) and that the camera works.
+
+## Motion games: the Helmet Motion extension
+
+`extension/` is a Chrome / Edge extension that turns the helmet's head tracking into phone-style motion sensor events for third-party web motion games. Install: double-click `install-extension.command`, then turn on Developer mode and drag the folder in (`extension/README.md`). First target game: Cyber Orb, https://orb.enclavegames.com/.
+
+```bash
+python tests/test_extension.py /path/to/Cyber-Orb   # real extension + real game in Chrome, incl. a cross-origin iframe, 23 checks
+```
+
+The head tracking comes from the right-ear badge: `firmware/ear-motion/` (ESP-IDF 5.5.4) fuses its
+IMU and serves the BLE motion service of `protocol/PROTOCOL.md`; the extension's "Connect helmet"
+button pairs with it directly. Build, host test and flashing: `firmware/ear-motion/README.md`.
+
+## Security
+
+- The server listens on the LAN (the helmet must reach it), so the device key must not be the default: the server refuses to start on the LAN with `change-me`.
+- The admin page and `/api` answer localhost only, because they show conversations and can speak for the helmet (which moves the visor). They also refuse unexpected `Host` headers (DNS rebinding) and non-JSON POSTs (cross-site requests). Set `server.admin_from_lan = true` to open them to the LAN.
+- Jarvis only gets tools for parts the helmet reported; there is no laser tool. The mainboard re-checks every command.
+- Every badge gets its own key when it is paired (`devices.json`, beside `config.toml`, mode 0600)
+  and can be revoked on the admin page. The simulator and the mainboard use `server.device_key` as
+  device `shared`.
+- No key crosses the network: `hello` names the device, the server proves it knows the key
+  (`challenge`), then the client proves it (`auth`), both HMAC-SHA256 over fresh nonces
+  (`server/jarvis/auth.py`, `protocol/PROTOCOL.md`). A device on the LAN that answers the badge's
+  discovery broadcast gets no key and no audio; the badge tries every answer until one proves the
+  key. A badge never pairs again by itself; holding its link dot for 3 s does.
+- Not covered yet: the connection is not encrypted (audio and text after the handshake can be read
+  by a device that intercepts LAN traffic); the first pairing trusts the first Jarvis that answers;
+  the badge keeps its key in NVS without flash encryption.
+- Transcripts and replies are logged in `logs/turns.jsonl` and `logs/jarvis.log`; camera pictures are
+  never saved unless `vision.save_last` is on.
+
+## LLM settings (measured with Inkling-2-Mini)
+
+- `reasoning_effort = "none"` in `[llm] extra` shortens Inkling's reasoning (about 2.5 s to about
+  1.5 s to the first text, median of 5); the finished thought above removes it.
+- Reasoning counts against `max_tokens`, so it is set high (16384). A truncated answer logs a warning.
+
+## Changing models / voice
+
+In `config.toml`:
+
+- `[asr] model`: e.g. `mlx-community/Qwen3-ASR-1.7B-8bit` (more accurate, slower).
+- Jarvis speaks English by default and switches to the wearer's language when spoken to in another one (`lang_code = "auto"` lets the TTS follow).
+- `[tts] model`, `voice`, `instruct`:
+  - English voices: Ryan (default), Aiden. Mandarin voices: Vivian, Serena, Uncle_Fu, Dylan (Beijing), Eric (Sichuan).
+  - `instruct` sets the speaking style (1.7B models only).
+  - To design Jarvis's voice from a text description, use `…-1.7B-VoiceDesign-bf16` and put the description in `instruct`.
+
+## Tests (no models needed)
+
+```bash
+.venv/bin/python tests/test_e2e.py     # fake LLM / ASR / TTS + real server + simulator, 43 checks
+```
+
+Covers:
+- typed and spoken input; English and Mandarin; tool calls; tool calls written into the text; bad arguments (non-object, NaN);
+- a blocked visor reported honestly; LLM failure (error event + spoken apology);
+- barge-in while generating and while the reply is still playing; interrupted exchanges kept in history;
+- wrong device key; junk messages; history across reconnects;
+- reasoning / Markdown removal; sentence splitting; TTS sample-rate probing; continuous chunked resampling;
+- admin guards (cross-site POST, bad JSON, DNS rebinding).
+
+## Layout
+
+```
+extension/       Helmet Motion browser extension (motion games)
+firmware/        ear-motion: right-ear badge head tracker (BLE motion service) + side lighting
+                 ear-voice: left-ear badge, Jarvis's face, microphone and speaker (Wi-Fi), drives the visor
+                 common/helmet_light: the reactor side lighting shared by both badges
+                 reactor: optional reactor controller patch (follow the badges' channel)
+                 visor-receiver: rebuild the visor's ESP32-C3 with the left badge's MAC
+server/jarvis/   gateway (WebSocket + admin page), turn pipeline, tools, backends (ASR / LLM / TTS), self-check
+sim/             helmet simulator
+protocol/        protocol description
+tests/           fake services + end-to-end test
+scripts/         start scripts (*.command are the double-click versions)
+```
+
+## Not done yet (later milestones)
+
+- Opus encoding (for the real badge).
+- Server-side endpointing (today the helmet sends `turn end`; on the badge: push-to-talk, or wake word + silence detection).
+- Persistent memory (history is in memory and lost on restart).
+- Echo cancellation / talking over Jarvis.
+- Multi-node routing (several helmet nodes at once). Today the left-ear badge is the only node: it
+  drives the visor receiver itself (`visor` cap), so no routing is needed yet.
+- Encrypting the badge connection (see Security).
+- Mail, calendar and similar tools: the first round keeps the finished thought (fast), rounds after
+  a tool result let the model reason, and slow tools get a spoken "let me check" first.
