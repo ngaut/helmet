@@ -110,7 +110,7 @@
 <body>
 <header>
   <h1>Helmet simulator</h1>
-  <span class="sub">Badge firmware compiled to WebAssembly · live Jarvis on this Mac</span>
+  <span class="sub">Badge firmware, Jarvis client included, compiled to WebAssembly · live Jarvis on this Mac</span>
   <span class="link"><span class="dot" id="linkDot"></span><span id="linkText">starting…</span></span>
 </header>
 
@@ -131,7 +131,7 @@
     <div class="tag">Drag to orbit · scroll to zoom</div>
     <div class="drop" id="drop">
       <b>Load the helmet model</b>
-      <div>Drop the helmet preview page (“头盔 v2 佩戴版预览”, saved as .html) or a <code>helmet_model.bin</code> here.</div>
+      <div>Drop a <code>helmet_model.bin</code> (<code>sim/web/build_model.py</code> makes one from the CAD) or a helmet preview page saved as .html here.</div>
       <div><label>Choose a file<input type="file" id="pick" accept=".html,.htm,.bin" hidden></label></div>
       <div class="note" id="dropNote">Jarvis keeps it, so this is needed once.</div>
     </div>

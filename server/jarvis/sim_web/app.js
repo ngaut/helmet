@@ -1,6 +1,8 @@
-// The simulator page: wires the badges (firmware in WebAssembly), the Jarvis client, audio and
-// the 3D helmet together. Everything the badges decide (hold to talk, visor acks, caps, the side
-// lighting) comes from the firmware code; the page only plays network, radio, microphone and speaker.
+// The simulator page: wires the badges (firmware in WebAssembly), audio and the 3D helmet together.
+// The left badge is the firmware end to end: its screen and pad, voice.c and jv_client.c (Jarvis
+// discovery, handshake, turns, acks, reconnects), the visor link and the side lighting. The page
+// plays the network, radio, microphone and speaker, and the helmet mainboard: a second Jarvis
+// node (client.js) with the crown turret and its camera, as the real mainboard will be.
 // SPDX-License-Identifier: Apache-2.0
 
 import { Audio } from './audio.js';
@@ -15,8 +17,8 @@ const audio = new Audio();
 const view = new HelmetView($('stage'));
 window.__view = view;          // camera control for tests and the film recorder
 const sim = {
-  link: LINK.CONNECTING, detail: 'Jarvis', phase: 'idle', heard: '', talking: false,
-  caps: '["face","battery"]', pose: { yaw: 0, pitch: 0, roll: 0 }, stream: false,
+  link: LINK.FINDING, detail: '', phase: 'idle', heard: '', talking: false, mood: '',
+  mainboard: 'connecting', pose: { yaw: 0, pitch: 0, roll: 0 }, stream: false,
   turretAttached: true, turret: null,
   base: { yaw: 0, pitch: 0, roll: 0 }, anim: null,
 };
@@ -51,7 +53,7 @@ function say(kind, text) {
   return d;
 }
 
-// ---------- commands and acks ----------
+// ---------- the mainboard's commands and acks ----------
 let nextTag = 1;
 const pending = new Map();       // tag -> {id, conn}
 function ack(tag, ok, result, error) {
@@ -74,14 +76,30 @@ const [lb, rb, tb] = await Promise.all(['left.wasm', 'right.wasm', 'turret.wasm'
   if (!r.ok) fatal(`cannot load ${f} (${r.status})`);
   return r.arrayBuffer();
 })));
+const wsBase = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`;
+// The simulator's device key: the badge keeps it as it would in NVS (jv_key_load). Revoked on the
+// admin page, the server makes a new one the next time it is asked (after the wearer re-pairs).
+async function simKey() {
+  const r = await fetch('/api/sim-key', { cache: 'no-store' });
+  if (!r.ok) throw new Error(`sim key: ${r.status}`);
+  return r.json();
+}
 const badges = await loadBadges(lb, rb, {
   log: (side, text) => log(`${side} ${text}`),
-  talk: (down) => talk(down),
-  forget: () => log('L (forget pairing: the simulator keeps its key; revoke it on the admin page)'),
-  battery: (p) => client.setState('battery', p),
-  ack,
-  caps: (c) => { sim.caps = c; pushCaps(); },
-  state: (k, v) => client.setState(k, JSON.parse(v)),
+  wsUrl: (path) => wsBase + path,
+  port: () => +location.port || (location.protocol === 'https:' ? 443 : 80),
+  getKey: async () => { const k = await simKey(); return `${k.device}:${k.key}`; },
+  audio: (pcm) => audio.play(pcm),
+  flush: () => audio.flush(),
+  speaker: () => (audio.playing() ? audio.speakerLevel() : -1),
+  tap: (text) => { try { onBadgeMessage(JSON.parse(text)); } catch { /* not JSON */ } },
+  tapOut: (text) => {
+    let m;
+    try { m = JSON.parse(text); } catch { return; }
+    if (Array.isArray(m?.caps)) sim.badgeCaps = m.caps;
+    if (m?.type === 'hello') log(`L hello: node ${m.node}, fw ${m.fw}, device ${m.device}`);
+    if (m?.type === 'ack') log(`L ack ${m.id}: ${m.ok ? 'ok' : m.error}`);
+  },
 }, performance.now());
 badges.receiverPower(true);
 
@@ -93,51 +111,42 @@ const turret = await loadTurret(tb, (tag, ok, error) => {
 }, performance.now());
 turret.attach(true);
 
-// What Jarvis may use: the left badge's caps (from its firmware) plus the turret and its camera.
+// What the mainboard offers Jarvis: the turret and its camera, while attached (the badge reports
+// its own caps: face, battery, and visor once the receiver answers).
 function allCaps() {
-  let caps;
-  try { caps = JSON.parse(sim.caps); } catch { caps = ['face', 'battery']; }
+  const caps = [];
   if (sim.turretAttached) caps.push('turret');
   if (sim.turretAttached && view.hasTurret) caps.push('camera');     // pictures need the 3D model
   return caps;
 }
 function pushCaps() { client.setCaps(JSON.stringify(allCaps())); }
 
-// ---------- Jarvis ----------
+// ---------- the mainboard's Jarvis connection ----------
 const client = new JarvisClient({
-  url: `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/helmet`,
-  node: 'web-sim', fw: 'sim-0.1', caps: ['face', 'battery', 'turret'],
-  getKey: async () => {
-    const r = await fetch('/api/sim-key', { cache: 'no-store' });
-    if (!r.ok) throw new Error(`sim key: ${r.status}`);
-    return r.json();
-  },
+  url: `${wsBase}/helmet`,
+  node: 'mainboard', fw: 'sim-mainboard-0.1', caps: allCaps(),
+  getKey: simKey,
   on: {
     link: (state, detail) => {
-      sim.link = { connecting: LINK.CONNECTING, online: LINK.ONLINE, offline: LINK.OFFLINE }[state];
-      sim.detail = detail;
-      $('linkDot').className = `dot ${state === 'online' ? 'ok' : state === 'connecting' ? 'warn' : 'bad'}`;
-      $('linkText').textContent = state === 'online' ? `Jarvis online · ${detail}` : `${state}: ${detail}`;
+      if (state !== sim.mainboard) log(`M mainboard ${state}${detail ? `: ${detail}` : ''}`);
+      sim.mainboard = state;
     },
-    welcome: (m) => {
-      badges.reconnected();
-      log(`J welcome: session ${m.session}, tools ${m.tools.join(', ')}`);
-    },
-    closed: () => { pending.clear(); sim.phase = 'idle'; audio.flush(); },
+    welcome: (m) => log(`M welcome: session ${m.session}, tools ${m.tools.join(', ')}`),
+    closed: () => { pending.clear(); },
     audio: (pcm) => audio.play(pcm),
     message: onMessage,
   },
 });
 
-let replyEl = null, turnStart = 0;
-function onMessage(m) {
+// The chat log: what Jarvis says to either node (the badge's messages are read along, the
+// firmware handles them).
+let replyEl = null;
+function onChat(m) {
   switch (m.type) {
     case 'status':
-      sim.phase = m.phase;
       if (m.phase === 'idle') replyEl = null;
       break;
     case 'transcript':
-      sim.heard = m.text || '';
       say('you', m.text || '…');
       break;
     case 'reply':
@@ -153,39 +162,41 @@ function onMessage(m) {
     case 'error':
       say('sys', `error: ${m.message}`);
       break;
-    case 'face':
-      badges.mood(m.mood || '');
+    case 'cmd':
+      log(`J cmd ${m.id} → ${m.node}: ${m.name} ${JSON.stringify(m.args || {})}`);
       break;
-    case 'cmd': {
-      const tag = nextTag++;
-      pending.set(tag, { id: m.id, conn: client.conn });
-      const args = JSON.stringify(m.args || {});
-      log(`J cmd ${m.id}: ${m.name} ${args}`);
-      if (m.name === 'badge_face') {
-        badges.mood(String(m.args?.mood || ''));
-        ack(tag, true, JSON.stringify({ mood: m.args?.mood }), '');
-      } else if (m.name === 'turret_aim' || m.name === 'turret_home') {
-        const yaw = Number(m.args?.yaw), pitch = Number(m.args?.pitch);
-        const err = m.name === 'turret_home' ? turret.home(tag)
-          : Number.isFinite(yaw) && Number.isFinite(pitch) ? turret.aim(tag, yaw, pitch) : 'turret_aim needs yaw and pitch';
-        if (err) ack(tag, false, '', err);
-        else $('tTrack').checked = false;                  // a command ends tracking
-      } else if (m.name === 'camera_snap') {
-        if (!sim.turretAttached || !view.hasTurret) {
-          ack(tag, false, '', sim.turretAttached ? 'no camera: the helmet model has no turret' : 'no camera: the turret is not attached');
-        } else {
-          turret.cameraUsed();
-          frame(true);                                     // the pose as of now, then the picture
-          ack(tag, true, JSON.stringify({ jpg: view.snapshot(), w: CAM_W, h: CAM_H }), '');
-          log('T camera: picture for Jarvis');
-        }
-      } else if (!badges.command(tag, m.name, args)) {
-        ack(tag, false, '', `${m.name} is not available on this badge`);
-      }
-      break;
-    }
     default:
       break;
+  }
+}
+function onBadgeMessage(m) {
+  if (m?.type === 'cmd') m.node = 'badge';
+  onChat(m);
+}
+
+// The mainboard's commands: the turret (common/turret_ctl in WebAssembly) and its camera.
+function onMessage(m) {
+  if (m.type !== 'cmd') { onChat(m); return; }
+  onChat({ ...m, node: 'mainboard' });
+  const tag = nextTag++;
+  pending.set(tag, { id: m.id, conn: client.conn });
+  if (m.name === 'turret_aim' || m.name === 'turret_home') {
+    const yaw = Number(m.args?.yaw), pitch = Number(m.args?.pitch);
+    const err = m.name === 'turret_home' ? turret.home(tag)
+      : Number.isFinite(yaw) && Number.isFinite(pitch) ? turret.aim(tag, yaw, pitch) : 'turret_aim needs yaw and pitch';
+    if (err) ack(tag, false, '', err);
+    else $('tTrack').checked = false;                  // a command ends tracking
+  } else if (m.name === 'camera_snap') {
+    if (!sim.turretAttached || !view.hasTurret) {
+      ack(tag, false, '', sim.turretAttached ? 'no camera: the helmet model has no turret' : 'no camera: the turret is not attached');
+    } else {
+      turret.cameraUsed();
+      frame(true);                                     // the pose as of now, then the picture
+      ack(tag, true, JSON.stringify({ jpg: view.snapshot(), w: CAM_W, h: CAM_H }), '');
+      log('T camera: picture for Jarvis');
+    }
+  } else {
+    ack(tag, false, '', `${m.name} is not available on the mainboard`);
   }
 }
 
@@ -201,30 +212,16 @@ function showMetrics(m) {
 }
 
 // ---------- talking ----------
-audio.onFrame = (pcm) => { if (sim.talking) client.sendAudio(pcm); };
-let padHeld = false;          // the badge's pad, as the firmware reports it
-async function talk(down) {
-  padHeld = down;
-  if (down) {
-    if (!client.online) { say('sys', 'Jarvis is not connected'); return; }
-    try {
-      await audio.openMic();            // the first time, Chrome asks for the microphone
-    } catch (e) {
-      say('sys', `microphone: ${e.message}`);
-      return;
-    }
-    if (!padHeld || sim.talking) return;    // released while Chrome was asking
-    audio.flush();
-    sim.talking = true;
-    sim.heard = '';
-    client.send('turn', { action: 'start' });
+// The badge's codec streams the microphone all the time (jv_client keeps 3 s and sends from
+// 300 ms before the press), so the page opens it at the first touch and leaves it on.
+audio.onFrame = (pcm) => badges.mic(pcm);
+async function micOn() {
+  try {
+    await audio.openMic();            // the first time, Chrome asks for the microphone
     audio.listen(true);
-    turnStart = performance.now();
-  } else if (sim.talking) {
-    sim.talking = false;
-    audio.listen(false);
-    client.send('turn', { action: 'end' });
-    if (performance.now() - turnStart < 250) say('sys', 'too short: hold while you speak');
+  } catch (e) {
+    if (!sim.micError) say('sys', `microphone: ${e.message}`);
+    sim.micError = e.message;
   }
 }
 
@@ -234,8 +231,7 @@ $('text').addEventListener('keydown', async (e) => {
   audio.flush();
   const text = e.target.value.trim();
   e.target.value = '';
-  sim.heard = text;                     // Jarvis echoes it back as the transcript
-  client.send('text', { text });
+  if (!client.send('text', { text })) say('sys', 'the mainboard is not connected to Jarvis');
 });
 
 // The talk button and Space press the badge's own pad, so the firmware decides.
@@ -243,7 +239,7 @@ function padDown(down) {
   badges.left.pointer(180, 150, down);
   $('talkBtn').classList.toggle('held', down);
 }
-$('talkBtn').addEventListener('pointerdown', (e) => { e.target.setPointerCapture(e.pointerId); audio.ensure(); padDown(true); });
+$('talkBtn').addEventListener('pointerdown', (e) => { e.target.setPointerCapture(e.pointerId); micOn(); padDown(true); });
 $('talkBtn').addEventListener('pointerup', () => padDown(false));
 $('talkBtn').addEventListener('pointercancel', () => padDown(false));
 let spaceHeld = false;
@@ -251,7 +247,7 @@ addEventListener('keydown', (e) => {
   if (e.code !== 'Space' || e.repeat || e.target.tagName === 'INPUT') return;
   e.preventDefault();
   spaceHeld = true;
-  audio.ensure();
+  micOn();
   padDown(true);
 });
 addEventListener('keyup', (e) => {
@@ -267,7 +263,7 @@ for (const [id, badge] of [['left', badges.left], ['right', badges.right]]) {
     const r = c.getBoundingClientRect();
     return [(e.clientX - r.left) * 360 / r.width, (e.clientY - r.top) * 360 / r.height];
   };
-  c.addEventListener('pointerdown', (e) => { c.setPointerCapture(e.pointerId); audio.ensure(); badge.pointer(...at(e), true); });
+  c.addEventListener('pointerdown', (e) => { c.setPointerCapture(e.pointerId); micOn(); badge.pointer(...at(e), true); });
   c.addEventListener('pointermove', (e) => { if (e.buttons) badge.pointer(...at(e), true); });
   c.addEventListener('pointerup', (e) => badge.pointer(...at(e), false));
   c.addEventListener('pointercancel', (e) => badge.pointer(...at(e), false));
@@ -407,13 +403,32 @@ function drawInset(light) {
   $('trec').classList.toggle('on', light);
 }
 
+const PHASE_NAME = Object.fromEntries(Object.entries(PHASE).map(([k, v]) => [v, k]));
+const LINK_NAME = Object.fromEntries(Object.entries(LINK).map(([k, v]) => [v, k.toLowerCase()]));
+function showLink(v) {
+  const state = LINK_NAME[v.link];
+  $('linkDot').className = `dot ${v.link === LINK.ONLINE ? 'ok' : v.link === LINK.OFFLINE ? 'bad' : 'warn'}`;
+  $('linkText').textContent = v.link === LINK.ONLINE ? `Jarvis online · ${v.detail}`
+    : v.link === LINK.PAIRING ? `pairing: approve code ${v.detail} on the admin page`
+      : `${state}${v.detail ? `: ${v.detail}` : ''}`;
+  log(`L link ${state}${v.detail ? ` ${v.detail}` : ''}`);
+}
+// What Jarvis has from each node: the badge's caps (its firmware) and the mainboard's.
+function caps() {
+  const out = {};
+  for (const c of sim.badgeCaps || []) out[c] = 'badge';
+  if (client.online) for (const c of allCaps()) out[c] = 'mainboard';
+  return out;
+}
 const GESTURES = ['', 'nod', 'shake', 'recenter'];
 let gestureCount = 0;
 function frame(once = false) {
   const now = performance.now();
   sim.pose = headPose(now);
-  const speaker = sim.phase === 'speaking' ? audio.speakerLevel() : sim.talking ? audio.micLevel : 0;
-  badges.voice(sim.link, PHASE[sim.phase] ?? 0, speaker, sim.detail, sim.heard);
+  const v = badges.voice();
+  if (v.link !== sim.link || v.detail !== sim.detail) showLink(v);
+  Object.assign(sim, { link: v.link, detail: v.detail, heard: v.heard, mood: v.mood,
+    phase: PHASE_NAME[v.phase], talking: v.phase === PHASE.listening });
   badges.pose(sim.pose.yaw, sim.pose.pitch, sim.pose.roll, sim.stream);
   const changed = badges.step(now);
   for (const side of ['left', 'right']) {
@@ -456,9 +471,9 @@ function frame(once = false) {
     const g = badges.glow();
     $('travel').style.width = `${(travel * 100).toFixed(0)}%`;
     $('travelText').textContent = travel <= 0.001 ? 'closed' : travel >= 0.999 ? 'open' : `${Math.round(travel * (view.open || 100))}°`;
-    $('fPhase').textContent = sim.talking ? 'listening (mic)' : sim.phase;
+    $('fPhase').textContent = sim.phase;
     $('fVisor').textContent = vs;
-    $('fCaps').textContent = (() => { try { return JSON.parse(sim.caps).join(', '); } catch { return sim.caps; } })();
+    $('fCaps').textContent = Object.keys(caps()).join(', ') || '—';
     $('fGlowL').textContent = `${g.left}/255`;
     $('fGlowR').textContent = `${g.right}/255`;
     $('fChan').textContent = g.rightChannel;

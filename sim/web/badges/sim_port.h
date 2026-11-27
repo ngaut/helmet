@@ -17,6 +17,9 @@ extern int64_t preview_now_us;    /* esp_timer_get_time() in the UI code */
 
 SIM_IMPORT(log) void sim_js_log(const char *text);
 
+#include <stdarg.h>
+void sim_vlog(const char *fmt, va_list ap);
+
 void sim_set_now(uint32_t now_ms);
 uint32_t sim_random(void);
 char *sim_scratch(int i);   /* 4 x 512 bytes the page writes strings and packets into */

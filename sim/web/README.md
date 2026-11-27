@@ -8,29 +8,44 @@ Open it with `19-web-simulator.command` after starting `3-jarvis-server.command`
 | Piece | In the page | Source |
 | --- | --- | --- |
 | Left ear badge screen, touch pad (hold to talk, hold the dot 3 s to forget) | WebAssembly | `firmware/ear-voice/main/apps/ui_helloapp.c`, `ui_face.c`, LVGL 8.3 with the device's settings |
+| Left badge's Jarvis client: discovery, pairing, HMAC handshake, turns with 300 ms pre-roll, audio, acks, state and caps, reconnect back-off, forgetting the key; its voice glue (phases, limiter and low-pass for the amplifier, transcript on the screen) | WebAssembly + Asyncify | `firmware/ear-voice/main/voice.c`, `jarvis/jv_client.c`, `jv_crypto.c`, unchanged |
 | Visor link: `visor_set` acks, the `visor` cap and state | WebAssembly | `jv_visor_link.c`, `jv_visor.c` |
 | Visor receiver (ESP32-C3): channel scan, sessions and sequences, servo travel | WebAssembly | `sim/web/badges/sim_receiver.c` (same rules as the host test's `fake_receiver.c`) |
 | Side lighting, leader on the left, follower with channel search on the right | WebAssembly | `firmware/common/helmet_light/` |
 | Right ear badge screen | WebAssembly | `firmware/ear-motion/main/apps/ui_helloapp.c`, `ui_face.c` |
-| Jarvis client: hello, HMAC handshake, turns, audio, commands | JavaScript | `server/jarvis/sim_web/client.js` (protocol/PROTOCOL.md) |
+| Under the client: the WebSocket, the discovery answer, the clock, the key (in place of NVS) | JavaScript | `sim/web/badges/sim_ws.c`, `sim_net.c`, `sim_jv_port.c`, `badges.js` |
+| The helmet mainboard (a second Jarvis node: `turret`, `camera`) | JavaScript | `client.js` (protocol/PROTOCOL.md), `app.js` |
 | Microphone up / voice down (pcm16, 16 kHz) | Web Audio | `audio.js` |
 | Crown turret: aim / home confirmed on arrival, servo speeds and steps, visor interlock, tracking with IMU feed-forward, breakaway, camera light | WebAssembly | `firmware/common/turret_ctl` (`badges/turret_wasm.c`) |
 | Turret camera: live view, pictures for Jarvis (`camera_snap`), the detector (~6 a second, 120 ms late) | three.js | `view3d.js`, `app.js` |
 | The room it looks at: whiteboard, table with a mug and a book, plant, mannequin, two target stickers (one on a moving cart) | three.js | `scene.js` |
 | Helmet in 3D: visor turned by the receiver's servo travel, pinions geared, turret, badge screens in the bezels | three.js r128 (vendored) | `view3d.js`, model from the CAD parts |
 
-The page plays only network, radio, microphone, speaker and the helmet mainboard's wiring (it
-hands Jarvis's turret commands, the head pose and the camera's detections to the turret
-controller); everything the badges and the turret decide comes from the firmware code. The page
-is one helmet to Jarvis: the left badge's caps plus `turret` and `camera` while the turret is on.
+The page plays only network, radio, microphone, speaker and the helmet mainboard (it hands
+Jarvis's turret commands, the head pose and the camera's detections to the turret controller);
+everything the badges and the turret decide comes from the firmware code.
+
+Two nodes reach Jarvis, as on the real helmet: `left-badge` (the firmware's own client, with
+`face`, `battery`, and `visor` once the receiver answers) and `mainboard` (`turret` and `camera`
+while the turret is on; typed text goes in here). Jarvis treats them as one helmet and routes each
+command to the node that has its cap (`server/jarvis/helmet.py`).
+
+How the badge's blocking network task runs in a browser: the firmware's waits (`jv_sleep_ms`,
+`jv_ws_connect`, `jv_ws_poll`, `jv_key_load`) are imports that return a promise to the page;
+Binaryen's Asyncify pass unwinds the task back to the page at each one and rewinds it into the
+same place when the promise settles. jv_client.c is compiled unchanged; only its UDP discovery
+calls are pointed at `sim_net.c` (a forced include), which answers like Jarvis's discovery does,
+with the page's own host. The browser does the WebSocket framing (jv_ws.c has its own host tests).
 The CAD frame is left-handed (wearer's right = +x); the view mirrors it so that the world and the
-camera's pictures are right-handed. The page is its own device (`web-sim` on the admin page), with a key from
-`/api/sim-key`; revoking it there locks the page out until it fetches a new one.
+camera's pictures are right-handed. The simulator is its own device (`web-sim` on the admin page), with a key from `/api/sim-key`
+that the badge loads as it would from NVS. Revoked there, the badge says "Jarvis does not know
+this badge" and waits; holding the link dot 3 s makes the firmware forget the key and load a new
+one (the mainboard fetches its new key by itself).
 
 ## Building
 
 ```
-bash sim/web/badges/build.sh                                    # left.wasm, right.wasm (pip install ziglang)
+bash sim/web/badges/build.sh       # left.wasm, right.wasm, turret.wasm (pip install ziglang; npm install binaryen)
 python3 sim/web/build_model.py <helmet CAD folder> helmet_model.bin   # from parts/*.stl + helmet.py
 ```
 
@@ -39,5 +54,7 @@ python3 sim/web/build_model.py <helmet CAD folder> helmet_model.bin   # from par
 ## Test
 
 `python3 tests/test_sim_web.py`: headless Chrome against Jarvis with fake model services
-(handshake, receiver discovery, typed turn with a firmware-acked `visor_set`, hold to talk with
-the fake microphone, model import, revoke and recover, CORS and path checks).
+(the firmware client's discovery and handshake, receiver discovery, a typed turn whose `visor_set`
+is routed to the badge and acked by its firmware, hold to talk through the firmware with the fake
+microphone, turret and camera routed to the mainboard, model import, revoke and re-pair by holding
+the dot, path and upload checks).

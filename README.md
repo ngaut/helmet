@@ -220,7 +220,8 @@ In `config.toml`:
 ## Web simulator
 
 `19-web-simulator.command` opens `http://127.0.0.1:8765/sim/` in Chrome: both ear badges running
-their firmware (WebAssembly), the visor receiver, the crown turret with its controller and camera,
+their firmware (WebAssembly; the left one with its own Jarvis client, voice.c and jv_client.c),
+the visor receiver, the crown turret with its controller and camera,
 the 3D helmet from the CAD and the room the camera sees, talking to this Jarvis. See
 `sim/web/README.md`.
 

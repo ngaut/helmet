@@ -1,6 +1,10 @@
 // The two ear badges, compiled from the firmware sources to WebAssembly (sim/web/badges), and the
 // radio between them: the left badge's lighting frames reach the right badge only while it
-// listens on their channel, as with ESP-NOW. Works in the browser and in Node (tests).
+// listens on their channel, as with ESP-NOW.
+// The left badge runs the firmware's own Jarvis client (voice.c, jv_client.c). Its network task
+// blocks (sleeps, waits for a WebSocket message); compiled with Asyncify, each such wait unwinds
+// back to here, and the task is rewound into the same place once the promise settles, so the
+// page never blocks. This file gives it the WebSocket, the discovery answer, the clock and the key.
 // SPDX-License-Identifier: Apache-2.0
 
 const W = 360;
@@ -24,6 +28,97 @@ async function instantiate(bytes, sim) {
   const inst = await WebAssembly.instantiate(mod, imports);
   inst.exports._initialize?.();
   return inst.exports;
+}
+
+// Asyncify (Binaryen): an import that has to wait starts an unwind and keeps a promise; when the
+// export it was called from returns, the task is parked; when the promise settles, the task is
+// rewound into the same import, which this time returns the promise's value.
+class Task {
+  constructor() {
+    this.x = null;
+    this.pending = null;
+    this.value = 0;
+    this.area = 0;
+    this.failed = null;
+  }
+  bind(x) {
+    this.x = x;
+    this.area = x.left_async_area();
+  }
+  wrap(fn) {
+    return (...args) => {
+      const x = this.x;
+      if (x.asyncify_get_state() === 2) {          // rewinding: we are back, with the answer
+        x.asyncify_stop_rewind();
+        return this.value;
+      }
+      const m = new Uint32Array(x.memory.buffer, this.area, 2);
+      m[0] = this.area + 8;
+      m[1] = this.area + 8 + 65536;
+      this.pending = Promise.resolve(fn(...args));
+      x.asyncify_start_unwind(this.area);
+      return 0;
+    };
+  }
+  run(entry) {
+    const x = this.x;
+    try {
+      x[entry]();
+    } catch (e) {
+      this.failed = e;
+      throw e;
+    }
+    if (x.asyncify_get_state() !== 1) return;     // returned for good (jv_client_run never does)
+    x.asyncify_stop_unwind();
+    this.pending.then((v) => { this.value = v | 0; }, () => { this.value = 0; }).then(() => {
+      x.asyncify_start_rewind(this.area);
+      this.run(entry);
+    });
+  }
+}
+
+// The left badge's WebSockets: a handle per jv_ws_connect, frames queued for jv_ws_poll.
+class Sockets {
+  constructor(url, tap) {
+    this.url = url;
+    this.tap = tap;
+    this.map = new Map();
+    this.next = 1;
+    this.opened = 0;
+  }
+  open(path) {
+    const h = this.next++;
+    const s = { ws: new WebSocket(this.url(path)), q: [], open: false, closed: false, wake: [] };
+    s.ws.binaryType = 'arraybuffer';
+    const wake = () => { for (const f of s.wake.splice(0)) f(); };
+    s.ws.onopen = () => { s.open = true; this.opened++; wake(); };
+    s.ws.onmessage = (ev) => {
+      if (typeof ev.data === 'string') {
+        s.q.push({ op: 1, b: enc.encode(ev.data) });
+        this.tap?.(ev.data);              // the page's chat log reads along; the firmware decides
+      }
+      else s.q.push({ op: 2, b: new Uint8Array(ev.data) });
+      wake();
+    };
+    s.ws.onclose = () => { s.closed = true; wake(); };
+    this.map.set(h, s);
+    return h;
+  }
+  wait(h, ms, ready) {
+    const s = this.map.get(h);
+    if (!s) return 0;
+    if (ready(s)) return 1;
+    return new Promise((resolve) => {
+      const t = setTimeout(() => { s.wake = s.wake.filter((f) => f !== done); resolve(ready(s) ? 1 : 0); }, ms);
+      const done = () => { clearTimeout(t); resolve(ready(s) ? 1 : 0); };
+      s.wake.push(done);
+    });
+  }
+  close(h) {
+    const s = this.map.get(h);
+    this.map.delete(h);
+    if (s) { s.closed = true; s.ws.close(); }
+  }
 }
 
 class Badge {
@@ -62,8 +157,10 @@ class Badge {
   }
 }
 
-// hooks: log(side, text), talk(down), forget(), battery(p), ack(tag, ok, resultJson, error),
-// caps(capsJson), state(key, valueJson), radio(event) for the page's radio view.
+// hooks: log(side, text), radio(event) for the page's radio view, audio(pcmInt16) and flush() for
+// Jarvis's voice as the badge plays it, speaker() -> 0..100 or -1 when nothing plays,
+// wsUrl(path), port() (Jarvis's, for the discovery answer), getKey() -> "device:key" or null,
+// tap(text) and tapOut(text) see each text message Jarvis and the badge send (the page's log).
 export async function loadBadges(leftBytes, rightBytes, hooks, now) {
   let left, right;
   const seed = () => {
@@ -75,14 +172,59 @@ export async function loadBadges(leftBytes, rightBytes, hooks, now) {
     log: (p) => hooks.log?.('R', right.str(p)),
   });
   right = new Badge(rx, 'right');
+  const task = new Task();
+  const socks = new Sockets(hooks.wsUrl, hooks.tap);
+  let saved = null;            // a key this badge got by pairing with a code (jv_key_save)
   const lx = await instantiate(leftBytes, {
     log: (p) => hooks.log?.('L', left.str(p)),
-    talk: (d) => hooks.talk?.(!!d),
-    forget: () => hooks.forget?.(),
-    battery: (p) => hooks.battery?.(p),
-    ack: (tag, ok, r, e) => hooks.ack?.(tag >>> 0, !!ok, left.str(r), left.str(e)),
-    caps: (p) => hooks.caps?.(left.str(p)),
-    state: (k, v) => hooks.state?.(left.str(k), left.str(v)),
+    now_ms: () => performance.now() >>> 0,
+    sleep_ms: task.wrap((ms) => new Promise((r) => setTimeout(r, ms >>> 0))),
+    key_load: task.wrap(async (buf, size) => {
+      const key = saved ?? await Promise.resolve(hooks.getKey?.()).catch(() => null);
+      if (!key) return 0;
+      const b = enc.encode(key);
+      if (b.length >= size) return 0;
+      const v = new Uint8Array(lx.memory.buffer, buf, b.length + 1);
+      v.set(b);
+      v[b.length] = 0;
+      return 1;
+    }),
+    key_save: (p) => { saved = left.str(p); return 1; },
+    key_erase: () => { saved = null; },
+    jarvis_port: () => hooks.port(),
+    ws_open: (host, port, path) => socks.open(left.str(path)),
+    ws_wait_open: task.wrap((h, ms) => Promise.resolve(socks.wait(h, ms >>> 0, (s) => s.open || s.closed)).then(() => {
+      const s = socks.map.get(h);
+      return s && s.open && !s.closed ? 1 : 0;
+    })),
+    ws_send: (h, op, ptr, len) => {
+      const s = socks.map.get(h);
+      if (!s || !s.open || s.closed) return -1;
+      const b = new Uint8Array(lx.memory.buffer, ptr, len);
+      if (op === 1) {
+        const text = dec.decode(b);
+        s.ws.send(text);
+        hooks.tapOut?.(text);
+      }
+      else if (op === 2) s.ws.send(b.slice());
+      return len;                // the browser answers pings itself
+    },
+    ws_recv: (h, buf, cap, opPtr) => {
+      const s = socks.map.get(h);
+      if (!s) return -2;
+      if (!s.q.length) return s.closed ? -2 : -1;
+      const m = s.q[0];
+      if (m.b.length > cap) return -3;
+      s.q.shift();
+      new Uint8Array(lx.memory.buffer, buf, m.b.length).set(m.b);
+      new Int32Array(lx.memory.buffer, opPtr, 1)[0] = m.op;
+      return m.b.length;
+    },
+    ws_wait: task.wrap((h, ms) => socks.wait(h, ms >>> 0, (s) => s.q.length > 0 || s.closed)),
+    ws_close: (h) => socks.close(h),
+    audio_out: (ptr, n) => hooks.audio?.(new Int16Array(lx.memory.buffer, ptr, n).slice()),
+    audio_flush: () => hooks.flush?.(),
+    speaker_level: () => hooks.speaker?.() ?? -1,
     light_tx: (ptr, len, ch) => {
       const frame = new Uint8Array(lx.memory.buffer, ptr, len).slice();
       const heard = right.x.right_channel() === ch;
@@ -95,10 +237,13 @@ export async function loadBadges(leftBytes, rightBytes, hooks, now) {
     },
   });
   left = new Badge(lx, 'left');
+  task.bind(lx);
   lx.sim_seed(seed());
   rx.sim_seed(seed());
-  left.fb = lx.left_init(now >>> 0);
+  left.fb = lx.left_init(now >>> 0);         // the UI starts voice.c, which creates the network task
   right.fb = rx.right_init(now >>> 0);
+  task.run('left_net_start');                 // ... and here it starts: discovery, handshake, turns
+  const micBuf = lx.left_mic_buf();
 
   return {
     left, right, W,
@@ -107,19 +252,21 @@ export async function loadBadges(leftBytes, rightBytes, hooks, now) {
       const a = lx.left_step(t), b = rx.right_step(t);
       return { left: !!a, right: !!b };
     },
-    // What the Jarvis client knows, for the left badge's screen.
-    voice(link, phase, speaker, detail, heard) {
-      left.put(0, detail);
-      left.put(1, heard);
-      lx.left_voice(link, phase, speaker | 0);
+    // The badge's microphone (16 kHz mono int16): the codec streams all the time.
+    mic(pcm) {
+      for (let i = 0; i < pcm.length; i += 1024) {
+        const part = pcm.subarray(i, i + 1024);
+        new Int16Array(lx.memory.buffer, micBuf, part.length).set(part);
+        lx.left_mic(part.length);
+      }
     },
-    mood(m) { left.put(0, m); lx.left_mood(); },
-    command(tag, name, argsJson) {
-      left.put(0, name);
-      left.put(1, argsJson);
-      return !!lx.left_command(tag >>> 0);
+    // What the badge's voice.c knows (its face screen shows the same).
+    voice() {
+      const v = lx.left_snapshot();
+      return { link: v & 15, phase: (v >> 4) & 15, speaker: (v >> 8) & 255,
+        detail: left.str(lx.left_detail()), heard: left.str(lx.left_heard()), mood: left.str(lx.left_mood()) };
     },
-    reconnected() { lx.left_reconnected(); },
+    task, sockets: socks,
     battery(p) { lx.left_battery(p | 0); },
     receiverPower(on) { lx.receiver_power(on ? 1 : 0); },
     receiverTravel() { return lx.receiver_travel(); },

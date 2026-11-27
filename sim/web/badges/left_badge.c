@@ -3,12 +3,16 @@
  *   - the screen: ear-voice ui_helloapp.c + ui_face.c on LVGL 8.3 with the device's settings, and
  *     the side lighting art (helmet_light_draw, lighting_art, light_pixels);
  *   - the touch pad, as an LVGL pointer (hold to talk, hold the link dot 3 s to forget);
+ *   - Jarvis: the firmware's voice.c and jarvis/jv_client.c (discovery, the challenge-response
+ *     handshake, turns with pre-roll, acks, reconnects, forgetting the key), on the page's
+ *     WebSocket (sim_ws.c) and a discovery answer (sim_net.c). Its network task runs under
+ *     Asyncify: a wait returns to the page, which resumes the task when the time is up or a
+ *     message has come, so the firmware's blocking code runs unchanged in one browser thread;
  *   - the visor link: jv_visor_link.c + jv_visor.c drive a simulated ESP32-C3 receiver
  *     (sim_receiver.c) over a simulated ESP-NOW channel, ack visor_set and report the "visor" cap
- *     and state, exactly as on the badge;
+ *     and state through the client, exactly as on the badge (this file plays visor.c's radio);
  *   - the side lighting leader (helmet_light.c), whose frames the page carries to the right badge.
- * The Jarvis WebSocket client is the page's JavaScript (same protocol as jv_client.c); it hands
- * commands in with left_command() and gets acks, caps and state back through imports.
+ * The page plays the codec (sugarat_audio: microphone in, speaker out) and the radio.
  * SPDX-License-Identifier: Apache-2.0
  */
 #include <stdio.h>
@@ -22,22 +26,20 @@
 #include "sim_port.h"
 #include "sim_receiver.h"
 #include "ui_helloapp.h"
+#include "freertos/task.h"
+#include "sugarat_audio.h"
 #include "visor.h"
 #include "voice.h"
 
 #define W 360
 #define CHANNEL 6                               /* the home Wi-Fi channel the badge is on */
 
-SIM_IMPORT(talk) void js_talk(int down);
-SIM_IMPORT(forget) void js_forget(void);
-SIM_IMPORT(battery) void js_battery(int percent);
-SIM_IMPORT(ack) void js_ack(uint32_t tag, int ok, const char *result_json, const char *error);
-SIM_IMPORT(caps) void js_caps(const char *caps_json);
-SIM_IMPORT(state) void js_state(const char *key, const char *value_json);
+SIM_IMPORT(audio_out) void js_audio_out(const int16_t *pcm, size_t n);
+SIM_IMPORT(audio_flush) void js_audio_flush(void);
+SIM_IMPORT(speaker_level) int js_speaker_level(void);           /* -1: nothing playing */
 SIM_IMPORT(light_tx) void js_light_tx(const uint8_t *frame, int len, int channel);
 
 int sim_battery = 87;
-static voice_snapshot_t snap;
 static uint16_t fb[W * W];
 static bool dirty;
 static int ptr_x, ptr_y, ptr_down;
@@ -46,16 +48,32 @@ static uint32_t last_tick, last_radio;
 static jv_visor_link_t link;
 static helmet_light_t light;
 static const uint8_t SELF[6] = {0x24, 0x58, 0x7c, 0x11, 0x22, 0x33};
-static const char BASE_CAPS[] = "\"face\",\"battery\"";
+static bool visor_on;
+static TaskFunction_t task_fn;
+static void *task_arg;
+static void (*mic_cb)(const int16_t *samples, size_t count, void *user);
+static void *mic_user;
+static int16_t mic_buf[1024];
+static voice_snapshot_t shown;
 
-/* ---- what ui_helloapp.c and jv_visor_link.c call ---- */
+/* ---- visor.h: visor.c's job, with the simulated radio below ---- */
 
-esp_err_t voice_start(void) { return 0; }
-bool voice_started(void) { return true; }
-void voice_talk(bool down) { js_talk(down); }
-void voice_battery(int p) { js_battery(p); }
-void voice_forget(void) { js_forget(); }
-void voice_snapshot(voice_snapshot_t *o) { *o = snap; }
+esp_err_t visor_start(jv_client_t *client, const char *base_caps)
+{
+    if (visor_on) return ESP_OK;
+    jv_visor_link_init(&link, client, base_caps, sim_random());
+    visor_on = true;
+    return ESP_OK;
+}
+
+bool visor_active(void) { return visor_on; }
+
+bool visor_command(uint32_t id, const char *name, const char *args_json)
+{
+    return visor_on && jv_visor_link_command(&link, id, name, args_json);
+}
+
+jv_visor_view_t visor_view(void) { return visor_on ? jv_visor_link_view(&link) : (jv_visor_view_t){0}; }
 
 uint8_t visor_light(lighting_style_t *s)
 {
@@ -63,14 +81,40 @@ uint8_t visor_light(lighting_style_t *s)
     return helmet_light_glow(&light, sim_now);
 }
 
-void jv_client_ack(jv_client_t *c, uint32_t tag, bool ok, const char *result_json, const char *error)
+/* ---- FreeRTOS: voice.c's network task, run by the page (left_net_start) ---- */
+
+int sim_task_create(TaskFunction_t fn, void *arg)
 {
-    (void)c;
-    js_ack(tag, ok, result_json ? result_json : "", error ? error : "");
+    task_fn = fn;
+    task_arg = arg;
+    return pdPASS;
 }
 
-void jv_client_caps(jv_client_t *c, const char *caps_json) { (void)c; js_caps(caps_json); }
-void jv_client_state(jv_client_t *c, const char *key, const char *value_json) { (void)c; js_state(key, value_json); }
+/* ---- sugarat_audio: the page's microphone and speaker ---- */
+
+esp_err_t sugarat_audio_stream_start(const sugarat_audio_stream_config_t *config)
+{
+    mic_cb = config->on_mic;
+    mic_user = config->user;
+    return ESP_OK;
+}
+
+/* The page queues everything (Web Audio schedules ahead), so voice.c never waits for room. */
+size_t sugarat_audio_stream_write(const int16_t *samples, size_t count)
+{
+    js_audio_out(samples, count);
+    return count;
+}
+
+void sugarat_audio_stream_flush(void) { js_audio_flush(); }
+
+bool sugarat_audio_get_status(sugarat_audio_status_t *st)
+{
+    int level = js_speaker_level();
+    st->out_active = level >= 0;
+    st->out_level_percent = (uint8_t)(level < 0 ? 0 : level > 100 ? 100 : level);
+    return true;
+}
 
 /* ---- display and touch ---- */
 
@@ -110,6 +154,7 @@ static void radio_tick(uint32_t now)
 {
     sim_set_now(now);
     sim_receiver_tick(now);
+    if (!visor_on) return;
     jv_visor_link_tick(&link, now, send_servo, NULL);
     jv_visor_view_t v = jv_visor_link_view(&link);
     helmet_light_visor_t lv = {.online = v.online, .open = v.position == JV_SERVO_OPEN, .moving = v.moving};
@@ -139,10 +184,8 @@ __attribute__((export_name("left_init"))) uint16_t *left_init(uint32_t now)
     id.read_cb = read_pointer;
     lv_indev_drv_register(&id);
 
-    snap.link = JV_CONNECTING;
-    jv_visor_link_init(&link, NULL, BASE_CAPS, sim_random());
     helmet_light_init(&light, true, SELF, sim_random(), now);
-    ui_helloapp_start();
+    ui_helloapp_start();                     /* Wi-Fi is up at once: it calls voice_start() */
     last_tick = last_radio = now;
     return fb;
 }
@@ -151,9 +194,12 @@ __attribute__((export_name("left_init"))) uint16_t *left_init(uint32_t now)
 __attribute__((export_name("left_step"))) int left_step(uint32_t now)
 {
     if (now - last_radio > 2000) last_radio = now - 2000;        /* a backgrounded tab */
+    /* One clock, as on the badge: the radio never ticks at a time before one the network task has
+       already read (a visor command it took is stamped with jv_now_ms()). */
+    extern uint32_t sim_jv_latest;
     while ((int32_t)(now - last_radio) >= 10) {
         last_radio += 10;
-        radio_tick(last_radio);
+        radio_tick((int32_t)(sim_jv_latest - last_radio) > 0 ? sim_jv_latest : last_radio);
     }
     sim_set_now(now);
     lv_tick_inc(now - last_tick);
@@ -172,40 +218,44 @@ __attribute__((export_name("left_pointer"))) void left_pointer(int x, int y, int
     ptr_down = down;
 }
 
-/* What the Jarvis client knows: link (jv_link_t), phase (voice_phase_t), speaker level 0-100;
-   detail and heard text come in scratch 0 and 1. */
-__attribute__((export_name("left_voice"))) void left_voice(int link_state, int phase, int speaker)
+/* The network task (voice.c's network_task: the audio stream, then jv_client_run). Called once;
+   with Asyncify it returns to the page at every wait and the page calls it again to resume. */
+__attribute__((export_name("left_net_start"))) void left_net_start(void)
 {
-    snap.link = (jv_link_t)link_state;
-    snap.phase = (voice_phase_t)phase;
-    snap.speaker_level = (uint8_t)speaker;
-    snprintf(snap.detail, sizeof snap.detail, "%s", sim_scratch(0));
-    snprintf(snap.heard, sizeof snap.heard, "%s", sim_scratch(1));
+    if (task_fn) task_fn(task_arg);
 }
 
-/* badge_face: the mood in scratch 0. */
-__attribute__((export_name("left_mood"))) void left_mood(void)
+/* The microphone: up to 1024 samples (16 kHz mono) the page put in left_mic_buf(). The codec
+   streams all the time; jv_client keeps the last 3 s and sends from 300 ms before a press. */
+__attribute__((export_name("left_mic_buf"))) int16_t *left_mic_buf(void) { return mic_buf; }
+
+__attribute__((export_name("left_mic"))) void left_mic(int count)
 {
-    snap.mood_seq++;
-    snprintf(snap.mood, sizeof snap.mood, "%s", sim_scratch(0));
+    if (mic_cb && count > 0) mic_cb(mic_buf, (size_t)(count > 1024 ? 1024 : count), mic_user);
+}
+
+/* What the face screen shows (voice_snapshot), for the page's panel. */
+__attribute__((export_name("left_snapshot"))) int left_snapshot(void)
+{
+    voice_snapshot(&shown);
+    return shown.link | shown.phase << 4 | shown.speaker_level << 8;
+}
+__attribute__((export_name("left_detail"))) const char *left_detail(void) { return shown.detail; }
+__attribute__((export_name("left_heard"))) const char *left_heard(void) { return shown.heard; }
+__attribute__((export_name("left_mood"))) const char *left_mood(void) { return shown.mood; }
+
+/* Asyncify's save area for the network task's stack while it waits (see badges.js). */
+static uint32_t async_area[2 + 16384];
+__attribute__((export_name("left_async_area"))) uint32_t *left_async_area(void)
+{
+    async_area[0] = (uint32_t)(uintptr_t)&async_area[2];
+    async_area[1] = (uint32_t)(uintptr_t)&async_area[2 + 16384];
+    return async_area;
 }
 
 __attribute__((export_name("left_battery"))) void left_battery(int percent)
 {
     sim_battery = percent < 0 ? 0 : percent > 100 ? 100 : percent;
-}
-
-/* A Jarvis command (name in scratch 0, args JSON in scratch 1). Returns 1 if the visor link took it. */
-__attribute__((export_name("left_command"))) int left_command(uint32_t tag)
-{
-    return jv_visor_link_command(&link, tag, sim_scratch(0), sim_scratch(1));
-}
-
-/* The client (re)connected: the next tick reports the visor state again (the client keeps the
-   caps it was last given and sends them in its hello). */
-__attribute__((export_name("left_reconnected"))) void left_reconnected(void)
-{
-    link.reported = "";
 }
 
 __attribute__((export_name("receiver_power"))) void receiver_power(int on)

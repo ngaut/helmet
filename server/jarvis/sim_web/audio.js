@@ -94,6 +94,8 @@ export class Audio {
     this.next = 0;
   }
 
+  playing() { return !!this.ctx && this.ctx.currentTime < this.next; }
+
   speakerLevel() {
     if (!this.ctx) return 0;
     const now = this.ctx.currentTime;

@@ -1,8 +1,11 @@
 """The web simulator end to end in headless Chrome, against Jarvis with fake model services:
-page loads, both badges run (WebAssembly), the client passes the handshake with its own key,
-the visor receiver is found and the visor cap reaches Jarvis, a typed turn gets a reply with audio
-and a visor_set that the firmware acks, hold-to-talk with the fake microphone makes a transcript,
-a dropped preview page becomes the stored model, and revoking the key locks the page out.
+page loads, both badges run (WebAssembly), the left badge's own firmware client (voice.c,
+jv_client.c under Asyncify) finds Jarvis and passes the handshake with the simulator's key, the
+visor receiver is found and the firmware adds the visor cap, a typed turn on the mainboard
+stand-in gets a reply and a visor_set that Jarvis routes to the badge, whose firmware acks it,
+hold-to-talk with the fake microphone goes through the firmware with its pre-roll, turret commands
+are routed to the mainboard, a dropped preview page becomes the stored model, and revoking the
+key locks the badge out until the wearer holds the link dot to pair again.
 
     python3 tests/test_sim_web.py          (needs: pip install playwright; Chrome)
 """
@@ -19,6 +22,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import fake_services                     # noqa: E402
 from playwright.async_api import async_playwright   # noqa: E402
 
+from jarvis.helmet import Helmet        # noqa: E402
 from test_e2e import FAKE, JV, check, jarvis, results, start  # noqa: E402
 
 CHROME = "/usr/bin/google-chrome"
@@ -73,11 +77,21 @@ async def main():
         page.on("console", lambda m: m.type == "error" and "404" not in m.text and errors.append(m.text))
         await page.goto(url)
 
-        await page.wait_for_function("window.__sim && window.__sim.link === 3", timeout=15000)
-        sess = next(iter(ctx["sessions"].values()))
-        check("page connects with its own device key (web-sim) and passes the handshake",
-              sess.node == "web-sim" and sess.device != "shared"
-              and any(d["node"] == "web-sim" for d in ctx["devices"].listing()), sess.node)
+        await page.wait_for_function("window.__sim && window.__sim.link === 3", timeout=20000)
+
+        def node(name):
+            return next((x for x in ctx["sessions"].values() if x.node == name), None)
+        for _ in range(50):
+            if node("mainboard"):
+                break
+            await asyncio.sleep(0.1)
+        sess, mb = node("left-badge"), node("mainboard")
+        check("the badge firmware's own client (jv_client.c) finds Jarvis and passes the handshake "
+              "with the simulator's device key (web-sim)",
+              sess is not None and sess.fw == "ear-voice-0.1" and sess.device != "shared"
+              and any(d["node"] == "web-sim" and d["device"] == sess.device for d in ctx["devices"].listing()),
+              sess and (sess.node, sess.fw))
+        check("the mainboard stand-in is a second node of the same helmet", mb is not None and mb.device == sess.device)
         check("model not imported yet: the drop zone shows",
               await page.locator("#drop.show").count() == 1)
 
@@ -96,10 +110,10 @@ async def main():
         await page.wait_for_function("document.querySelectorAll('#metrics .chip').length > 0", timeout=15000)
         reply = await page.locator(".msg.ai").last.text_content()
         check("typed turn: the reply shows and metrics arrive", "visor" in reply.lower(), reply)
-        turn = ctx["turns"][0]
-        check("visor_set acked by the firmware (jv_visor_link) through the page",
-              any(t.get("name") == "visor_set" and t.get("ok") for t in turn.get("tools", [])) or "closed" in reply,
-              json.dumps(turn.get("tools", turn))[:300])
+        logtext = await page.locator("#log").text_content()
+        check("visor_set routed to the badge and acked by its firmware (jv_visor_link, jv_client ack)",
+              "→ badge: visor_set" in logtext and "L ack " in logtext and "ok" in logtext.split("L ack ")[-1][:40],
+              logtext[-600:])
         await page.screenshot(path=str(SHOTS / "1_typed.png"))
 
         # hold to talk on the badge itself (fake microphone: a tone), through the firmware's pad
@@ -107,7 +121,7 @@ async def main():
         box = await page.locator("#left").bounding_box()
         await page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] * 0.42)
         await page.mouse.down()
-        await page.wait_for_function("window.__sim.talking === true", timeout=5000)
+        await page.wait_for_function("window.__sim.talking === true", timeout=8000)
         await asyncio.sleep(1.5)
         await page.mouse.up()
         await page.wait_for_function("window.__sim.talking === false", timeout=5000)
@@ -116,8 +130,14 @@ async def main():
                 break
             await asyncio.sleep(0.1)
         got = fake["asr_calls"][-1] if len(fake["asr_calls"]) > n_asr else None
-        check("hold the badge screen: microphone audio goes up as pcm16 and is transcribed",
-              got is not None and got > 1.0, got)
+        check("hold the badge screen: the firmware streams the microphone up (pcm16, with its pre-roll) "
+              "and it is transcribed", got is not None and got > 1.0, got)
+        try:
+            await page.wait_for_function("window.__sim.heard.length > 0", timeout=8000)
+        except Exception:
+            pass
+        check("the badge's own screen state: it heard the transcript (voice.c on_text)",
+              len(await page.evaluate("window.__sim.heard")) > 0, await page.evaluate("window.__sim.heard"))
         await page.wait_for_function("document.querySelectorAll('.msg.you').length >= 2", timeout=15000)
 
         # model import: drop the preview page (here a tiny stand-in) through the file picker
@@ -135,26 +155,29 @@ async def main():
         await page.screenshot(path=str(SHOTS / "2_model.png"))
         # the crown turret: Jarvis aims it, the controller confirms on arrival, the camera takes pictures
         check("turret and camera in the caps, turret state reported",
-              {"turret", "camera"} <= sess.caps and sess.state.get("turret", {}).get("mode") == "idle",
-              (sess.caps, sess.state.get("turret")))
+              {"turret", "camera"} <= mb.caps and mb.state.get("turret", {}).get("mode") == "idle",
+              (mb.caps, mb.state.get("turret")))
+        hv = Helmet(ctx, sess)
+        check("one helmet: the badge's caps and the mainboard's together",
+              {"face", "battery", "visor", "turret", "camera"} <= hv.caps, hv.caps)
         t0 = asyncio.get_running_loop().time()
-        r = await sess.call("turret_aim", {"yaw": -60, "pitch": 15})
+        r = await hv.call("turret_aim", {"yaw": -60, "pitch": 15})        # routed to the mainboard
         took = asyncio.get_running_loop().time() - t0
         res = r.get("result") or {}
         check("turret_aim acked on arrival with the pose (servo speed: 60 deg in ~0.4-0.9 s)",
               r.get("ok") and abs(res.get("yaw", 0) + 60) < 0.2 and abs(res.get("pitch", 0) - 15) < 0.3
               and 0.3 < took < 1.5, (r, round(took, 2)))
         check("the turret state reaches Jarvis before the ack",
-              abs((sess.state.get("turret") or {}).get("yaw", 0) + 60) < 0.2, sess.state.get("turret"))
-        r = await sess.call("turret_aim", {"yaw": 0, "pitch": 80})
+              abs((mb.state.get("turret") or {}).get("yaw", 0) + 60) < 0.2, mb.state.get("turret"))
+        r = await hv.call("turret_aim", {"yaw": 0, "pitch": 80})
         check("turret_aim outside the pitch range refused", not r.get("ok") and "pitch" in r.get("error", ""), r)
-        r = await sess.call("camera_snap", {})
+        r = await hv.call("camera_snap", {})
         import base64 as b64
         jpg = b64.b64decode((r.get("result") or {}).get("jpg", ""))
         check("camera_snap: a 640x480 JPEG from the turret camera", r.get("ok") and jpg[:2] == b"\xff\xd8"
               and r["result"].get("w") == 640, (r.get("ok"), r.get("error"), len(jpg)))
         (SHOTS / "turret_camera.jpg").write_bytes(jpg)
-        r = await sess.call("turret_home", {})
+        r = await hv.call("turret_home", {})
         check("turret_home", r.get("ok") and abs((r.get("result") or {}).get("yaw", 9)) < 0.1, r)
         # tracking: the cart's target moves; the controller follows it
         await page.evaluate("document.getElementById('tTrack').click()")
@@ -171,12 +194,12 @@ async def main():
         await page.evaluate("document.getElementById('tTrack').click()")
         await page.evaluate("document.getElementById('tAttached').click()")
         await asyncio.sleep(0.5)
-        check("turret comes off: turret and camera leave the caps", not ({"turret", "camera"} & sess.caps), sess.caps)
-        r = await sess.call("camera_snap", {})
+        check("turret comes off: turret and camera leave the caps", not ({"turret", "camera"} & hv.caps), hv.caps)
+        r = await hv.call("camera_snap", {})
         check("no picture without the turret", not r.get("ok"), r)
         await page.evaluate("document.getElementById('tAttached').click()")
         await asyncio.sleep(0.5)
-        check("and back", {"turret", "camera"} <= sess.caps, sess.caps)
+        check("and back", {"turret", "camera"} <= hv.caps, hv.caps)
         # aiming by hand: the yaw slider turns the turret left and right through the controller
         await page.evaluate("const e=document.getElementById('tYaw'); e.value=-75; e.dispatchEvent(new Event('input'))")
         await asyncio.sleep(1.2)
@@ -215,10 +238,19 @@ async def main():
         async with http.post(f"http://127.0.0.1:{JV}/api/device", json={"device": dev, "revoke": True}) as r:
             ok = r.status == 200
         await page.wait_for_function("window.__sim.link !== 3", timeout=5000)
-        check("revoked: the page goes offline", ok)
+        await page.wait_for_function("window.__sim.detail.includes('does not know this badge')", timeout=20000)
+        check("revoked: the badge firmware is refused and says so", ok, await page.evaluate("window.__sim.detail"))
+        # the wearer holds the link dot 3 s: voice_forget -> jv_client erases the key and loads one
+        box = await page.locator("#left").bounding_box()
+        await page.mouse.move(box["x"] + box["width"] * 180 / 360, box["y"] + box["height"] * 287 / 360)
+        await page.mouse.down()
+        await asyncio.sleep(3.4)
+        await page.mouse.up()
         await page.wait_for_function("window.__sim.link === 3", timeout=20000)
-        check("and comes back with a fresh key from /api/sim-key",
-              sum(1 for d in ctx["devices"].listing() if d["node"] == "web-sim") == 1)
+        sess = node("left-badge")
+        check("held the dot: the firmware forgets the key, gets the new one and is back online",
+              sess is not None and sum(1 for d in ctx["devices"].listing() if d["node"] == "web-sim") == 1
+              and sess.device == next(d["device"] for d in ctx["devices"].listing() if d["node"] == "web-sim"))
         await browser.close()
 
     async with http.get(f"http://127.0.0.1:{JV}/sim/../gateway.py") as r:
