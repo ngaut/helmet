@@ -44,6 +44,18 @@ that the badge loads as it would from NVS. Revoked there, the badge says "Jarvis
 this badge" and waits; holding the link dot 3 s makes the firmware forget the key and load a new
 one (the mainboard fetches its new key by itself).
 
+## Faults
+
+The Faults panel breaks things the way they break on the helmet, and the firmware has to cope:
+each node's Wi-Fi going down, network delay (each way, with jitter), ESP-NOW packet loss between
+the badge and the receiver (and the lighting frames), a blocked visor, a broken turret camera,
+and Jarvis restarting (every connection drops). Receiver power, battery and the turret's magnetic
+mount are under Hardware and Crown turret. Two things it shows about the real hardware:
+- The visor receiver drives the servos open loop: it cannot sense a blocked visor and reports the
+  move done. Only a sensor on the visor (or the servo current) would tell.
+- With heavy radio loss the receiver can miss the badge for a second and go back to scanning the
+  channels; it then answers again only when its scan comes round (up to 13 s).
+
 ## Clock
 
 The firmware's waits and ticks run on `clock.js`: a worker beats every 10 ms, so they keep their

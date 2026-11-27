@@ -138,14 +138,19 @@ static void read_pointer(lv_indev_drv_t *d, lv_indev_data_t *data)
 
 /* ---- the radio: badge <-> visor receiver, and the lighting broadcast ---- */
 
+static int radio_loss;                          /* a fault: % of ESP-NOW packets lost, each way */
+
+static bool lost(void) { return radio_loss > 0 && (int)(sim_random() % 100) < radio_loss; }
+
 static void send_servo(const jv_servo_msg_t *m, void *user)
 {
     (void)user;
+    if (lost()) return;
     jv_servo_msg_t out = *m;
     out.channel = CHANNEL;                     /* the receiver drops packets from another channel */
     uint8_t pkt[JV_SERVO_BYTES], reply[JV_SERVO_BYTES];
     jv_servo_encode(pkt, &out);
-    if (sim_receiver_handle(pkt, sizeof pkt, CHANNEL, sim_now, reply)) {
+    if (sim_receiver_handle(pkt, sizeof pkt, CHANNEL, sim_now, reply) && !lost()) {
         jv_visor_link_packet(&link, reply, sizeof reply, sim_now);
     }
 }
@@ -260,6 +265,9 @@ __attribute__((export_name("left_battery"))) void left_battery(int percent)
 {
     sim_battery = percent < 0 ? 0 : percent > 100 ? 100 : percent;
 }
+
+__attribute__((export_name("radio_loss"))) void radio_loss_w(int percent) { radio_loss = percent; }
+__attribute__((export_name("receiver_block"))) void receiver_block(int on) { sim_receiver_block(on != 0); }
 
 __attribute__((export_name("receiver_power"))) void receiver_power(int on)
 {

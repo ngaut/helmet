@@ -10,7 +10,8 @@
 void sim_receiver_power(bool on, uint32_t now);
 bool sim_receiver_powered(void);
 uint8_t sim_receiver_channel(void);
-float sim_receiver_travel(void);
+float sim_receiver_travel(void);          /* where the visor physically is, 0 closed .. 1 open */
+void sim_receiver_block(bool on);         /* a fault: the visor is blocked where it is */
 bool sim_receiver_moving(void);
 void sim_receiver_tick(uint32_t now);
 /* One packet from the badge, sent on `channel`; true and a reply in `out` when the receiver answers. */

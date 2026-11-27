@@ -89,22 +89,36 @@ export class Sockets {
     this.map = new Map();
     this.next = 1;
     this.opened = 0;
+    this.offline = false;     // fault: this node's Wi-Fi is off
+    this.latency = 0;         // fault: ms each way, +/- half of it as jitter (order kept)
+  }
+  // Deliver after the injected latency, in order.
+  later(s, fn) {
+    if (!this.latency) { fn(); return; }
+    const at = Math.max(performance.now() + this.latency * (0.5 + Math.random()), s.last || 0);
+    s.last = at;
+    clock.after(at - performance.now(), fn);
+  }
+  send(s, data) { this.later(s.out, () => { if (!s.closed) s.ws.send(data); }); }
+  setOffline(on) {
+    this.offline = on;
+    if (on) this.closeAll();
   }
   open(path) {
-    if (this.frozen) return -1;            // this page gave the helmet up to another tab
+    if (this.frozen || this.offline) return -1;   // gave the helmet up to another tab / no Wi-Fi
     const h = this.next++;
-    const s = { ws: new WebSocket(this.url(path)), q: [], open: false, closed: false, wake: [] };
+    const s = { ws: new WebSocket(this.url(path)), q: [], open: false, closed: false, wake: [], out: {} };
     s.ws.binaryType = 'arraybuffer';
     const wake = () => { for (const f of s.wake.splice(0)) f(); };
     s.ws.onopen = () => { s.open = true; this.opened++; wake(); };
-    s.ws.onmessage = (ev) => {
+    s.ws.onmessage = (ev) => this.later(s, () => {
       if (typeof ev.data === 'string') {
         s.q.push({ op: 1, b: enc.encode(ev.data) });
         this.tap?.(ev.data);              // the page's chat log reads along; the firmware decides
       }
       else s.q.push({ op: 2, b: new Uint8Array(ev.data) });
       wake();
-    };
+    });
     s.ws.onclose = () => { s.closed = true; wake(); this.onClose?.(); };
     this.map.set(h, s);
     return h;
@@ -161,10 +175,10 @@ export function netImports(x, task, socks, hooks, side) {
       const b = new Uint8Array(x().memory.buffer, ptr, len);
       if (op === 1) {
         const text = dec.decode(b);
-        s.ws.send(text);
+        socks.send(s, text);
         hooks.tapOut?.(text);
       }
-      else if (op === 2) s.ws.send(b.slice());
+      else if (op === 2) socks.send(s, b.slice());
       return len;                // the browser answers pings itself
     },
     ws_recv: (h, buf, cap, opPtr) => {
@@ -235,6 +249,7 @@ export async function loadBadges(leftBytes, rightBytes, hooks, now) {
   });
   right = new Badge(rx, 'right');
   const task = new Task('left_async_area');
+  let radioLoss = 0;
   const socks = new Sockets(hooks.wsUrl, hooks.tap);
   const lx = await instantiate(leftBytes, {
     ...netImports(() => lx, task, socks, hooks, 'L'),
@@ -243,7 +258,7 @@ export async function loadBadges(leftBytes, rightBytes, hooks, now) {
     speaker_level: () => hooks.speaker?.() ?? -1,
     light_tx: (ptr, len, ch) => {
       const frame = new Uint8Array(lx.memory.buffer, ptr, len).slice();
-      const heard = right.x.right_channel() === ch;
+      const heard = right.x.right_channel() === ch && Math.random() * 100 >= radioLoss;
       hooks.radio?.({ kind: 'light', channel: ch, heard, frame });
       if (heard) {
         right.putBytes(0, frame);
@@ -287,6 +302,9 @@ export async function loadBadges(leftBytes, rightBytes, hooks, now) {
     text(t) { left.put(0, t); lx.left_text(); },
     battery(p) { lx.left_battery(p | 0); },
     receiverPower(on) { lx.receiver_power(on ? 1 : 0); },
+    // Faults: ESP-NOW packets lost (each way, % of them); the visor blocked where it is.
+    radioLoss(percent) { radioLoss = percent; lx.radio_loss(percent | 0); },
+    blockVisor(on) { lx.receiver_block(on ? 1 : 0); },
     receiverTravel() { return lx.receiver_travel(); },
     receiverChannel() { return lx.receiver_channel(); },
     visorState() { return ['offline', 'closed', 'open', 'closing', 'opening'][lx.left_visor_state()]; },

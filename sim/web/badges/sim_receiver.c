@@ -24,7 +24,9 @@ static struct {
     bool heard;
     uint32_t last_session, last_sequence;
     uint8_t target, speed;
-    float travel;                 /* 0 = A (closed) .. 1 = B (open) */
+    float travel;                 /* the commanded servo position: 0 = A (closed) .. 1 = B (open) */
+    float physical;               /* where the visor really is (differs only while it is blocked) */
+    bool blocked;
     uint32_t moved_ms;
     unsigned executed;
 } rx = {.channel = 1, .speed = 25};
@@ -42,9 +44,13 @@ void sim_receiver_power(bool on, uint32_t now)
     rx.target = rx.travel > 0.5f ? 1 : 0;
 }
 
+/* Something blocks the visor: it stops where it is. The receiver cannot tell (it drives the
+   servo pulse open loop, with no position or current sensing), so it still reports the move done. */
+void sim_receiver_block(bool on) { rx.blocked = on; }
+
 bool sim_receiver_powered(void) { return rx.powered; }
 uint8_t sim_receiver_channel(void) { return rx.channel; }
-float sim_receiver_travel(void) { return rx.travel; }
+float sim_receiver_travel(void) { return rx.physical; }
 
 bool sim_receiver_moving(void)
 {
@@ -65,6 +71,7 @@ void sim_receiver_tick(uint32_t now)
     float step = (float)dt * rx.speed / 10000.0f, goal = rx.target;
     if (rx.travel < goal) rx.travel = rx.travel + step > goal ? goal : rx.travel + step;
     if (rx.travel > goal) rx.travel = rx.travel - step < goal ? goal : rx.travel - step;
+    if (!rx.blocked) rx.physical = rx.travel;
 }
 
 bool sim_receiver_handle(const uint8_t *in, size_t len, uint8_t channel, uint32_t now, uint8_t out[JV_SERVO_BYTES])

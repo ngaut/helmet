@@ -107,8 +107,9 @@ const turret = await loadMainboard(mbb, {
   },
   closed: () => { if (sim.mainboard === 'online') log('M mainboard offline'); sim.mainboard = 'offline'; },
   // The turret camera: the 3D view from its lens, as of now (pictures need the CAD model's turret).
-  cameraReady: () => view.loaded && view.hasTurret,
+  cameraReady: () => view.loaded && view.hasTurret && !sim.cameraBroken,
   camera: () => {
+    if (sim.cameraBroken) return null;
     frame(true);
     log('T camera: picture for Jarvis');
     return { jpg: view.snapshot(), w: CAM_W, h: CAM_H };
@@ -296,6 +297,40 @@ for (const id of ['tYaw', 'tPitch']) {
     if (err) log(`T ${err}`);
   });
 }
+
+// ---------- faults ----------
+const fault = (what) => log(`! fault: ${what}`);
+$('fxBadgeWifi').addEventListener('change', (e) => {
+  badges.sockets.setOffline(e.target.checked);
+  fault(e.target.checked ? 'badge Wi-Fi down' : 'badge Wi-Fi back');
+});
+$('fxMbWifi').addEventListener('change', (e) => {
+  turret.sockets.setOffline(e.target.checked);
+  fault(e.target.checked ? 'mainboard Wi-Fi down' : 'mainboard Wi-Fi back');
+});
+$('fxLatency').addEventListener('input', (e) => {
+  badges.sockets.latency = turret.sockets.latency = +e.target.value;
+  $('fxLatencyOut').textContent = `${e.target.value} ms`;
+});
+$('fxLatency').addEventListener('change', (e) => fault(`network delay ${e.target.value} ms each way`));
+$('fxLoss').addEventListener('input', (e) => {
+  badges.radioLoss(+e.target.value);
+  $('fxLossOut').textContent = `${e.target.value}%`;
+});
+$('fxLoss').addEventListener('change', (e) => fault(`ESP-NOW loss ${e.target.value}%`));
+$('fxBlock').addEventListener('change', (e) => {
+  badges.blockVisor(e.target.checked);
+  fault(e.target.checked ? 'visor blocked' : 'visor free');
+});
+$('fxCamera').addEventListener('change', (e) => {
+  sim.cameraBroken = e.target.checked;
+  fault(e.target.checked ? 'turret camera broken' : 'turret camera fixed');
+});
+$('fxDrop').addEventListener('click', () => {
+  badges.sockets.closeAll();
+  turret.sockets.closeAll();
+  fault('Jarvis restarted: every connection dropped');
+});
 
 // ---------- the helmet model ----------
 async function loadModel() {

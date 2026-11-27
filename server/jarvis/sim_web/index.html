@@ -12,7 +12,7 @@
     --mono: ui-monospace, "SF Mono", Menlo, monospace;
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
     font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", sans-serif; }
   body { display: grid; grid-template-rows: auto 1fr auto; min-height: 100vh; }
   header { display: flex; align-items: baseline; gap: 16px; padding: 14px 22px; border-bottom: 1px solid var(--line); }
@@ -24,7 +24,7 @@
   .dot.warn { background: var(--warn); }
   .dot.bad { background: var(--bad); }
 
-  main { display: grid; grid-template-columns: minmax(250px, 330px) 1fr minmax(250px, 330px); gap: 0; min-height: 0; }
+  main { display: grid; grid-template-columns: minmax(250px, 330px) 1fr minmax(250px, 330px); gap: 0; min-height: 520px; }
   .badge { display: flex; flex-direction: column; align-items: center; padding: 22px 18px; gap: 12px; }
   .badge h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--dim); letter-spacing: .06em; text-transform: uppercase; }
   .bezel { position: relative; width: min(100%, 288px); aspect-ratio: 1; border-radius: 50%; padding: 14px;
@@ -60,7 +60,7 @@
   .drop b { color: var(--ink); font-weight: 600; font-size: 15px; }
   .drop label { color: var(--accent); cursor: pointer; text-decoration: underline; }
 
-  footer { display: grid; grid-template-columns: 1.25fr 1fr 1fr 0.9fr; border-top: 1px solid var(--line); min-height: 280px; }
+  footer { display: grid; grid-template-columns: 1.2fr 1fr 1fr 1fr 0.9fr; border-top: 1px solid var(--line); min-height: 280px; }
   footer section { padding: 14px 18px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; min-width: 0; }
   footer section:last-child { border-right: 0; }
   footer h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--dim); letter-spacing: .06em; text-transform: uppercase; }
@@ -198,6 +198,22 @@
       <dt>Laser</dt><dd>off (no laser tool)</dd>
     </dl>
     <div class="note">Ask Jarvis to aim it (“turn the turret 40 degrees left”) or to look (“what's on the table?”): it sees through this camera.</div>
+  </section>
+  <section>
+    <h3>Faults</h3>
+    <div class="row"><label class="switch"><input type="checkbox" id="fxBadgeWifi"><span></span></label>
+      <span class="grow">Badge Wi-Fi down</span></div>
+    <div class="row"><label class="switch"><input type="checkbox" id="fxMbWifi"><span></span></label>
+      <span class="grow">Mainboard Wi-Fi down</span></div>
+    <div class="row"><span>Net delay</span><input class="grow" type="range" id="fxLatency" min="0" max="800" step="50" value="0"><output id="fxLatencyOut">0 ms</output></div>
+    <div class="row"><span>Radio loss</span><input class="grow" type="range" id="fxLoss" min="0" max="90" step="10" value="0"><output id="fxLossOut">0%</output></div>
+    <div class="row"><label class="switch"><input type="checkbox" id="fxBlock"><span></span></label>
+      <span class="grow">Visor blocked (the receiver cannot tell)</span></div>
+    <div class="row"><label class="switch"><input type="checkbox" id="fxCamera"><span></span></label>
+      <span class="grow">Turret camera broken</span></div>
+    <div class="row"><span class="grow">Jarvis restarts</span><button id="fxDrop">Drop</button></div>
+    <div class="note">Radio loss: ESP-NOW, each way. A restart drops every connection. Also: receiver power and
+      battery (Hardware), the magnetic mount (Crown turret).</div>
   </section>
   <section>
     <h3>Firmware log</h3>

@@ -117,7 +117,7 @@ async def main():
         check("visor_set routed to the badge and acked by its firmware (jv_visor_link, jv_client ack)",
               "→ badge: visor_set" in logtext and "L ack " in logtext and "ok" in logtext.split("L ack ")[-1][:40],
               logtext[-600:])
-        await page.screenshot(path=str(SHOTS / "1_typed.png"))
+        await page.screenshot(path=str(SHOTS / "1_typed.png"), full_page=True)
 
         # hold to talk on the badge itself (fake microphone: a tone), through the firmware's pad
         n_asr = len(fake["asr_calls"])
@@ -235,6 +235,73 @@ async def main():
         check("the badge's fusion follows the head (yaw 30, within 1 deg)", abs(float(fused.split("°")[0]) - 30) < 1, fused)
         await page.screenshot(path=str(SHOTS / "3_turret.png"))
         check("no errors in the page", not errors, errors[:3])
+
+        # faults
+        async def wait_for(cond, secs):
+            for _ in range(int(secs * 10)):
+                if cond():
+                    return True
+                await asyncio.sleep(0.1)
+            return cond()
+        hv = Helmet(ctx, node("left-badge"))
+        await page.evaluate("document.getElementById('fxBadgeWifi').click()")
+        gone = await wait_for(lambda: node("left-badge") is None, 3)
+        caps_gone = "visor" not in Helmet(ctx, node("mainboard")).caps
+        await page.evaluate("document.getElementById('fxBadgeWifi').click()")
+        back = await wait_for(lambda: node("left-badge") is not None and "visor" in node("left-badge").caps, 25)
+        check("badge Wi-Fi down: its node and the visor leave Jarvis; back up, the firmware reconnects by itself",
+              gone and caps_gone and back, (gone, caps_gone, back))
+        hv = Helmet(ctx, node("left-badge"))
+        await hv.call("turret_home", {})                     # already home: the ack is the round trip
+        t0 = asyncio.get_running_loop().time()
+        await hv.call("turret_home", {})
+        base = asyncio.get_running_loop().time() - t0
+        await page.evaluate("const e=document.getElementById('fxLatency'); e.value=300; e.dispatchEvent(new Event('input'))")
+        t0 = asyncio.get_running_loop().time()
+        r = await hv.call("turret_home", {})
+        slow = asyncio.get_running_loop().time() - t0
+        await page.evaluate("const e=document.getElementById('fxLatency'); e.value=0; e.dispatchEvent(new Event('input'))")
+        check("network delay 300 ms each way: a command's round trip grows by about 0.6 s",
+              r.get("ok") and 0.35 < slow - base < 1.3, (round(base, 2), round(slow, 2)))
+        await page.evaluate("const e=document.getElementById('fxLoss'); e.value=30; e.dispatchEvent(new Event('input'))")
+        r = await hv.call("visor_set", {"open": True})
+        moved = True
+        for _ in range(60):
+            travel = await page.evaluate("window.__sim.travel")
+            if travel > 0.99:
+                break
+            await asyncio.sleep(0.1)
+        await page.evaluate("const e=document.getElementById('fxLoss'); e.value=0; e.dispatchEvent(new Event('input'))")
+        opened = moved and travel > 0.99 and await wait_for(lambda: node("left-badge").state.get("visor") == "open", 6)
+        check("ESP-NOW losing 30% of packets: the badge resends until the receiver confirms; the visor opens",
+              r.get("ok") and opened, (r, node("left-badge").state.get("visor")))
+        # (heavy loss can make the receiver miss the badge for 1 s and scan the channels again:
+        # up to 13 s before it answers; wait for it)
+        await wait_for(lambda: node("left-badge").state.get("visor") == "open" and "visor" in node("left-badge").caps, 20)
+        await asyncio.sleep(1.0)
+        await page.evaluate("document.getElementById('fxBlock').click()")
+        r = await hv.call("visor_set", {"open": False})
+        await asyncio.sleep(2.5)
+        stuck = await page.evaluate("window.__sim.travel")
+        reported = node("left-badge").state.get("visor")
+        await page.evaluate("document.getElementById('fxBlock').click()")
+        freed = await wait_for(lambda: True, 0) and await page.evaluate(
+            "new Promise(r => setTimeout(() => r(window.__sim.travel), 2500))")
+        check("visor blocked: the receiver still reports it closed (it cannot sense it), the visor stays open; "
+              "freed, it closes", r.get("ok") and reported == "closed" and stuck > 0.9 and freed < 0.01,
+              (r, reported, stuck, freed))
+        await page.evaluate("document.getElementById('fxCamera').click()")
+        no_cam = await wait_for(lambda: "camera" not in Helmet(ctx, node("left-badge")).caps, 3)
+        r = await Helmet(ctx, node("left-badge")).call("camera_snap", {})
+        await page.evaluate("document.getElementById('fxCamera').click()")
+        cam = await wait_for(lambda: "camera" in Helmet(ctx, node("left-badge")).caps, 3)
+        check("turret camera broken: the camera leaves the caps and a picture fails; fixed, it is back",
+              no_cam and not r.get("ok") and cam, (no_cam, r, cam))
+        ids = {node("left-badge").id, node("mainboard").id}
+        await page.evaluate("document.getElementById('fxDrop').click()")
+        both = await wait_for(lambda: node("left-badge") and node("mainboard")
+                              and not ({node("left-badge").id, node("mainboard").id} & ids), 20)
+        check("Jarvis restarts (connections drop): both firmware nodes reconnect by themselves", both)
 
         # revoke on the admin page's API: the page is locked out and says so
         dev = next(d["device"] for d in ctx["devices"].listing() if d["node"] == "web-sim")
