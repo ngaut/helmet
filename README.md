@@ -140,10 +140,12 @@ reply is limited by the time of each decode step, not by free cores). What remai
 prefilling the new part of the prompt (the previous reply, the status note, the question and the
 thought, about 80-130 tokens, 150-250 ms) and the answer itself.
 
-## Vision: the Mac camera for now
+## Vision: the helmet's camera, or the Mac's
 
-Until the helmet has a camera, Jarvis looks through the Mac's webcam. Ask "what do you see?",
-"what am I holding?", "read this for me".
+A helmet with its own camera (the crown turret's: cap `camera`, cmd `camera_snap`, see
+PROTOCOL.md) is looked through first; otherwise Jarvis looks through the Mac's webcam. Ask "what
+do you see?", "what am I holding?", "read this for me". Today only the web simulator has the
+turret camera.
 
 - When the words suggest eyes are needed (English or Chinese, `wants_eyes` in `turn.py`), the
   camera starts the moment the transcript is ready and the frame goes into the first LLM
@@ -215,10 +217,25 @@ In `config.toml`:
   - `instruct` sets the speaking style (1.7B models only).
   - To design Jarvis's voice from a text description, use `…-1.7B-VoiceDesign-bf16` and put the description in `instruct`.
 
+## Web simulator
+
+`19-web-simulator.command` opens `http://127.0.0.1:8765/sim/` in Chrome: both ear badges running
+their firmware (WebAssembly), the visor receiver, the crown turret with its controller and camera,
+the 3D helmet from the CAD and the room the camera sees, talking to this Jarvis. See
+`sim/web/README.md`.
+
+## Version control
+
+This folder is a git repository (`main`). Changes made in Claude's workspace arrive as a bundle:
+`bash scripts/sync_from_bundle.sh <file.bundle>` fast-forwards only, so local edits are never
+overwritten. The CAD project is its own repository, `~/projects/helmet-cad`. `.gitignore` keeps
+private and generated files out (config.toml, devices.json, logs, helmet_model.bin, venvs, builds).
+
 ## Tests (no models needed)
 
 ```bash
-.venv/bin/python tests/test_e2e.py     # fake LLM / ASR / TTS + real server + simulator, 43 checks
+bash tests/run_all.sh                  # every suite below
+.venv/bin/python tests/test_e2e.py     # fake LLM / ASR / TTS + real server + simulator, 97 checks
 ```
 
 Covers:
@@ -236,10 +253,12 @@ extension/       Helmet Motion browser extension (motion games)
 firmware/        ear-motion: right-ear badge head tracker (BLE motion service) + side lighting
                  ear-voice: left-ear badge, Jarvis's face, microphone and speaker (Wi-Fi), drives the visor
                  common/helmet_light: the reactor side lighting shared by both badges
+                 common/turret_ctl: the crown turret's motion controller (simulator; mainboard later)
                  reactor: optional reactor controller patch (follow the badges' channel)
                  visor-receiver: rebuild the visor's ESP32-C3 with the left badge's MAC
 server/jarvis/   gateway (WebSocket + admin page), turn pipeline, tools, backends (ASR / LLM / TTS), self-check
-sim/             helmet simulator
+sim/             helmet simulator (helmet_sim.py), film studio, web simulator sources (sim/web)
+server/jarvis/sim_web/  the web simulator page and its WebAssembly modules
 protocol/        protocol description
 tests/           fake services + end-to-end test
 scripts/         start scripts (*.command are the double-click versions)
