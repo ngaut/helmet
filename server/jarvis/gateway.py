@@ -13,6 +13,7 @@ from . import auth, pairing, sim
 from . import protocol as P
 from . import tools
 from .session import Session
+from .helmet import Helmet
 from .turn import _snap, aims_turret, camera_for, prewarm, run_turn, wants_eyes
 
 log = logging.getLogger("jarvis.gateway")
@@ -168,7 +169,7 @@ async def _peek(sess, ctx, cam, pcm):
     except Exception as e:
         log.debug("partial transcript failed: %s", e)
         return
-    if sess.listening and not sess.eyes and wants_eyes(partial) and not aims_turret(sess, partial):
+    if sess.listening and not sess.eyes and wants_eyes(partial) and not aims_turret(Helmet(ctx, sess), partial):
         log.info("eyes early #%d: %r", sess.id, partial)
         sess.eyes = asyncio.create_task(_snap(cam))
         sess.eyes.add_done_callback(lambda t: _eyes_ready(sess, ctx, t))
@@ -218,7 +219,8 @@ async def ws_helmet(request):
     ctx["sessions"][sess.id] = sess
     log.info("helmet online #%d %s fw=%s caps=%s from %s", sess.id, sess.node, sess.fw, sorted(sess.caps),
              request.remote)
-    await sess.send(P.WELCOME, session=sess.id, tools=[t["function"]["name"] for t in tools.schemas(sess.caps)])
+    await sess.send(P.WELCOME, session=sess.id,
+                    tools=[t["function"]["name"] for t in tools.schemas(Helmet(ctx, sess).caps)])
     prewarm(sess, ctx, delay=1.5)
     try:
         async for msg in ws:

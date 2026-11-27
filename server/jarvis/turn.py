@@ -7,6 +7,7 @@ import re
 import time
 
 from . import protocol as P
+from .helmet import Helmet
 from . import tools
 
 log = logging.getLogger("jarvis.turn")
@@ -77,12 +78,13 @@ CAMERA_WHERE = {False: "For now it is the webcam of the home computer.",
                 True: "It is the camera on the helmet's crown turret; it sees where the turret points."}
 
 
-def camera_where(sess):
+def camera_where(hv):
     """Where the picture comes from, for the vision model: the webcam, or the turret camera and
     where the turret points (so "on my left" can be told apart from the picture's left)."""
-    if "camera" not in sess.caps:
+    if "camera" not in hv.caps:
         return CAMERA_WHERE[False]
-    tu = sess.state.get("turret") if isinstance(sess.state.get("turret"), dict) else {}
+    st = hv.state
+    tu = st.get("turret") if isinstance(st.get("turret"), dict) else {}
     try:
         yaw, pitch = float(tu.get("yaw", 0)), float(tu.get("pitch", 0))
     except (TypeError, ValueError):
@@ -96,7 +98,7 @@ def camera_where(sess):
 def effective_caps(sess, ctx):
     """What Jarvis may use for this helmet: its own caps and the server's (the webcam). A camera
     is only offered when a vision model is configured to look through it."""
-    caps = set(sess.caps) | set(ctx.get("server_caps") or ())
+    caps = Helmet(ctx, sess).caps | set(ctx.get("server_caps") or ())
     if not ctx.get("vision"):
         caps.discard("camera")
     return caps
@@ -106,9 +108,10 @@ def camera_for(sess, ctx):
     """The helmet's own camera when it has one, else the server's webcam; None without vision."""
     if not ctx.get("vision"):
         return None
-    if "camera" in sess.caps:
+    hv = Helmet(ctx, sess)
+    if "camera" in hv.caps:
         from .camera import HelmetCamera
-        return HelmetCamera(sess)
+        return HelmetCamera(hv)
     return ctx.get("camera") if "camera" in (ctx.get("server_caps") or ()) else None
 
 VISION_PROMPT = """You are {name}, the voice assistant of a smart helmet, modelled on JARVIS from Iron Man: composed, understated, matter-of-fact.
@@ -224,12 +227,13 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
             return
         m["transcript"] = text
         cam = camera_for(sess, ctx)
-        if eyes and (not wants_eyes(text) or aims_turret(sess, text)):
+        hv = Helmet(ctx, sess)
+        if eyes and (not wants_eyes(text) or aims_turret(hv, text)):
             eyes.cancel()                                    # the partial guess was wrong, or the
             eyes = None                                      # camera is about to turn elsewhere
         elif eyes:
             m["eyes_early"] = True
-        elif cam and wants_eyes(text) and not aims_turret(sess, text):
+        elif cam and wants_eyes(text) and not aims_turret(hv, text):
             eyes = asyncio.create_task(_snap(cam))
 
         async def speak():
@@ -258,14 +262,14 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
                 say(s)
 
         caps = effective_caps(sess, ctx)
-        system = system_prompt(cfg, caps, "camera" in sess.caps)
+        system = system_prompt(cfg, caps, "camera" in hv.caps)
         # The status note is kept in the history too, so that every prompt extends the previous one
         # exactly: Splash reuses its cached prompt state only for a strict prefix.
         # A spoken turn uses the note prewarm made when the wearer started talking, so the prompt
         # matches what was prefilled even if the minute changed since.
         status_text = getattr(sess, "turn_status", None) if pcm is not None else None
         sess.turn_status = None
-        status = {"role": "system", "content": status_text or live_status(sess, caps)}
+        status = {"role": "system", "content": status_text or live_status(hv, caps)}
         new = [status, {"role": "user", "content": text}]   # what history keeps: text only
         seen = []                                            # the camera frame, sent but not kept
         if eyes:
@@ -289,7 +293,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
             ok = True
             for c in calls:
                 t1 = time.monotonic()
-                result = await tools.execute(sess, c["name"], c["arguments"])
+                result = await tools.execute(hv, c["name"], c["arguments"])
                 ok &= bool(result.get("ok"))
                 m["tools"].append({"name": c["name"], "args": c["arguments"], "ok": result.get("ok"),
                                    "ms": round((time.monotonic() - t1) * 1000)})
@@ -344,7 +348,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
                     if result.get("ok"):
                         looked = result["answer"]
                 else:
-                    result = await tools.execute(sess, c["name"], c["arguments"])
+                    result = await tools.execute(hv, c["name"], c["arguments"])
                 results.append(result)
                 m["tools"].append({"name": c["name"], "args": c["arguments"], "ok": result.get("ok"),
                                    "ms": round((time.monotonic() - t1) * 1000)})
@@ -352,7 +356,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
                             "content": json.dumps(result, ensure_ascii=False)})
             turned = any(c["name"] in ("turret_aim", "turret_home") for c in calls)
             if (looked is None and turned and all(r.get("ok") for r in results)
-                    and not any(c["name"] == "look" for c in calls) and "camera" in sess.caps
+                    and not any(c["name"] == "look" for c in calls) and "camera" in hv.caps
                     and asks_to_see(text) and camera_for(sess, ctx)):
                 # The camera sits on the turret: once it has arrived, look where it now points
                 # and answer, instead of only saying that the turret turned.
@@ -485,10 +489,10 @@ def zh_time(hour, minute):
     return f"{part}{hs}点{ms}"
 
 
-def live_status(sess, caps):
+def live_status(hv, caps):
     """A short note sent just before the user's words: the helmet state and the time. Sent as a
     system message at the end, not in the system prompt, so the cached prompt prefix survives."""
-    st, bits = sess.state, []
+    st, bits = hv.state, []
     if "battery" in caps and isinstance(st.get("battery"), (int, float)):
         bits.append(f"battery {st['battery']:.0f}%")
     if "visor" in caps and st.get("visor") in VISOR_STATES:
@@ -529,8 +533,8 @@ _ASK_EN = re.compile(r"\b(what|which|who|describe|see|look|tell me|show me|read|
 _ASK_ZH = re.compile(r"什么|看|有没有|有几|描述|告诉我|是谁|哪")
 
 
-def aims_turret(sess, text):
-    return "turret" in sess.caps and bool(_AIM_EN.search(text or "") or _AIM_ZH.search(text or ""))
+def aims_turret(hv, text):
+    return "turret" in hv.caps and bool(_AIM_EN.search(text or "") or _AIM_ZH.search(text or ""))
 
 
 def asks_to_see(text):
@@ -573,7 +577,7 @@ async def look(ctx, sess, text, arguments, on_text, m):
         return {"ok": False, "error": f"camera: {e}"}
     info.update(capture_ms=round((time.monotonic() - t0) * 1000), size=list(size), kb=len(jpg) // 1024)
     url = "data:image/jpeg;base64," + base64.b64encode(jpg).decode()
-    messages = [{"role": "system", "content": VISION_PROMPT.format(name=cfg["jarvis"]["name"], where=camera_where(sess))}] \
+    messages = [{"role": "system", "content": VISION_PROMPT.format(name=cfg["jarvis"]["name"], where=camera_where(Helmet(ctx, sess)))}] \
         + _context(sess.history) + [{"role": "user", "content": [
             {"type": "text", "text": f'The user said: "{text}"\nWhat to look for: {question}'},
             {"type": "image_url", "image_url": {"url": url}}]}]
@@ -621,7 +625,7 @@ def prewarm(sess, ctx, frame=None, for_turn=False, delay=0.0):
     if frame is not None and getattr(sess, "turn_status", None):
         status_text = sess.turn_status
     else:
-        status_text = live_status(sess, caps)
+        status_text = live_status(Helmet(ctx, sess), caps)
     if for_turn:
         sess.turn_status = status_text
     status = {"role": "system", "content": status_text}
@@ -630,7 +634,7 @@ def prewarm(sess, ctx, frame=None, for_turn=False, delay=0.0):
     if sess.prewarmed == key:
         return None
     sess.prewarmed = key
-    messages = [{"role": "system", "content": system_prompt(cfg, caps, "camera" in sess.caps)}] + sess.history + [status]
+    messages = [{"role": "system", "content": system_prompt(cfg, caps, "camera" in Helmet(ctx, sess).caps)}] + sess.history + [status]
     if frame is not None:
         messages.append(eyes_message(frame))
     tool_list = [t for t in tools.schemas(caps) if t["function"]["name"] not in STATUS_TOOLS]

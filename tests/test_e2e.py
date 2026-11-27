@@ -671,6 +671,33 @@ async def e2e():
     m = h.metrics[-1]
     check("only turning the turret: no picture", [c[0] for c in h.cmds] == ["turret_aim"] and m.get("fast_path") == "ack",
           (h.cmds, m.get("fast_path")))
+    print("one helmet, several nodes: the badge speaks, the mainboard has the turret and camera")
+    mb = sim("--text", "x", "--turret", "--camera", str(green))
+    mb.ws = await http.ws_connect(f"ws://127.0.0.1:{JV}/helmet")
+    await mb.login("mainboard")
+    mb_reader = asyncio.create_task(mb.reader())
+    v0 = len(fake["vision_requests"])
+    h = await sim("--text", "Turn the turret to the left and tell me what you see there.").run()
+    m = h.metrics[-1]
+    check("turret and camera commands go to the node that has them",
+          [c[0] for c in mb.cmds] == ["turret_aim", "camera_snap"] and not h.cmds
+          and m.get("fast_path") == "aim+look" and "green card" in m["reply"]
+          and len(fake["vision_requests"]) - v0 == 1, (mb.cmds, h.cmds, m.get("fast_path"), m.get("reply")))
+    h = await sim("--text", "close the visor").run()
+    n0 = len(fake["llm_requests"])
+    await sim("--text", "你好").run()
+    tool_names = [t["function"]["name"] for t in fake["llm_requests"][n0].get("tools", [])]
+    check("the speaking node's own parts stay with it; the others' tools are offered too",
+          ("visor_set", {"open": False}) in h.cmds and "turret_aim" in tool_names
+          and not any(c[0] == "visor_set" for c in mb.cmds), (h.cmds, tool_names))
+    await mb.ws.close()
+    mb_reader.cancel()
+    await asyncio.sleep(0.2)
+    n0 = len(fake["llm_requests"])
+    await sim("--text", "你好").run()
+    tool_names = [t["function"]["name"] for t in fake["llm_requests"][n0].get("tools", [])]
+    check("mainboard gone: its tools are gone", "turret_aim" not in tool_names, tool_names)
+
     bad = Path("/tmp/jarvis_test_bad.txt")
     bad.write_text("not a picture")
     from jarvis.camera import HelmetCamera, CameraError
