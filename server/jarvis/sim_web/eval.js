@@ -11,7 +11,7 @@ import { clock } from './clock.js';
 const KIND = {
   mug: /\b(mug|cup)s?\b/, book: /\b(book|notebook|binder)s?\b/, bottle: /\bbottles?\b/, ball: /\b(ball|sphere)s?\b/,
   box: /\b(box|cube|block|crate)(es|s)?\b/, cone: /\bcones?\b/, plant: /\b(plant|bush|shrub|leaves|flowers?|pot)\b/,
-  lamp: /\blamps?\b/, sign: /\b(sign|card|text)\b/,
+  lamp: /\b(lamp|lampshade|lamp shade)s?\b/, sign: /\b(sign|card|text)\b/,
 };
 const COLOR = {
   red: /\b(red|crimson|scarlet)\b/, blue: /\b(blue|navy)\b/, green: /\bgreen\b/, yellow: /\b(yellow|gold(en)?)\b/,
