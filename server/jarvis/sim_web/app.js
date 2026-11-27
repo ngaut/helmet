@@ -85,8 +85,11 @@ const badges = await loadBadges(lb, rb, {
 badges.receiverPower(true);
 
 // ---------- the crown turret (the page plays the mainboard it hangs off) ----------
-const turret = await loadTurret(tb, (tag, ok, error) => ack(tag, ok, ok ? JSON.stringify(turret.state()) : '', error),
-  performance.now());
+const turret = await loadTurret(tb, (tag, ok, error) => {
+  sim.turret = turret.state();              // the pose first, so Jarvis knows it when the ack comes
+  client.setState('turret', sim.turret);
+  ack(tag, ok, ok ? JSON.stringify(sim.turret) : '', error);
+}, performance.now());
 turret.attach(true);
 
 // What Jarvis may use: the left badge's caps (from its firmware) plus the turret and its camera.

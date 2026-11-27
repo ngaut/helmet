@@ -77,6 +77,22 @@ CAMERA_WHERE = {False: "For now it is the webcam of the home computer.",
                 True: "It is the camera on the helmet's crown turret; it sees where the turret points."}
 
 
+def camera_where(sess):
+    """Where the picture comes from, for the vision model: the webcam, or the turret camera and
+    where the turret points (so "on my left" can be told apart from the picture's left)."""
+    if "camera" not in sess.caps:
+        return CAMERA_WHERE[False]
+    tu = sess.state.get("turret") if isinstance(sess.state.get("turret"), dict) else {}
+    try:
+        yaw, pitch = float(tu.get("yaw", 0)), float(tu.get("pitch", 0))
+    except (TypeError, ValueError):
+        yaw = pitch = 0.0
+    side = "straight ahead" if abs(yaw) < 5 else f"{abs(yaw):.0f} degrees to the wearer's {'right' if yaw > 0 else 'left'}"
+    tilt = "" if abs(pitch) < 5 else f", {abs(pitch):.0f} degrees {'up' if pitch > 0 else 'down'}"
+    return (CAMERA_WHERE[True] + f" It points {side}{tilt}; the picture is about 62 degrees wide, "
+            "its left and right are the wearer's left and right.")
+
+
 def effective_caps(sess, ctx):
     """What Jarvis may use for this helmet: its own caps and the server's (the webcam). A camera
     is only offered when a vision model is configured to look through it."""
@@ -555,7 +571,7 @@ async def look(ctx, sess, text, arguments, on_text, m):
         return {"ok": False, "error": f"camera: {e}"}
     info.update(capture_ms=round((time.monotonic() - t0) * 1000), size=list(size), kb=len(jpg) // 1024)
     url = "data:image/jpeg;base64," + base64.b64encode(jpg).decode()
-    messages = [{"role": "system", "content": VISION_PROMPT.format(name=cfg["jarvis"]["name"], where=CAMERA_WHERE["camera" in sess.caps])}] \
+    messages = [{"role": "system", "content": VISION_PROMPT.format(name=cfg["jarvis"]["name"], where=camera_where(sess))}] \
         + _context(sess.history) + [{"role": "user", "content": [
             {"type": "text", "text": f'The user said: "{text}"\nWhat to look for: {question}'},
             {"type": "image_url", "image_url": {"url": url}}]}]

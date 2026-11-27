@@ -144,6 +144,8 @@ async def main():
         check("turret_aim acked on arrival with the pose (servo speed: 60 deg in ~0.4-0.9 s)",
               r.get("ok") and abs(res.get("yaw", 0) + 60) < 0.2 and abs(res.get("pitch", 0) - 15) < 0.3
               and 0.3 < took < 1.5, (r, round(took, 2)))
+        check("the turret state reaches Jarvis before the ack",
+              abs((sess.state.get("turret") or {}).get("yaw", 0) + 60) < 0.2, sess.state.get("turret"))
         r = await sess.call("turret_aim", {"yaw": 0, "pitch": 80})
         check("turret_aim outside the pitch range refused", not r.get("ok") and "pitch" in r.get("error", ""), r)
         r = await sess.call("camera_snap", {})
