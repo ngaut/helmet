@@ -18,6 +18,7 @@ from aiohttp import web
 log = logging.getLogger("jarvis.sim")
 WEB = Path(__file__).parent / "sim_web"
 NODE = "web-sim"
+HELMET = "sim"                # its own helmet: never mixed with the real one (helmet.py)
 MAX_MODEL = 64 * 1024 * 1024
 
 TYPES = {".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".css": "text/css",
@@ -47,7 +48,7 @@ def setup(app, ctx_key):
         for device, d in store.devices.items():
             if d.get("node") == NODE:
                 return web.json_response({"device": device, "key": d["key"]}, headers={"Cache-Control": "no-store"})
-        device, key = store.add(NODE, request.remote)
+        device, key = store.add(NODE, request.remote, helmet=HELMET)
         log.info("simulator device %s created", device)
         return web.json_response({"device": device, "key": key}, headers={"Cache-Control": "no-store"})
 

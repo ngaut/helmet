@@ -25,6 +25,7 @@ from pathlib import Path
 
 log = logging.getLogger("jarvis.auth")
 SHARED = "shared"
+MAIN = "main"                 # the wearer's helmet
 _NONCE = re.compile(r"^[0-9a-f]{32}$")
 _ID = re.compile(r"^[0-9a-f]{12}$")
 
@@ -50,7 +51,11 @@ def valid_nonce(s):
 
 
 class DeviceStore:
-    """devices.json: {"devices": {"<id>": {"key", "node", "ip", "paired"}}}, written 0600."""
+    """devices.json: {"devices": {"<id>": {"key", "node", "ip", "paired", "helmet"}}}, written 0600.
+
+    `helmet` says which helmet a device belongs to: its nodes are one helmet to Jarvis (helmet.py).
+    Paired badges and the shared key are the wearer's helmet, "main"; the web simulator is its own
+    helmet, "sim", so it never mixes with the real one."""
 
     def __init__(self, path, shared_key):
         self.path = Path(path)
@@ -68,13 +73,17 @@ class DeviceStore:
         d = self.devices.get(device) if isinstance(device, str) else None
         return d["key"] if d else None
 
-    def add(self, node, ip):
+    def add(self, node, ip, helmet=MAIN):
         device = secrets.token_hex(6)
         key = secrets.token_hex(32)
-        self.devices[device] = {"key": key, "node": node, "ip": ip,
+        self.devices[device] = {"key": key, "node": node, "ip": ip, "helmet": helmet,
                                 "paired": time.strftime("%Y-%m-%d %H:%M:%S")}
         self._save()
         return device, key
+
+    def helmet_for(self, device):
+        d = self.devices.get(device) if isinstance(device, str) else None
+        return str(d.get("helmet") or MAIN) if d else MAIN
 
     def revoke(self, device):
         if self.devices.pop(device, None) is None:
@@ -83,7 +92,8 @@ class DeviceStore:
         return True
 
     def listing(self):
-        return [{"device": d, "node": v.get("node"), "ip": v.get("ip"), "paired": v.get("paired")}
+        return [{"device": d, "node": v.get("node"), "ip": v.get("ip"), "paired": v.get("paired"),
+                 "helmet": v.get("helmet") or MAIN}
                 for d, v in sorted(self.devices.items(), key=lambda kv: kv[1].get("paired", ""))]
 
     def _save(self):

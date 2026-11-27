@@ -666,7 +666,7 @@ def prewarm(sess, ctx, frame=None, for_turn=False, delay=0.0):
 
 def _remember(sess, ctx, msgs):
     sess.history = _trim(sess.history + msgs, ctx["cfg"]["llm"]["history_messages"])
-    ctx.setdefault("histories", {})[sess.node] = sess.history      # survives reconnects
+    ctx.setdefault("histories", {})[sess.history_key] = sess.history      # survives reconnects
 
 
 def _trim(history, n):

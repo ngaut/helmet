@@ -42,6 +42,14 @@ WebSocket: `ws://<Mac address>:8765/helmet`. Defined in `server/jarvis/protocol.
      `config.toml` (the simulator, the mainboard). `cnonce` is 16 fresh random bytes, in hex.
    - `caps` lists what this helmet has right now. Jarvis only sees the matching tools (turret tools need `turret`).
    - After a reconnect with the same `node`, Jarvis still remembers the conversation.
+   - The nodes of one helmet (the left badge, the mainboard) are one helmet to Jarvis: their caps
+     add up and each command goes to the node that has the part. Which helmet a node belongs to
+     comes from its device key: paired badges and the shared key are the wearer's helmet `main`,
+     the web simulator's key is the helmet `sim` (a shared-key client may name another helmet with
+     `"helmet": "<a-z0-9->"` in its hello). A node name is unique within its helmet: a newer
+     connection replaces the older one, which gets `error {message: "replaced: …"}` and is closed.
+     The badge then waits a minute before connecting again, so two devices claiming one node do
+     not take turns kicking each other out.
    - An old `hello` carrying `key` is refused.
 2. The server proves it knows the key: `challenge {snonce, proof}` with a fresh `snonce` (32 hex) and
    `proof = HMAC-SHA256(key, "jarvis-server:" + cnonce + ":" + snonce)` as lowercase hex. An unknown

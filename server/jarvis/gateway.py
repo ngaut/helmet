@@ -17,6 +17,8 @@ from .helmet import Helmet
 from .turn import _snap, aims_turret, camera_for, prewarm, run_turn, wants_eyes
 
 log = logging.getLogger("jarvis.gateway")
+HELMET_ID = __import__("re").compile(r"^[a-z0-9-]{1,32}$")
+REPLACED = "replaced: this node connected again from somewhere else"
 ADMIN_HTML = (Path(__file__).parent / "admin.html").read_text(encoding="utf-8")
 CTX = web.AppKey("ctx", dict)
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
@@ -215,7 +217,16 @@ async def ws_helmet(request):
 
     sess = Session(ws, hello)
     sess.device = device
-    sess.history = list(ctx.setdefault("histories", {}).get(sess.node, []))
+    sess.helmet = ctx["devices"].helmet_for(device)
+    if device == auth.SHARED and isinstance(hello.get("helmet"), str) and HELMET_ID.match(hello["helmet"]):
+        sess.helmet = hello["helmet"]          # clients on the shared key may name their helmet
+    for old in [s for s in ctx["sessions"].values() if s.helmet == sess.helmet and s.node == sess.node]:
+        log.info("helmet #%d %s/%s replaced by a newer connection", old.id, old.helmet, old.node)
+        await old.send(P.ERROR, message=REPLACED)
+        await old.cancel_turn()
+        await old.ws.close(message=b"replaced")
+        ctx["sessions"].pop(old.id, None)
+    sess.history = list(ctx.setdefault("histories", {}).get(sess.history_key, []))
     ctx["sessions"][sess.id] = sess
     log.info("helmet online #%d %s fw=%s caps=%s from %s", sess.id, sess.node, sess.fw, sorted(sess.caps),
              request.remote)

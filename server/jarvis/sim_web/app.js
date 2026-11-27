@@ -170,12 +170,28 @@ function onChat(m) {
   }
 }
 function onBadgeMessage(m) {
+  if (m?.type === 'error' && String(m.message).startsWith('replaced')) { replaced(); return; }
   if (m?.type === 'cmd') m.node = 'badge';
   onChat(m);
 }
 
+// The simulator is one helmet to Jarvis ("sim"), and a node can be connected once: opened in
+// another tab or browser, that one takes over and this page lets go (it does not fight back).
+function replaced() {
+  if (sim.replaced) return;
+  sim.replaced = true;
+  badges.sockets.frozen = true;
+  badges.sockets.closeAll();
+  client.stop();
+  audio.flush();
+  $('takenOver').classList.add('show');
+  log('this simulator was opened somewhere else: it took over the connection to Jarvis');
+}
+$('takeBack').addEventListener('click', () => location.reload());
+
 // The mainboard's commands: the turret (common/turret_ctl in WebAssembly) and its camera.
 function onMessage(m) {
+  if (m.type === 'error' && String(m.message).startsWith('replaced')) { replaced(); return; }
   if (m.type !== 'cmd') { onChat(m); return; }
   onChat({ ...m, node: 'mainboard' });
   const tag = nextTag++;

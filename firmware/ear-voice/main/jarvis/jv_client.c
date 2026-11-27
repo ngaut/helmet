@@ -27,7 +27,7 @@
 #define STATE_KEYS 8
 #define ACKS 4
 
-typedef enum { S_DONE, S_UNREACHABLE, S_UNKNOWN, S_IMPOSTOR } session_end_t;
+typedef enum { S_DONE, S_UNREACHABLE, S_UNKNOWN, S_IMPOSTOR, S_REPLACED } session_end_t;
 
 struct jv_client {
     jv_config_t c;
@@ -46,6 +46,7 @@ struct jv_client {
     uint32_t conn;                   /* connection count */
     uint32_t next_tag;               /* handed to on_command instead of the server's id */
     bool online;
+    bool replaced;                   /* Jarvis said another connection of this node took over */
     /* network task only */
     char device[DEVICE_LEN + 1];     /* from pairing; "" = not paired */
     char key[SECRET_LEN + 1];
@@ -426,6 +427,10 @@ static int handle_text(jv_client_t *c, const char *text)
         } else if (strcmp(type, "error") == 0) {
             const cJSON *s = cJSON_GetObjectItem(j, "message");
             jv_log("jarvis: error %s", cJSON_IsString(s) ? s->valuestring : "?");
+            if (cJSON_IsString(s) && strncmp(s->valuestring, "replaced", 8) == 0) {
+                c->replaced = true;           /* the connection closes next */
+                r = -1;
+            }
         }
     }
     cJSON_Delete(j);
@@ -646,12 +651,20 @@ static session_end_t session(jv_client_t *c)
             break;
         }
     }
-    if (c->online) report(c, JV_OFFLINE, "connection lost");
+    if (c->replaced) {
+        report(c, JV_OFFLINE, "Another connection of this badge took over. Retrying in a minute.");
+    } else if (c->online) {
+        report(c, JV_OFFLINE, "connection lost");
+    }
     c->online = false;
     jv_lock(c->mu);
     c->talking = false;
     jv_unlock(c->mu);
     jv_ws_close(&c->ws);
+    if (c->replaced) {
+        c->replaced = false;
+        return S_REPLACED;
+    }
     return S_DONE;
 }
 
@@ -697,6 +710,8 @@ static void step(jv_client_t *c)
             if (end != S_IMPOSTOR) break;
         }
         if (end == S_UNKNOWN) wait = 60000;                     /* revoked: no point retrying fast */
+        if (end == S_REPLACED) wait = 60000;                    /* the same node is live elsewhere: do
+                                                                   not fight it for the connection */
     }
     c->backoff_ms = c->backoff_ms ? (c->backoff_ms * 2 > 15000 ? 15000 : c->backoff_ms * 2) : 1000;
     nap(c, wait > c->backoff_ms ? wait : c->backoff_ms);

@@ -150,11 +150,13 @@ class Helmet:
                 "jpg": base64.b64encode(buf.getvalue()).decode(), "w": img.width, "h": img.height})
         await self.send(P.ACK, id=cid, ok=False, error=f"unsupported: {name}")
 
-    async def login(self, node="sim-helmet"):
-        """hello -> challenge (check the server's proof) -> auth (auth.py); the key is never sent."""
+    async def login(self, node="sim-helmet", helmet=None):
+        """hello -> challenge (check the server's proof) -> auth (auth.py); the key is never sent.
+        helmet: which helmet this node belongs to (shared key only; default the wearer's, "main")."""
         cnonce = auth.new_nonce()
+        extra = {"helmet": helmet} if helmet else {}
         await self.send(P.HELLO, node=node, fw="sim-0.1", caps=self.caps, device=self.a.device,
-                        cnonce=cnonce, codec="pcm16")
+                        cnonce=cnonce, codec="pcm16", **extra)
         msg = await self.ws.receive(timeout=10)
         m = json.loads(msg.data) if msg.type == aiohttp.WSMsgType.TEXT else {}
         if m.get("type") != P.CHALLENGE:

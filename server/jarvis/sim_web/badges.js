@@ -87,6 +87,7 @@ class Sockets {
     this.opened = 0;
   }
   open(path) {
+    if (this.frozen) return -1;            // this page gave the helmet up to another tab
     const h = this.next++;
     const s = { ws: new WebSocket(this.url(path)), q: [], open: false, closed: false, wake: [] };
     s.ws.binaryType = 'arraybuffer';
@@ -114,6 +115,7 @@ class Sockets {
       s.wake.push(done);
     });
   }
+  closeAll() { for (const h of [...this.map.keys()]) this.close(h); }
   close(h) {
     const s = this.map.get(h);
     this.map.delete(h);

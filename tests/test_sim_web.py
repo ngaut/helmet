@@ -92,6 +92,9 @@ async def main():
               and any(d["node"] == "web-sim" and d["device"] == sess.device for d in ctx["devices"].listing()),
               sess and (sess.node, sess.fw))
         check("the mainboard stand-in is a second node of the same helmet", mb is not None and mb.device == sess.device)
+        check("the simulator is its own helmet (\"sim\"), never mixed with the wearer's",
+              sess.helmet == "sim" and mb.helmet == "sim"
+              and next(d["helmet"] for d in ctx["devices"].listing() if d["node"] == "web-sim") == "sim")
         check("model not imported yet: the drop zone shows",
               await page.locator("#drop.show").count() == 1)
 
@@ -251,6 +254,15 @@ async def main():
         check("held the dot: the firmware forgets the key, gets the new one and is back online",
               sess is not None and sum(1 for d in ctx["devices"].listing() if d["node"] == "web-sim") == 1
               and sess.device == next(d["device"] for d in ctx["devices"].listing() if d["node"] == "web-sim"))
+        # a second tab takes the helmet over; the first lets go and does not fight back
+        page2 = await browser.new_page(viewport={"width": 1280, "height": 900})
+        await page2.goto(url)
+        await page2.wait_for_function("window.__sim && window.__sim.link === 3", timeout=30000)
+        await page.wait_for_function("document.getElementById('takenOver').classList.contains('show')", timeout=10000)
+        await asyncio.sleep(3)
+        sims = sorted(x.node for x in ctx["sessions"].values() if x.helmet == "sim")
+        check("a second tab takes over: the first shows it let go, one badge and one mainboard stay connected",
+              sims == ["left-badge", "mainboard"] and await page2.evaluate("window.__sim.link") == 3, sims)
         await browser.close()
 
     async with http.get(f"http://127.0.0.1:{JV}/sim/../gateway.py") as r:

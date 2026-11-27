@@ -600,10 +600,10 @@ async def e2e():
     check("look: timings recorded", all(k in m.get("look", {}) for k in ("capture_ms", "first_text_ms", "vision_ms")),
           m.get("look"))
     check("save_last keeps the picture for debugging", Path("/tmp/jarvis_test_logs/last_look.jpg").exists())
-    hist = ctx["histories"]["sim-helmet"][-4:]
+    hist = ctx["histories"]["main/sim-helmet"][-4:]
     check("look: history keeps the answer as text, never the image",
           hist[-1]["role"] == "assistant" and "red card" in hist[-1]["content"]
-          and not any(isinstance(x.get("content"), list) for x in ctx["histories"]["sim-helmet"]), hist)
+          and not any(isinstance(x.get("content"), list) for x in ctx["histories"]["main/sim-helmet"]), hist)
 
     print("eyes early: the camera starts while the wearer is still talking")
     pcm = (0.1 * 32767 * np.sin(2 * math.pi * 200 * np.arange(16000 * 2) / 16000)).astype("<i2").tobytes()
@@ -623,7 +623,7 @@ async def e2e():
           pre and real[:len(pre[-1]["messages"])] == pre[-1]["messages"]
           and real[len(pre[-1]["messages"])] == {"role": "user", "content": "你看看我手里拿的是什么"},
           (len(pre), [x["role"] for x in real[-3:]]))
-    hist = ctx["histories"]["sim-helmet"]
+    hist = ctx["histories"]["main/sim-helmet"]
     check("the frame is not kept in the history", not any(isinstance(x.get("content"), list) for x in hist))
     fake["asr_rule"] = (1.9, "你看看", "把面罩合上")             # the guess was wrong
     v0 = len(fake["vision_requests"])
@@ -697,6 +697,31 @@ async def e2e():
     await sim("--text", "你好").run()
     tool_names = [t["function"]["name"] for t in fake["llm_requests"][n0].get("tools", [])]
     check("mainboard gone: its tools are gone", "turret_aim" not in tool_names, tool_names)
+    # another helmet (here: named in the hello) is never mixed in, and a node connects once
+    other = sim("--text", "x", "--turret", "--camera", str(green))
+    other.ws = await http.ws_connect(f"ws://127.0.0.1:{JV}/helmet")
+    await other.login("mainboard", helmet="bench")
+    other_reader = asyncio.create_task(other.reader())
+    await asyncio.sleep(0.2)
+    n0 = len(fake["llm_requests"])
+    await sim("--text", "你好").run()
+    tool_names = [t["function"]["name"] for t in fake["llm_requests"][n0].get("tools", [])]
+    check("a mainboard of another helmet is not part of this one", "turret_aim" not in tool_names, tool_names)
+    second = sim("--text", "x", "--turret")
+    second.ws = await http.ws_connect(f"ws://127.0.0.1:{JV}/helmet")
+    await second.login("mainboard", helmet="bench")
+    second_reader = asyncio.create_task(second.reader())
+    for _ in range(40):
+        if other.ws.closed:
+            break
+        await asyncio.sleep(0.05)
+    bench = [x for x in ctx["sessions"].values() if x.helmet == "bench"]
+    check("the same node connecting again replaces the older connection, which is told why",
+          other.ws.closed and len(bench) == 1 and any(e.get("type") == "error" and e.get("message", "").startswith("replaced")
+                                                     for e in other.events), (other.ws.closed, len(bench)))
+    await second.ws.close()
+    for t in (other_reader, second_reader):
+        t.cancel()
 
     bad = Path("/tmp/jarvis_test_bad.txt")
     bad.write_text("not a picture")

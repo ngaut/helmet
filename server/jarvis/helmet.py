@@ -6,8 +6,10 @@ spoke to, but may use any part of the helmet: the tools offered are the union of
 caps, and each command goes to the node that has the part (the speaking node first). Status reads
 every node's state, the speaking node's own fields last.
 
-All connected nodes count as one helmet: Jarvis serves one wearer, and every node has had to
-prove its key (pairing) to be here.
+Which nodes make one helmet comes from their device keys (auth.DeviceStore.helmet_for): paired
+badges and the shared key are the wearer's helmet ("main"), the web simulator is its own ("sim").
+A node name is unique within a helmet: a newer connection of the same node replaces the older
+one (gateway.py), so two simulator tabs or a stale connection never split the helmet's commands.
 """
 from . import tools
 
@@ -21,8 +23,9 @@ class Helmet:
         self.sess = sess
 
     def nodes(self):
+        mine = getattr(self.sess, "helmet", None)
         others = [s for s in (self.ctx.get("sessions") or {}).values()
-                  if s is not self.sess and not getattr(s.ws, "closed", False)]
+                  if s is not self.sess and not getattr(s.ws, "closed", False) and getattr(s, "helmet", None) == mine]
         others.sort(key=lambda s: s.connected_at, reverse=True)       # the newest first
         return [self.sess] + others
 

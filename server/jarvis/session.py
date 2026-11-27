@@ -25,6 +25,7 @@ class Session:
         self.id = next(_ids)
         self.ws = ws
         self.node = str(hello.get("node") or "helmet")
+        self.helmet = "main"        # set from the device key after the handshake (gateway.py)
         self.fw = str(hello.get("fw") or "?")
         self.caps = _caps(hello.get("caps"))
         self.state = {}
@@ -44,6 +45,10 @@ class Session:
         self._send_lock = asyncio.Lock()
         self._play_until = 0.0
         self.connected_at = time.time()
+
+    @property
+    def history_key(self):
+        return f"{self.helmet}/{self.node}"
 
     def set_caps(self, value):
         self.caps = _caps(value)
@@ -122,6 +127,6 @@ class Session:
         self.turn_task = None
 
     def summary(self):
-        return {"id": self.id, "node": self.node, "fw": self.fw, "caps": sorted(self.caps),
+        return {"id": self.id, "node": self.node, "helmet": self.helmet, "fw": self.fw, "caps": sorted(self.caps),
                 "state": self.state, "phase": self.phase, "history": len(self.history),
                 "connected": int(time.time() - self.connected_at)}
