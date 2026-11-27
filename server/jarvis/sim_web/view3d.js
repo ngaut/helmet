@@ -14,7 +14,7 @@ import { Room } from './scene.js';
 
 const D2R = Math.PI / 180;
 export const CAM_W = 640, CAM_H = 480, CAM_VFOV = 48;      // the XIAO ESP32S3 Sense's OV2640, about 62 x 48 deg
-const CAM_EXPOSURE = 1.4;                                   // the camera's auto exposure, for a dim room
+const CAM_EXPOSURE = 1.2;                                   // the camera's auto exposure, for a dim room
 
 export class HelmetView {
   constructor(el) {

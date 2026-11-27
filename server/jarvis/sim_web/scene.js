@@ -89,10 +89,10 @@ export class Room {
       leg.position.set(x, FLOOR + 360, z);
       table.add(leg);
     }
-    const mug = new THREE.Mesh(new THREE.CylinderGeometry(45, 40, 110, 32), std('#d8262c', { roughness: 0.4 }));
+    const mug = new THREE.Mesh(new THREE.CylinderGeometry(45, 40, 110, 32), std('#c4101c', { roughness: 0.35 }));
     mug.position.set(-200, FLOOR + 815, 0);
     table.add(mug);
-    const book = new THREE.Mesh(new THREE.BoxGeometry(240, 40, 320), std('#2856c8'));
+    const book = new THREE.Mesh(new THREE.BoxGeometry(240, 40, 320), std('#1a3bb0'));
     book.position.set(250, FLOOR + 780, 50);
     book.rotation.y = 0.3;
     table.add(book);

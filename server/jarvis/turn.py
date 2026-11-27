@@ -358,7 +358,9 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
                 # and answer, instead of only saying that the turret turned.
                 if not replies:
                     splitter.first = True
-                result = await look(ctx, sess, text, json.dumps({"question": text}), on_text, m)
+                question = (f"{text} (the turret has already turned there as asked: do not talk about "
+                            "turning it; answer about what the picture shows)")
+                result = await look(ctx, sess, text, json.dumps({"question": question}), on_text, m)
                 for s in splitter.flush():
                     say(s)
                 m["tools"].append({"name": "look", "args": "(after aiming)", "ok": result.get("ok")})
