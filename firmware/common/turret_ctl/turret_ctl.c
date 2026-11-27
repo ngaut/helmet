@@ -149,11 +149,25 @@ void turret_track(turret_t *t, bool on, uint32_t now, turret_event_t *replaced)
 }
 
 void turret_detection(turret_t *t, float bearing_yaw, float bearing_pitch, float pose_yaw, float pose_pitch,
-                      float head_yaw, float head_pitch, uint32_t now)
+                      float head_yaw, float head_pitch, uint32_t taken, uint32_t now)
 {
     if (!t->attached || (t->mode != TURRET_TRACKING && t->mode != TURRET_LOST)) return;
-    t->target_world_yaw = head_yaw + pose_yaw + bearing_yaw;
-    t->target_world_pitch = pose_pitch + bearing_pitch - head_pitch;
+    float wy = head_yaw + pose_yaw + bearing_yaw, wp = pose_pitch + bearing_pitch - head_pitch;
+    int32_t dt = (int32_t)(taken - t->target_taken);
+    if (t->target_known && t->mode == TURRET_TRACKING && dt >= 40 && dt <= 1000) {
+        /* the target's speed, smoothed over detections (a detector's box jitters) */
+        float vy = wrap180(wy - t->target_world_yaw) * 1000.0f / (float)dt;
+        float vp = (wp - t->target_world_pitch) * 1000.0f / (float)dt;
+        t->target_vel_yaw = 0.5f * t->target_vel_yaw + 0.5f * vy;
+        t->target_vel_pitch = 0.5f * t->target_vel_pitch + 0.5f * vp;
+    } else if (dt <= 0 && t->target_known) {
+        return;                                   /* older than what we have */
+    } else {
+        t->target_vel_yaw = t->target_vel_pitch = 0;
+    }
+    t->target_world_yaw = wy;
+    t->target_world_pitch = wp;
+    t->target_taken = taken;
     t->target_known = true;
     t->seen_ms = now;
     t->mode = TURRET_TRACKING;
@@ -185,7 +199,10 @@ bool turret_tick(turret_t *t, uint32_t now, float head_yaw, float head_pitch, bo
         } else if (!t->target_known && now - t->seen_ms > TURRET_LOST_MS) {
             t->mode = TURRET_LOST;
         } else if (t->target_known) {            /* IMU feed-forward: keep it fixed in the world */
-            set_goal(t, t->target_world_yaw - head_yaw, t->target_world_pitch + head_pitch);
+            int32_t age = (int32_t)(now - t->target_taken);
+            float ahead = (float)(age < 0 ? 0 : age > TURRET_PREDICT_MS ? TURRET_PREDICT_MS : age) / 1000.0f;
+            set_goal(t, t->target_world_yaw + t->target_vel_yaw * ahead - head_yaw,
+                     t->target_world_pitch + t->target_vel_pitch * ahead + head_pitch);
         }
     }
 

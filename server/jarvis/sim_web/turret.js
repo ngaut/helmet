@@ -32,7 +32,9 @@ export async function loadTurret(bytes, onDone, now) {
     },
     home(tag) { return x.turret_home(tag >>> 0) ? null : str(x.sim_scratch(0)); },
     track(on) { x.turret_track(on ? 1 : 0); },
-    detection(b, pose, head) { x.turret_detection(b.yaw, b.pitch, pose.yaw, pose.pitch, head.yaw, head.pitch); },
+    detection(b, pose, head, taken) {
+      x.turret_detection(b.yaw, b.pitch, pose.yaw, pose.pitch, head.yaw, head.pitch, taken >>> 0);
+    },
     step(t, head, visorMoving) { return !!x.turret_step(t >>> 0, head.yaw, head.pitch, visorMoving ? 1 : 0); },
     pose() {
       const f = new Float32Array(x.memory.buffer, x.turret_pose(), 2);

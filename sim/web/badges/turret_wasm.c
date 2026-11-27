@@ -58,9 +58,9 @@ __attribute__((export_name("turret_track"))) void turret_track_w(int on)
 }
 
 __attribute__((export_name("turret_detection"))) void turret_detection_w(float by, float bp, float py, float pp,
-                                                                        float hy, float hp)
+                                                                        float hy, float hp, uint32_t taken)
 {
-    turret_detection(&t, by, bp, py, pp, hy, hp, sim_now);
+    turret_detection(&t, by, bp, py, pp, hy, hp, taken, sim_now);
 }
 
 /* Advance to `now` in 10 ms steps. Returns 1 when the state worth reporting changed. */

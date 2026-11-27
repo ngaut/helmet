@@ -112,7 +112,7 @@ int main(void)
     /* tracking: a target 30 deg right, 10 up; then the wearer turns 40 deg right: feed-forward */
     turret_track(&t, true, now, &ev);
     CHECK(turret_light(&t, now), "status light on while tracking (camera in use)");
-    turret_detection(&t, 30, 10, 0, 0, 0, 0, now);
+    turret_detection(&t, 30, 10, 0, 0, 0, 0, now, now);
     run(&t, 1000, 0, 0, false);
     turret_pose(&t, &y, &p);
     CHECK(fabsf(y - 30) < 0.2f && fabsf(p - 10) < 0.3f, "turned to the target (%.1f %.1f)", y, p);
@@ -123,7 +123,7 @@ int main(void)
         if (i % 8 == 0) {
             float py, pp;
             turret_pose(&t, &py, &pp);
-            turret_detection(&t, 30 - (hy + py), 10 - pp, py, pp, hy, 0, now);
+            turret_detection(&t, 30 - (hy + py), 10 - pp, py, pp, hy, 0, now, now);
         }
     }
     run(&t, 600, 40, 0, false);
@@ -133,6 +133,41 @@ int main(void)
     CHECK(t.mode == TURRET_LOST, "no detections for 1.5 s: target lost (mode %s)", turret_mode_name(t.mode));
     turret_track(&t, false, now, &ev);
     CHECK(t.mode == TURRET_IDLE, "tracking off");
+
+    /* a target moving at 20 deg/s in the world, seen 6 times a second, each picture delivered
+       120 ms late: the prediction keeps the camera on it (without the prediction it trails by about 6 deg) */
+    turret_track(&t, true, now, &ev);
+    float worst = 0;
+    uint32_t start = now;
+    struct { uint32_t due, taken; float by, bp, py, pp; } q[8];
+    int nq = 0;
+    for (uint32_t k = 0; k < 400; k++) {         /* 4 s */
+        now += 10;
+        float target = -20 + 20.0f * (float)(now - start) / 1000.0f;
+        turret_tick(&t, now, 40, 0, false, &ev);
+        float py, pp;
+        turret_pose(&t, &py, &pp);
+        if (k % 17 == 0 && nq < 8) {                 /* a picture, delivered 120 ms later */
+            q[nq].due = now + 120;
+            q[nq].taken = now;
+            q[nq].by = target - (40 + py);
+            q[nq].bp = 0 - pp;
+            q[nq].py = py;
+            q[nq].pp = pp;
+            nq++;
+        }
+        while (nq && q[0].due <= now) {
+            turret_detection(&t, q[0].by, q[0].bp, q[0].py, q[0].pp, 40, 0, q[0].taken, now);
+            memmove(&q[0], &q[1], sizeof q[0] * (size_t)--nq);
+        }
+        if (now - start > 2000) {
+            float err = fabsf(target - (40 + py));
+            if (err > worst) worst = err;
+        }
+    }
+    CHECK(t.mode == TURRET_TRACKING && worst < 1.5f, "moving target: camera within %.2f deg after 2 s (mode %s)", worst,
+          turret_mode_name(t.mode));
+    turret_track(&t, false, now, &ev);
 
     turret_camera_used(&t, now);
     CHECK(turret_light(&t, now + 500) && !turret_light(&t, now + 1500), "light on for a moment after a picture");

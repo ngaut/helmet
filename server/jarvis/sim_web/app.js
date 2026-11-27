@@ -337,13 +337,15 @@ const DETECT_MS = 166, DETECT_LATENCY = 120;       // ESP32-S3 detector: about 6
 // bearing (with the pose the picture was taken at) reaches the controller DETECT_LATENCY later.
 function detect(now) {
   const mode = turret.mode();
-  if (mode !== 'tracking' && mode !== 'target lost') { lastBox = null; return; }
+  if (mode !== 'tracking' && mode !== 'target lost') { lastBox = null; sim.trackErr = null; return; }
+  const truth = view.bearing(view.room.where(view.room.targets[1]));   // where it really is now
+  sim.trackErr = truth.inView ? Math.hypot(truth.yaw, truth.pitch) : null;
   if (now - lastDetect >= DETECT_MS) {
     lastDetect = now;
     const target = view.room.targets[1];
     const b = view.bearing(view.room.where(target));
     if (b.inView && b.dist > 300) {
-      detections.push({ due: now + DETECT_LATENCY, b, pose: turret.pose(), head: { ...sim.pose } });
+      detections.push({ due: now + DETECT_LATENCY, taken: now, b, pose: turret.pose(), head: { ...sim.pose } });
       const r = view.bearing(view.room.where(target).add(new THREE.Vector3(target.r, 0, 0)));
       lastBox = { x: b.x, y: b.y, r: Math.max(6, Math.hypot(r.x - b.x, r.y - b.y)), at: now };
     } else if (lastBox && now - lastBox.at > 400) {
@@ -352,7 +354,7 @@ function detect(now) {
   }
   while (detections.length && detections[0].due <= now) {
     const d = detections.shift();
-    turret.detection(d.b, d.pose, d.head);
+    turret.detection(d.b, d.pose, d.head, d.taken);
   }
 }
 

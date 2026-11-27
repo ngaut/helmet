@@ -156,9 +156,16 @@ async def main():
         check("turret_home", r.get("ok") and abs((r.get("result") or {}).get("yaw", 9)) < 0.1, r)
         # tracking: the cart's target moves; the controller follows it
         await page.evaluate("document.getElementById('tTrack').click()")
-        await asyncio.sleep(4)
+        await asyncio.sleep(3)
+        errs = []
+        for _ in range(20):
+            errs.append(await page.evaluate("window.__sim.trackErr"))
+            await asyncio.sleep(0.1)
         tr = await page.evaluate("[window.__sim.turretMode, window.__sim.turretPose]")
-        check("tracking: the turret follows the moving target", tr[0] == "tracking" and abs(tr[1]["yaw"]) > 1, tr)
+        errs = sorted(e for e in errs if e is not None)
+        check("tracking: the turret follows the moving target (camera within 2 deg)",
+              tr[0] == "tracking" and abs(tr[1]["yaw"]) > 1 and len(errs) >= 15 and errs[len(errs) // 2] < 2,
+              (tr, [round(e, 2) for e in errs]))
         await page.evaluate("document.getElementById('tTrack').click()")
         await page.evaluate("document.getElementById('tAttached').click()")
         await asyncio.sleep(0.5)
