@@ -167,6 +167,34 @@ int main(void)
     }
     CHECK(t.mode == TURRET_TRACKING && worst < 1.5f, "moving target: camera within %.2f deg after 2 s (mode %s)", worst,
           turret_mode_name(t.mode));
+
+    /* a false detection 25 deg off (another sticker, a reflection): held back, the turret stays */
+    {
+        float py, pp, y0, y1;
+        turret_pose(&t, &y0, &pp);
+        float target = -20 + 20.0f * (float)(now - start) / 1000.0f;
+        unsigned o = t.outliers;
+        turret_detection(&t, target + 25 - (40 + y0), 0 - pp, y0, pp, 40, 0, now, now);
+        for (int k = 0; k < 15; k++) {
+            now += 10;
+            turret_tick(&t, now, 40, 0, false, &ev);
+        }
+        turret_pose(&t, &y1, &py);
+        CHECK(t.outliers == o + 1 && fabsf(y1 - y0) < 4.0f && t.mode == TURRET_TRACKING,
+              "a single false detection 25 deg off is ignored (turret moved %.1f deg)", y1 - y0);
+        /* two in a row at a new place: the target really is there; the turret goes */
+        float there = target + 40;
+        for (int k = 0; k < 2; k++) {
+            turret_pose(&t, &py, &pp);
+            now += 170;
+            turret_tick(&t, now, 40, 0, false, &ev);
+            turret_detection(&t, there - (40 + py), 0 - pp, py, pp, 40, 0, now, now);
+        }
+        run(&t, 800, 40, 0, false);
+        turret_pose(&t, &py, &pp);
+        CHECK(fabsf(40 + py - there) < 1.5f, "two agreeing detections: re-acquired at the new place (off by %.1f)",
+              40 + py - there);
+    }
     turret_track(&t, false, now, &ev);
 
     turret_camera_used(&t, now);

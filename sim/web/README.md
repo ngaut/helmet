@@ -44,6 +44,21 @@ that the badge loads as it would from NVS. Revoked there, the badge says "Jarvis
 this badge" and waits; holding the link dot 3 s makes the firmware forget the key and load a new
 one (the mainboard fetches its new key by itself).
 
+## Sensors
+
+Realistic by default (Hardware: "Ideal sensors" turns it off):
+- **Right badge IMU** (QMI8658 as sugarat_imu delivers it): gyro noise 0.09 °/s and accel noise
+  1 mg RMS, and what is left of the gyro bias after it was learned (up to 0.15 °/s, wandering).
+  The mainboard gets the head's angles from the badge's own fusion, as on the helmet, so its
+  noise and drift reach the turret's feed-forward.
+- **Turret servos** follow the controller's setpoint with a 30 ms lag; the camera sees where the
+  sensor head really points.
+- **Detector**: frame interval ±20 ms, latency 120 ±30 ms, box centre jitter 0.4°, misses 8% of
+  pictures (much more when the target moves fast across the picture or is far), and finds
+  something that is not the target in 2% of them. The turret controller gates detections:
+  one far from where the target should be is held back unless the next agrees.
+All of it is seeded, so a run on the virtual clock repeats exactly.
+
 ## Faults
 
 The Faults panel breaks things the way they break on the helmet, and the firmware has to cope:

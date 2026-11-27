@@ -60,7 +60,7 @@ async def run_once(browser):
     await page.route("**/*", route)
     await page.goto("http://localhost:8765/sim/")
     for _ in range(120):
-        if await page.evaluate("!!(window.__sim && window.__view)"):
+        if await page.evaluate("!!(window.__sim && window.__sim.ready && window.__view)"):
             break
         await asyncio.sleep(0.25)
     await page.evaluate("(t) => { __virtual.turns = t; }", TURNS)

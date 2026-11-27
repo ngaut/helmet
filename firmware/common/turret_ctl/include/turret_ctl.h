@@ -45,6 +45,8 @@ enum {
     TURRET_LOST_MS = 1500,        /* tracking: no detection for this long = target lost */
     TURRET_CAMERA_MS = 1200,      /* the status light stays on this long after a picture */
     TURRET_PREDICT_MS = 500,      /* tracking: extrapolate the target's motion at most this far */
+    TURRET_GATE_DEG = 8,          /* tracking: a detection this far from where the target should be
+                                     is an outlier (a false detection) unless the next one agrees */
 };
 
 typedef enum { TURRET_IDLE = 0, TURRET_MOVING, TURRET_TRACKING, TURRET_LOST } turret_mode_t;
@@ -75,6 +77,10 @@ typedef struct {
     float target_world_yaw, target_world_pitch;
     float target_vel_yaw, target_vel_pitch;   /* deg/s in the world, from successive detections */
     uint32_t target_taken;                    /* when the last picture with the target was taken */
+    bool outlier_known;                       /* a detection outside the gate, held back */
+    float outlier_yaw, outlier_pitch;
+    uint32_t outlier_taken;
+    unsigned outliers;                        /* how many were dropped (for a display or a log) */
     uint32_t seen_ms;
     /* inputs */
     float head_yaw, head_pitch;   /* deg, + turn right, + nod down */

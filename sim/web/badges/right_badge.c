@@ -76,8 +76,37 @@ static void head_angles(const float q[4], float *pitch, float *roll, float *yaw)
     *yaw = -atan2f(-r01, r11) * R2D;
 }
 
+/* The QMI8658 as sugarat_imu hands it over, unless the page asks for an ideal sensor: white noise
+   (gyro 13 mdps/sqrt(Hz) and accel 150 ug/sqrt(Hz) over the 50 Hz band: 0.09 deg/s and 1 mg RMS),
+   and what is left of the gyro bias after sugarat_imu has learned it, which drifts with
+   temperature: up to 0.15 deg/s per axis, wandering slowly. */
+static bool ideal;
+static float bias[3];
+
+static float gauss(void)
+{
+    float u = ((float)(sim_random() % 1000000) + 0.5f) / 1000000.0f;
+    float v = ((float)(sim_random() % 1000000) + 0.5f) / 1000000.0f;
+    return sqrtf(-2.0f * logf(u)) * cosf(6.2831853f * v);
+}
+
+static void sensor(float gyro[3], float accel[3])
+{
+    if (ideal) return;
+    for (int i = 0; i < 3; i++) {
+        if (bias[i] == 0) bias[i] = 0.15f * (2.0f * (float)(sim_random() % 1000) / 999.0f - 1.0f) + 1e-6f;
+        bias[i] += 0.0005f * gauss();                          /* a slow random walk */
+        if (bias[i] > 0.15f) bias[i] = 0.15f;
+        if (bias[i] < -0.15f) bias[i] = -0.15f;
+        gyro[i] += bias[i] + 0.09f * gauss();
+        accel[i] += 0.001f * gauss();
+    }
+}
+
+__attribute__((export_name("right_imu_ideal"))) void right_imu_ideal(int on) { ideal = on != 0; }
+
 /* One 100 Hz sample: the true head orientation now -> gyro (head frame, deg/s) and accelerometer
-   (head frame, g), then the firmware's fusion and gesture detector. */
+   (head frame, g), as the sensor measures them, then the firmware's fusion and gesture detector. */
 static void imu_sample(const float q[4], float dt, uint32_t now)
 {
     float qc[4] = {q_last[0], -q_last[1], -q_last[2], -q_last[3]}, d[4];
@@ -89,6 +118,7 @@ static void imu_sample(const float q[4], float dt, uint32_t now)
     qmul(qi, up, t);
     qmul(t, q, a);                                   /* world up in the head frame */
     float accel[3] = {a[1], a[2], a[3]};
+    sensor(gyro, accel);
     memcpy(q_last, q, sizeof q_last);
     bool still = gyro[0] * gyro[0] + gyro[1] * gyro[1] + gyro[2] * gyro[2] < 9.0f;
     motion_fusion_update(&fusion, gyro, accel, dt, still);

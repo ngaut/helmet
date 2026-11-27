@@ -111,7 +111,9 @@
   const realFetch = window.fetch.bind(window);
   window.fetch = (url, opts) => {
     if (String(url).includes('/api/sim-key')) {
-      return Promise.resolve(new Response(JSON.stringify({ device: DEVICE, key: KEY }), { headers: { 'Content-Type': 'application/json' } }));
+      // not a real Response: its body would be read in a real-time task, at no fixed virtual time
+      const body = { device: DEVICE, key: KEY };
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
     }
     return realFetch(url, opts);
   };

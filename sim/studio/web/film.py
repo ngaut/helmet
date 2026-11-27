@@ -227,7 +227,7 @@ async def shoot(work, p, voices16, scenes, stills, out):
         await page.route("**/*", lambda r: route(r, work))
         await page.goto("http://localhost:8765/sim/")
         for _ in range(240):                     # (the page's own timers run on the film's clock)
-            if await page.evaluate("!!(window.__sim && window.__view && window.__view.loaded)"):
+            if await page.evaluate("!!(window.__sim && window.__sim.ready && window.__view && window.__view.loaded)"):
                 break
             await asyncio.sleep(0.5)
         else:

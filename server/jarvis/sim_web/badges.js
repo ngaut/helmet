@@ -240,6 +240,7 @@ class Badge {
 export async function loadBadges(leftBytes, rightBytes, hooks, now) {
   let left, right;
   const seed = () => {
+    if (globalThis.__virtual) return 0x5eed;      // the virtual clock's runs repeat exactly
     const a = new Uint32Array(1);
     globalThis.crypto.getRandomValues(a);
     return a[0] || 1;
@@ -309,6 +310,7 @@ export async function loadBadges(leftBytes, rightBytes, hooks, now) {
     receiverChannel() { return lx.receiver_channel(); },
     visorState() { return ['offline', 'closed', 'open', 'closing', 'opening'][lx.left_visor_state()]; },
     glow() { return { left: lx.left_glow(), right: rx.right_glow(), rightChannel: rx.right_channel() }; },
+    imuIdeal(on) { rx.right_imu_ideal(on ? 1 : 0); },
     pose(yaw, pitch, roll, streaming) { rx.right_pose(yaw, pitch, roll, streaming ? 1 : 0); },
     // The right badge's own reading (its fusion of the simulated IMU) and its gestures.
     fused() {

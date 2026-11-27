@@ -30,14 +30,15 @@ export async function loadMainboard(bytes, hooks, now) {
   task.bind(x);
   const seed = new Uint32Array(1);
   globalThis.crypto.getRandomValues(seed);
-  x.sim_seed(seed[0] || 1);
+  x.sim_seed(globalThis.__virtual ? 0x5eed : seed[0] || 1);
   if (!x.mb_init(now >>> 0)) throw new Error('mainboard: out of memory');
   const str = (p) => (p ? cstr(x.memory, p) : '');
   return {
     task, sockets: socks,
     start() { task.run('mb_net_start'); },             // discovery, handshake, commands
     attach(on) { x.mb_attach(on ? 1 : 0); },
-    forget() { x.mb_forget(); },                        // drop the key; it loads the simulator's anew
+    forget() { x.mb_forget(); },
+    ideal(on) { x.mb_ideal(on ? 1 : 0); },              // servos follow their setpoint at once                        // drop the key; it loads the simulator's anew
     aim(yaw, pitch) { return str(x.mb_aim(yaw, pitch)) || null; },
     home() { return this.aim(0, 0); },
     track(on) { x.mb_track(on ? 1 : 0); },

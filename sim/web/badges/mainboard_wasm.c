@@ -17,6 +17,12 @@ static mainboard_t *mb;
 static turret_t view;
 static float pose[2];
 static uint32_t last;
+/* The servos follow the controller's setpoint with a lag (about 30 ms), unless ideal: where the
+   sensor head (and its camera) really points. */
+static bool ideal;
+static float real_yaw, real_pitch;
+
+__attribute__((export_name("mb_ideal"))) void mb_ideal(int on) { ideal = on != 0; }
 
 static size_t camera_jpeg(uint8_t *buf, size_t cap, int *w, int *h, void *user)
 {
@@ -57,6 +63,17 @@ __attribute__((export_name("mb_step"))) int mb_step(uint32_t now, float head_yaw
         uint32_t at = (int32_t)(sim_jv_latest - last) > 0 ? sim_jv_latest : last;
         sim_set_now(at);
         mainboard_tick(mb, at, head_yaw, head_pitch, visor_moving != 0);
+        mainboard_turret(mb, &view);
+        float sy, sp;
+        turret_pose(&view, &sy, &sp);
+        float dy = sy - real_yaw;
+        while (dy > 180) dy -= 360;
+        while (dy < -180) dy += 360;
+        float k = ideal ? 1.0f : 10.0f / 40.0f;              /* first order, tau 30 ms, 10 ms steps */
+        real_yaw += k * dy;
+        if (real_yaw > 180) real_yaw -= 360;
+        if (real_yaw < -180) real_yaw += 360;
+        real_pitch += k * (sp - real_pitch);
     }
     mainboard_turret(mb, &view);
     return memcmp(&before.yaw, &view.yaw, sizeof view.yaw) || memcmp(&before.pitch, &view.pitch, sizeof view.pitch)
@@ -80,9 +97,11 @@ __attribute__((export_name("mb_aim"))) const char *mb_aim(float yaw, float pitch
     return mainboard_aim(mb, yaw, pitch, &err) ? NULL : err;
 }
 
+/* Where the sensor head really points (yaw, pitch in degrees), as two floats. */
 __attribute__((export_name("mb_pose"))) float *mb_pose(void)
 {
-    turret_pose(&view, &pose[0], &pose[1]);
+    pose[0] = real_yaw;
+    pose[1] = real_pitch;
     return pose;
 }
 

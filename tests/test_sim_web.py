@@ -194,6 +194,20 @@ async def main():
         check("tracking: the turret follows the moving target (camera within 2 deg)",
               tr[0] == "tracking" and abs(tr[1]["yaw"]) > 1 and len(errs) >= 15 and errs[len(errs) // 2] < 2,
               (tr, [round(e, 2) for e in errs]))
+        # realistic sensors (the default): the head turns while it tracks; the turret gets the right
+        # badge's own estimate of the head (noise, drift), the detector jitters, misses and errs
+        errs = []
+        for k in range(40):
+            yaw = round(25 * __import__("math").sin(k / 40 * 2 * __import__("math").pi))
+            await page.evaluate(f"const e=document.getElementById('yaw'); e.value={yaw}; e.dispatchEvent(new Event('input'))")
+            await asyncio.sleep(0.1)
+            errs.append(await page.evaluate("window.__sim.trackErr"))
+        await page.evaluate("const e=document.getElementById('yaw'); e.value=0; e.dispatchEvent(new Event('input'))")
+        seen = sorted(e for e in errs if e is not None)
+        mode = await page.evaluate("window.__sim.turretMode")
+        check("realistic sensors, head turning +/-25 deg: the camera stays on the target (median < 3 deg)",
+              mode == "tracking" and len(seen) >= 30 and seen[len(seen) // 2] < 3,
+              (mode, len(seen), [round(e, 1) for e in seen[::4]]))
         await page.evaluate("document.getElementById('tTrack').click()")
         await page.evaluate("document.getElementById('tAttached').click()")
         await asyncio.sleep(0.5)

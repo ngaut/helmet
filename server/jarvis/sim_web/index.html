@@ -178,6 +178,8 @@
     <div class="row"><span>Battery</span><input class="grow" type="range" id="battery" min="0" max="100" value="87"><output id="batteryOut">87%</output></div>
     <div class="row"><label class="switch"><input type="checkbox" id="stream"><span></span></label>
       <span class="grow">Browser connected to the right badge (motion stream)</span></div>
+    <div class="row"><label class="switch"><input type="checkbox" id="ideal"><span></span></label>
+      <span class="grow">Ideal sensors (no IMU noise or drift, no servo lag, a perfect detector)</span></div>
     <div class="row"><span>Head yaw</span><input class="grow" type="range" id="yaw" min="-70" max="70" value="0"><output id="yawOut">0°</output></div>
     <div class="row"><span>Head pitch</span><input class="grow" type="range" id="pitch" min="-40" max="40" value="0"><output id="pitchOut">0°</output></div>
     <div class="row"><span class="grow">Head gestures</span><button id="nod">Nod</button><button id="shake">Shake</button></div>

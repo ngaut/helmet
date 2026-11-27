@@ -268,6 +268,12 @@ $('battery').addEventListener('input', (e) => {
   $('batteryOut').textContent = `${e.target.value}%`;
 });
 $('stream').addEventListener('change', (e) => { sim.stream = e.target.checked; });
+$('ideal').addEventListener('change', (e) => {
+  sim.ideal = e.target.checked;
+  badges.imuIdeal(sim.ideal);
+  turret.ideal(sim.ideal);
+  log(`sensors ${sim.ideal ? 'ideal' : 'realistic: IMU noise and drift, servo lag, detector misses and false finds'}`);
+});
 $('nod').addEventListener('click', () => { sim.anim = { kind: 'nod', t0: performance.now(), secs: 1 }; });
 $('shake').addEventListener('click', () => { sim.anim = { kind: 'shake', t0: performance.now(), secs: 1.2 }; });
 for (const k of ['yaw', 'pitch']) {
@@ -378,17 +384,59 @@ const DETECT_MS = 166, DETECT_LATENCY = 120;       // ESP32-S3 detector: about 6
 
 // The camera's detector, simulated: every DETECT_MS, if the moving target is in the picture, its
 // bearing (with the pose the picture was taken at) reaches the controller DETECT_LATENCY later.
+// A detector is not ideal (unless the Ideal sensors switch is on): the frame interval and the
+// latency vary (+/-20 ms, +/-30 ms), the box centre jitters (0.4 deg), a picture can miss the
+// target (8%; much more when it moves fast across the picture, from motion blur, or is far), and
+// now and then it "finds" something else (2% of pictures). Seeded, so a virtual run repeats.
+let seedState = globalThis.__virtual ? 0x5eed : (crypto.getRandomValues(new Uint32Array(1))[0] || 1);
+function rand() {                         // mulberry32
+  seedState = (seedState + 0x6d2b79f5) | 0;
+  let t = Math.imul(seedState ^ (seedState >>> 15), 1 | seedState);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const gauss = () => Math.sqrt(-2 * Math.log(rand() + 1e-12)) * Math.cos(2 * Math.PI * rand());
+let nextDetect = 0, lastSeen = null;
+// The head's angles as the mainboard gets them: the right badge's own estimate (its IMU fusion,
+// noise and drift included), or the true pose with ideal sensors.
+function headForTurret() {
+  if (sim.ideal) return sim.pose;
+  const f = badges.fused();
+  return { yaw: f.yaw, pitch: f.pitch, roll: f.roll };
+}
 function detect(now) {
   const mode = turret.mode();
   if (mode !== 'tracking' && mode !== 'target lost') { lastBox = null; sim.trackErr = null; return; }
   const truth = view.bearing(view.room.where(view.room.targets[1]));   // where it really is now
   sim.trackErr = truth.inView ? Math.hypot(truth.yaw, truth.pitch) : null;
-  if (now - lastDetect >= DETECT_MS) {
-    lastDetect = now;
+  if (now >= nextDetect) {
+    const ideal = sim.ideal;
+    nextDetect = now + DETECT_MS + (ideal ? 0 : (rand() - 0.5) * 40);
     const target = view.room.targets[1];
-    const b = view.bearing(view.room.where(target));
-    if (b.inView && b.dist > 300) {
-      detections.push({ due: now + DETECT_LATENCY, taken: now, b, pose: turret.pose(), head: { ...sim.pose } });
+    const t = view.bearing(view.room.where(target));
+    const speed = lastSeen && t.inView ? Math.hypot(t.yaw - lastSeen.yaw, t.pitch - lastSeen.pitch) / ((now - lastSeen.at) / 1000) : 0;
+    lastSeen = t.inView ? { yaw: t.yaw, pitch: t.pitch, at: now } : null;
+    let b = t;
+    let found = t.inView && t.dist > 300;
+    if (!ideal) {
+      const miss = 0.08 + (speed > 40 ? 0.4 : 0) + (t.dist > 3500 ? 0.1 : 0);
+      if (found && rand() < miss) found = false;
+      const px = CAM_W / 62;              // pixels per degree near the centre
+      if (found) {
+        const dy = 0.4 * gauss(), dp = 0.4 * gauss();
+        b = { ...t, yaw: t.yaw + dy, pitch: t.pitch + dp, x: t.x + dy * px, y: t.y - dp * px };
+      }
+      if (rand() < 0.02) {                // a false detection somewhere in the picture
+        found = true;
+        const fy = (rand() - 0.5) * 50, fp = (rand() - 0.5) * 36;
+        b = { ...t, yaw: fy, pitch: fp, inView: true, x: CAM_W / 2 + fy * px, y: CAM_H / 2 - fp * px };
+        sim.falseDetections = (sim.falseDetections || 0) + 1;
+      }
+    }
+    if (found) {
+      const latency = DETECT_LATENCY + (ideal ? 0 : (rand() - 0.5) * 60);
+      detections.push({ due: now + latency, taken: now, b, pose: turret.pose(), head: { ...headForTurret() } });
+      detections.sort((x, y) => x.due - y.due);
       const r = view.bearing(view.room.where(target).add(new THREE.Vector3(target.r, 0, 0)));
       lastBox = { x: b.x, y: b.y, r: Math.max(6, Math.hypot(r.x - b.x, r.y - b.y)), at: now };
     } else if (lastBox && now - lastBox.at > 400) {
@@ -466,7 +514,7 @@ function frame(once = false, draw = true) {
   const visorMoving = Math.abs(travel - lastTravel) > 1e-5;
   lastTravel = travel;
   view.room.update(now);
-  if (turret.step(now, sim.pose, visorMoving)) sim.turret = turret.state();
+  if (turret.step(now, headForTurret(), visorMoving)) sim.turret = turret.state();
   const tp = turret.pose(), light = turret.light();
   view.pose(travel, sim.pose, { yaw: tp.yaw, pitch: tp.pitch, light });
   if (once) return;
@@ -525,5 +573,6 @@ clock.onBeat((now) => {
 
 sim.turret = turret.state();
 turret.start();
+sim.ready = true;              // every module loaded and started (the virtual clock waits for this)
 loadModel();
 requestAnimationFrame(loop);

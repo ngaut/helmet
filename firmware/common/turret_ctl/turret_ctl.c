@@ -154,6 +154,32 @@ void turret_detection(turret_t *t, float bearing_yaw, float bearing_pitch, float
     if (!t->attached || (t->mode != TURRET_TRACKING && t->mode != TURRET_LOST)) return;
     float wy = head_yaw + pose_yaw + bearing_yaw, wp = pose_pitch + bearing_pitch - head_pitch;
     int32_t dt = (int32_t)(taken - t->target_taken);
+    if (t->target_known && t->mode == TURRET_TRACKING && dt > 0) {
+        /* Gate: where the target should be now, from its last position and speed. A detection
+           far from it is held back as an outlier (a reflection, another sticker), and taken only
+           if the next detection agrees with it (the target really moved, or a new one). */
+        float ahead = (float)(dt > (int32_t)TURRET_PREDICT_MS ? (int32_t)TURRET_PREDICT_MS : dt) / 1000.0f;
+        float ey = wrap180(wy - (t->target_world_yaw + t->target_vel_yaw * ahead));
+        float ep = wp - (t->target_world_pitch + t->target_vel_pitch * ahead);
+        if (ey * ey + ep * ep > (float)TURRET_GATE_DEG * TURRET_GATE_DEG) {
+            bool agrees = t->outlier_known && (int32_t)(taken - t->outlier_taken) > 0
+                          && (int32_t)(taken - t->outlier_taken) <= 1000
+                          && wrap180(wy - t->outlier_yaw) * wrap180(wy - t->outlier_yaw)
+                             + (wp - t->outlier_pitch) * (wp - t->outlier_pitch)
+                             <= (float)TURRET_GATE_DEG * TURRET_GATE_DEG;
+            if (!agrees) {
+                t->outlier_known = true;
+                t->outlier_yaw = wy;
+                t->outlier_pitch = wp;
+                t->outlier_taken = taken;
+                t->outliers++;
+                return;
+            }
+            t->target_known = false;               /* re-acquired: start the speed afresh */
+            dt = 0;
+        }
+    }
+    t->outlier_known = false;
     if (t->target_known && t->mode == TURRET_TRACKING && dt >= 40 && dt <= 1000) {
         /* the target's speed, smoothed over detections (a detector's box jitters) */
         float vy = wrap180(wy - t->target_world_yaw) * 1000.0f / (float)dt;
