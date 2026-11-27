@@ -80,7 +80,8 @@ turret.attach(true);
 function allCaps() {
   let caps;
   try { caps = JSON.parse(sim.caps); } catch { caps = ['face', 'battery']; }
-  if (sim.turretAttached) caps.push('turret', 'camera');
+  if (sim.turretAttached) caps.push('turret');
+  if (sim.turretAttached && view.hasTurret) caps.push('camera');     // pictures need the 3D model
   return caps;
 }
 function pushCaps() { client.setCaps(JSON.stringify(allCaps())); }
@@ -88,7 +89,7 @@ function pushCaps() { client.setCaps(JSON.stringify(allCaps())); }
 // ---------- Jarvis ----------
 const client = new JarvisClient({
   url: `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/helmet`,
-  node: 'web-sim', fw: 'sim-0.1', caps: ['face', 'battery', 'turret', 'camera'],
+  node: 'web-sim', fw: 'sim-0.1', caps: ['face', 'battery', 'turret'],
   getKey: async () => {
     const r = await fetch('/api/sim-key', { cache: 'no-store' });
     if (!r.ok) throw new Error(`sim key: ${r.status}`);
@@ -296,6 +297,7 @@ async function loadModel() {
   }
   view.load(decodeModel(await r.arrayBuffer()));
   $('drop').classList.remove('show');
+  pushCaps();
 }
 
 async function importFile(file) {
