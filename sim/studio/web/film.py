@@ -9,6 +9,7 @@ the machine's speed. Nothing is recorded from a microphone or a screen.
 
     python3 sim/studio/web/film.py <work>         work/: lines.json, audio/<id>.wav, helmet_model.bin
     STILLS=6.5,21 python3 sim/studio/web/film.py <work>     stills at those seconds only
+    MIX_ONLY=1 ...                                 the sound again, on the last render's frames
     SCENES=3,4 ...                                 render those scenes again (the rest is simulated)
 
 Needs Google Chrome + Playwright, ffmpeg, numpy, soundfile.
@@ -37,6 +38,7 @@ FPS = 30
 W, H = 1920, 1080
 SR = studio.SR
 CHROME = "/usr/bin/google-chrome"
+VISOR_OPEN_SPEED, VISOR_CLOSE_SPEED = 12, 7         # the badge's defaults (jv_visor.h)
 ASR_MS = 140                                        # speech recognition on the Mac (median of 3.5 s turns)
 
 # What the real models answered on the Mac (logs/turns.jsonl, 2026-11-27), "Jarvis" -> "Vega".
@@ -336,8 +338,9 @@ def soundtrack(p, voices, log, path):
         if line["start"] is not None:
             put(voice, voices[line["id"]], (line["start"] - t0) / 1000, 1.0)
     for c in log["cmds"]:
-        if c.get("name") == "visor_set" and "ack" not in c:
-            put(sfx, studio.servo(0.45), (c["at"] - t0) / 1000 + 0.15)
+        if c.get("name") == "visor_set" and "ack" not in c:      # the servos' travel: 10000 / speed ms
+            secs = 10000 / (VISOR_OPEN_SPEED if c["args"].get("open") else VISOR_CLOSE_SPEED) / 1000
+            put(sfx, studio.servo(secs), (c["at"] - t0) / 1000 + 0.03)
     bed = studio.music(total)
     lvl = np.full(n, 0.9, "float32")
     for (press, release) in p["presses"]:
@@ -360,8 +363,12 @@ def main():
     print(f"{p['total']:.1f} s, {int(p['total'] * FPS)} frames; presses {[(round(a, 1), round(b, 1)) for a, b in p['presses']]}", flush=True)
     stills = [float(x) for x in os.environ.get("STILLS", "").split(",") if x]
     scenes = set(f"s{int(x):02d}" for x in os.environ.get("SCENES", "").split(",") if x)
-    names, log = asyncio.run(shoot(work, p, voices16, scenes, stills, out))
-    (out / "log.json").write_text(json.dumps({"plan": p, "log": log}, indent=1, default=str))
+    if os.environ.get("MIX_ONLY"):
+        log = json.loads((out / "log.json").read_text())["log"]
+        names = [ln.split("'")[1][:-4] for ln in (out / "list.txt").read_text().splitlines()]
+    else:
+        names, log = asyncio.run(shoot(work, p, voices16, scenes, stills, out))
+        (out / "log.json").write_text(json.dumps({"plan": p, "log": log}, indent=1, default=str))
     if stills:
         return
     soundtrack(p, voices, log, out / "sound.wav")
