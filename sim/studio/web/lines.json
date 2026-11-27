@@ -1,0 +1,17 @@
+[
+ {"id": "w1", "speaker": "aiden", "lang": "English", "text": "Hey Vega, what can you do?"},
+ {"id": "v1a", "speaker": "ryan", "lang": "English", "text": "I'm Vega, built into this helmet."},
+ {"id": "v1b", "speaker": "ryan", "lang": "English", "text": "I can open and close the visor, aim the crown camera, and set the mood on the ear badges."},
+ {"id": "w2", "speaker": "aiden", "lang": "English", "text": "Open the visor."},
+ {"id": "v2", "speaker": "ryan", "lang": "English", "text": "Opening the visor."},
+ {"id": "w3", "speaker": "aiden", "lang": "English", "text": "Turn the turret to the table on my left. What's on it?"},
+ {"id": "v3a", "speaker": "ryan", "lang": "English", "text": "Aiming the turret."},
+ {"id": "v3b", "speaker": "ryan", "lang": "English", "text": "On the table there is a light blue rectangular pad or book, and a small red cylinder."},
+ {"id": "w4", "speaker": "aiden", "lang": "English", "text": "Now look at the whiteboard in front of me. What does it say?"},
+ {"id": "v4a", "speaker": "ryan", "lang": "English", "text": "Centering the turret."},
+ {"id": "v4b", "speaker": "ryan", "lang": "English", "text": "It says Helmet forty-two, with lab notes: visor test, fourteen hundred, underneath."},
+ {"id": "w5", "speaker": "aiden", "lang": "English", "text": "Nice. Give me a happy face on the badge."},
+ {"id": "v5", "speaker": "ryan", "lang": "English", "text": "Face set to happy."},
+ {"id": "w6", "speaker": "aiden", "lang": "English", "text": "Close the visor."},
+ {"id": "v6", "speaker": "ryan", "lang": "English", "text": "Closing the visor."}
+]
