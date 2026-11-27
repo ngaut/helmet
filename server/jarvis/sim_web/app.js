@@ -49,7 +49,15 @@ function ack(tag, ok, result, error) {
 }
 
 // ---------- the badges ----------
-const [lb, rb] = await Promise.all(['left.wasm', 'right.wasm'].map((f) => fetch(f).then((r) => r.arrayBuffer())));
+function fatal(msg) {
+  $('linkDot').className = 'dot bad';
+  $('linkText').textContent = msg;
+  throw new Error(msg);
+}
+const [lb, rb] = await Promise.all(['left.wasm', 'right.wasm'].map((f) => fetch(f).then((r) => {
+  if (!r.ok) fatal(`cannot load ${f} (${r.status})`);
+  return r.arrayBuffer();
+})));
 const badges = await loadBadges(lb, rb, {
   log: (side, text) => log(`${side} ${text}`),
   talk: (down) => talk(down),
@@ -145,15 +153,18 @@ function showMetrics(m) {
 
 // ---------- talking ----------
 audio.onFrame = (pcm) => { if (sim.talking) client.sendAudio(pcm); };
+let padHeld = false;          // the badge's pad, as the firmware reports it
 async function talk(down) {
+  padHeld = down;
   if (down) {
     if (!client.online) { say('sys', 'Jarvis is not connected'); return; }
     try {
-      await audio.openMic();
+      await audio.openMic();            // the first time, Chrome asks for the microphone
     } catch (e) {
       say('sys', `microphone: ${e.message}`);
       return;
     }
+    if (!padHeld || sim.talking) return;    // released while Chrome was asking
     audio.flush();
     sim.talking = true;
     sim.heard = '';
@@ -266,18 +277,6 @@ drop.addEventListener('drop', (e) => {
 });
 drop.addEventListener('pointerdown', (e) => e.stopPropagation());
 $('pick').addEventListener('change', (e) => e.target.files[0] && importFile(e.target.files[0]));
-
-// The preview page can hand its parts over itself: opened as /sim/?import from the preview's
-// own frame, this page says it is ready and takes one helmet_model.bin from that frame.
-if (new URLSearchParams(location.search).has('import') && window.opener) {
-  const trusted = (o) => /^https:\/\/([a-z0-9-]+\.)*(claudeusercontent\.com|claude\.ai)$/.test(o);
-  addEventListener('message', async (e) => {
-    if (!trusted(e.origin) || !(e.data?.helmetModel instanceof ArrayBuffer)) return;
-    await importFile(new File([e.data.helmetModel], 'helmet_model.bin'));
-    e.source.postMessage({ helmetModelStored: true }, e.origin);
-  });
-  window.opener.postMessage({ simReady: true }, '*');
-}
 
 // ---------- the loop ----------
 const imgs = { left: new ImageData(360, 360), right: new ImageData(360, 360) };

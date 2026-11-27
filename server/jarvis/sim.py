@@ -10,7 +10,6 @@ The simulator is a device like a paired badge ("web-sim" in the admin page's lis
 revoked there; the next /api/sim-key makes a new key.
 """
 import logging
-import re
 import struct
 from pathlib import Path
 
@@ -20,17 +19,7 @@ log = logging.getLogger("jarvis.sim")
 WEB = Path(__file__).parent / "sim_web"
 NODE = "web-sim"
 MAX_MODEL = 64 * 1024 * 1024
-# The helmet preview artifact may also send its parts straight here (CORS), from its own frame.
-PREVIEW_ORIGIN = re.compile(r"^https://[0-9a-f-]+\.frame\.claudeusercontent\.com$")
 
-
-def cors(request):
-    origin = request.headers.get("Origin", "")
-    if not PREVIEW_ORIGIN.match(origin):
-        return {}
-    return {"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "POST",
-            "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Allow-Private-Network": "true",
-            "Vary": "Origin"}
 TYPES = {".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".css": "text/css",
          ".bin": "application/octet-stream", ".png": "image/png", ".svg": "image/svg+xml"}
 
@@ -62,16 +51,7 @@ def setup(app, ctx_key):
         log.info("simulator device %s created", device)
         return web.json_response({"device": device, "key": key}, headers={"Cache-Control": "no-store"})
 
-    async def sim_model_preflight(request):
-        h = cors(request)
-        return web.Response(status=204 if h else 403, headers=h)
-
     async def sim_model(request):
-        resp = await _sim_model(request)
-        resp.headers.update(cors(request))
-        return resp
-
-    async def _sim_model(request):
         if request.content_length and request.content_length > MAX_MODEL:
             return web.json_response({"ok": False, "error": "too large"}, status=413)
         data = await request.read()
@@ -92,4 +72,3 @@ def setup(app, ctx_key):
     app.router.add_get("/sim/{name:[A-Za-z0-9_./-]+}", page)
     app.router.add_get("/api/sim-key", sim_key)
     app.router.add_post("/api/sim-model", sim_model)
-    app.router.add_route("OPTIONS", "/api/sim-model", sim_model_preflight)

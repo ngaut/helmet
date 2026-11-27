@@ -201,12 +201,11 @@ __attribute__((export_name("left_command"))) int left_command(uint32_t tag)
     return jv_visor_link_command(&link, tag, sim_scratch(0), sim_scratch(1));
 }
 
-/* The client (re)connected: the next tick reports caps and state again. */
+/* The client (re)connected: the next tick reports the visor state again (the client keeps the
+   caps it was last given and sends them in its hello). */
 __attribute__((export_name("left_reconnected"))) void left_reconnected(void)
 {
-    link.caps_visor = false;
     link.reported = "";
-    jv_client_caps(NULL, "[\"face\",\"battery\"]");
 }
 
 __attribute__((export_name("receiver_power"))) void receiver_power(int on)

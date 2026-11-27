@@ -150,15 +150,6 @@ async def main():
                          headers={"Content-Type": "text/plain"}) as r:
         check("model upload needs a preflighted content type", r.status == 415, r.status)
 
-    pre = "https://da76b40d-6226-4b3d-aedd-965117aa1044.frame.claudeusercontent.com"
-    async with http.options(f"http://127.0.0.1:{JV}/api/sim-model", headers={
-            "Origin": pre, "Access-Control-Request-Method": "POST"}) as r:
-        good = r.status == 204 and r.headers.get("Access-Control-Allow-Origin") == pre
-    async with http.options(f"http://127.0.0.1:{JV}/api/sim-model", headers={
-            "Origin": "https://evil.example", "Access-Control-Request-Method": "POST"}) as r:
-        bad = r.status == 403 and "Access-Control-Allow-Origin" not in r.headers
-    check("CORS for the model upload: the preview's frame only", good and bad)
-
     await http.close()
     await jr.cleanup()
     await fr.cleanup()
