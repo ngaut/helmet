@@ -47,11 +47,12 @@ home Wi-Fi's channel, so Jarvis can open and close the visor without the reactor
   when the receiver has been silent for 5 s the visor leaves the capabilities again, so Jarvis
   never offers a visor it cannot move.
 - `visor_set {"open": true|false}` is resent every 180 ms until the receiver confirms the target,
-  then acked (a few ms on a quiet channel, while the servos still move: about 0.4 s to open,
-  0.67 s to close). With no confirmation within 5.5 s (the receiver may be searching channels)
+  then acked (a few ms on a quiet channel, while the servos still move: about 0.83 s to open,
+  1.4 s to close). With no confirmation within 5.5 s (the receiver may be searching channels)
   the ack says why it failed.
-- Speed: the receiver has a single servo speed (`SET_SPEED`, µs of pulse per 10 ms, 10-50; 90° takes
-  10000 / speed ms), which it saves. Closing should be gentler than opening, so before each move
+- Speed: the receiver has a single servo speed (`SET_SPEED`, µs of pulse per 10 ms; 90° takes
+  10000 / speed ms), which it saves. The stock receiver takes 10-50 (at most 1 s); built with
+  `../visor-receiver/build.sh` it takes 5-50. A receiver that refuses a speed below 10 gets 10. Closing should be gentler than opening, so before each move
   the badge first sets that direction's speed if the receiver reports a different one (one extra
   packet, about 10 ms), then sends the position. The receiver writes the new speed to its flash
   0.75 s later: two small writes per open-close cycle.
@@ -59,7 +60,8 @@ home Wi-Fi's channel, so Jarvis can open and close the visor without the reactor
   slots). The badge logs its MAC at start, and `7-badge-inspect` prints it and says whether it is
   in the list. If it is not, rebuild the receiver with `../visor-receiver/build.sh <MAC>`.
 - Settings (`idf.py menuconfig`, "Helmet ear voice"): `JV_VISOR` on/off, the receiver's MAC,
-  `JV_VISOR_OPEN_SPEED` (25, about 0.4 s) and `JV_VISOR_CLOSE_SPEED` (15, about 0.67 s; 10 is 1 s).
+  `JV_VISOR_OPEN_SPEED` (12, about 0.83 s) and `JV_VISOR_CLOSE_SPEED` (7, about 1.4 s; a stock
+  receiver goes no slower than 10, 1 s).
 - While it drives the visor, Wi-Fi power save stays off (also when Jarvis is offline), since the
   receiver's replies and a reactor's frames arrive unannounced. This costs battery.
 

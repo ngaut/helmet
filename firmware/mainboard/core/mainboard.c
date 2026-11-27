@@ -209,6 +209,8 @@ bool mainboard_aim(mainboard_t *m, float yaw, float pitch, const char **error)
     return ok;
 }
 
+void mainboard_forget(mainboard_t *m) { jv_client_forget(m->client); }
+
 void mainboard_turret(mainboard_t *m, turret_t *out)
 {
     jv_lock(m->mu);

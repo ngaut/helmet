@@ -14,21 +14,23 @@ config JV_VISOR_RECEIVER_MAC
     default "00:00:00:00:00:00"
 
 config JV_VISOR_OPEN_SPEED
-    int "Visor servo speed when opening (10-50)"
+    int "Visor servo speed when opening (5-50)"
     depends on JV_VISOR
-    range 10 50
-    default 25
+    range 5 50
+    default 12
     help
         The receiver's speed unit: microseconds of servo pulse per 10 ms. 90 degrees is 1000 us,
-        so it takes 10000 / speed ms: 25 (the receiver's default) is about 0.4 s.
+        so it takes 10000 / speed ms: 12 is about 0.83 s (the receiver's own default, 25, 0.4 s).
+        The stock receiver takes 10-50; built with firmware/visor-receiver/build.sh, 5-50.
 
 config JV_VISOR_CLOSE_SPEED
-    int "Visor servo speed when closing (10-50)"
+    int "Visor servo speed when closing (5-50)"
     depends on JV_VISOR
-    range 10 50
-    default 15
+    range 5 50
+    default 7
     help
-        Closing comes down in front of the face, so it is slower than opening: 15 is about
-        0.67 s, 10 (the slowest) 1 s. The badge sets the receiver's speed before each move.
+        Closing comes down in front of the face, so it is slower than opening: 7 is about 1.4 s.
+        A stock receiver goes no slower than 10 (1 s); the badge then uses 10. The badge sets
+        the receiver's speed before each move.
 
 endmenu

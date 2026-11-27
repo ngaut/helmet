@@ -9,6 +9,8 @@
  *   JV_FAKE_VISOR=dead     never answers
  *   JV_FAKE_VISOR=vanish   answers for 1.5 s after the first packet, then goes silent (power cut)
  *   JV_FAKE_VISOR=slow     answers queries, but a new position command only 4 s after it arrives
+ *   JV_FAKE_VISOR=stock    answering, but takes speeds 10-50 only (the receiver as it ships;
+ *                          built with firmware/visor-receiver/build.sh it takes 5-50)
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "fake_receiver.h"
@@ -22,7 +24,7 @@
 #define CHANNEL 6
 
 static struct {
-    int mode;                 /* 0 off, 1 answering, 2 late, 3 dead, 4 vanish, 5 slow */
+    int mode;                 /* 0 off, 1 answering, 2 late, 3 dead, 4 vanish, 5 slow, 6 stock */
     uint32_t cmd_seq, cmd_at;    /* slow: the position command being held back */
     uint32_t first_at;
     bool seen;
@@ -35,7 +37,7 @@ static struct {
 void fake_receiver_init(void)
 {
     const char *m = getenv("JV_FAKE_VISOR");
-    rx.mode = !m ? 0 : strcmp(m, "late") == 0 ? 2 : strcmp(m, "dead") == 0 ? 3 : strcmp(m, "vanish") == 0 ? 4 : strcmp(m, "slow") == 0 ? 5 : 1;
+    rx.mode = !m ? 0 : strcmp(m, "late") == 0 ? 2 : strcmp(m, "dead") == 0 ? 3 : strcmp(m, "vanish") == 0 ? 4 : strcmp(m, "slow") == 0 ? 5 : strcmp(m, "stock") == 0 ? 6 : 1;
 }
 
 bool fake_receiver_present(void)
@@ -78,7 +80,7 @@ bool fake_receiver_handle(const uint8_t *in, size_t len, uint8_t out[JV_SERVO_BY
         printf("RECEIVER %s\n", m.position ? "open" : "close");
         fflush(stdout);
     }
-    if (fresh && m.type == JV_SERVO_SET_SPEED && m.speed >= 10 && m.speed <= 50) {
+    if (fresh && m.type == JV_SERVO_SET_SPEED && m.speed >= (rx.mode == 6 ? 10 : 5) && m.speed <= 50) {
         rx.speed = m.speed;
         rx.last_session = m.session;
         rx.last_sequence = m.sequence;

@@ -42,15 +42,19 @@ void jv_servo_encode(uint8_t out[JV_SERVO_BYTES], const jv_servo_msg_t *m);
 /* False for anything that is not a 20-byte packet of this protocol. */
 bool jv_servo_decode(jv_servo_msg_t *m, const uint8_t *data, size_t len);
 
-/* Servo speed, as the receiver takes it (SET_SPEED): microseconds of pulse change per 10 ms tick,
-   10-50; 90 degrees of travel is 1000 us, so it takes 10000 / speed ms. The receiver has one speed
-   for both directions (and saves it, 0.75 s after a change), so the badge sets the speed for each
-   direction just before it moves the visor, only when the receiver's differs. */
+/* Servo speed, as the receiver takes it (SET_SPEED): microseconds of pulse change per 10 ms tick;
+   90 degrees of travel is 1000 us, so it takes 10000 / speed ms. The receiver has one speed for
+   both directions (and saves it, 0.75 s after a change), so the badge sets the speed for each
+   direction just before it moves the visor, only when the receiver's differs.
+   The stock receiver takes 10-50; built with firmware/visor-receiver/build.sh it takes 5-50. A
+   receiver that refuses a speed below 10 gets 10 instead (and from then on), so the visor still
+   moves, as slowly as that receiver allows. */
 enum {
-    JV_SERVO_SPEED_MIN = 10,
+    JV_SERVO_SPEED_MIN = 5,
+    JV_SERVO_SPEED_STOCK_MIN = 10,
     JV_SERVO_SPEED_MAX = 50,
-    JV_VISOR_OPEN_SPEED = 25,     /* the receiver's default: about 0.4 s to open */
-    JV_VISOR_CLOSE_SPEED = 15,    /* about 0.67 s to close: gentler on the face */
+    JV_VISOR_OPEN_SPEED = 12,     /* about 0.83 s to open */
+    JV_VISOR_CLOSE_SPEED = 7,     /* about 1.4 s to close: gentle in front of the face */
 };
 
 enum {
@@ -76,6 +80,7 @@ typedef struct {
     uint8_t want_position;
     uint8_t open_speed, close_speed;   /* 0: leave the receiver's speed alone */
     uint8_t rx_speed;             /* the speed the receiver last reported (0 = not heard yet) */
+    uint8_t speed_floor;          /* the slowest speed this receiver took (stock: 10) */
     uint32_t started, next_send;
     unsigned sends;
     /* what the receiver last said */

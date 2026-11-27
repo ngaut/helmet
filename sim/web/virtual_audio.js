@@ -1,5 +1,5 @@
-// Film mode's stand-in for the page's audio.js (sim/studio/web/film.py serves it instead): the
-// badge's speaker on the film's clock. Nothing is played; what would play, and when, is logged
+// The virtual mode's stand-in for the page's audio.js (served in its place by the film and the
+// deterministic tests, with sim/web/virtual.js): the badge's speaker on the virtual clock. Nothing is played; what would play, and when, is logged
 // for the soundtrack, and the level the badge's face follows comes from the same samples.
 // SPDX-License-Identifier: Apache-2.0
 

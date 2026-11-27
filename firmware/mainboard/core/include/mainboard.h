@@ -62,6 +62,9 @@ void mainboard_attach(mainboard_t *m, bool attached);
 void mainboard_track(mainboard_t *m, bool on);
 bool mainboard_aim(mainboard_t *m, float yaw, float pitch, const char **error);
 
+/* Forget the device key and pair again (a button; in the simulator, after a revoke). */
+void mainboard_forget(mainboard_t *m);
+
 /* A copy of the turret controller, for a display. */
 void mainboard_turret(mainboard_t *m, turret_t *out);
 

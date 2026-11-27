@@ -37,6 +37,7 @@ export async function loadMainboard(bytes, hooks, now) {
     task, sockets: socks,
     start() { task.run('mb_net_start'); },             // discovery, handshake, commands
     attach(on) { x.mb_attach(on ? 1 : 0); },
+    forget() { x.mb_forget(); },                        // drop the key; it loads the simulator's anew
     aim(yaw, pitch) { return str(x.mb_aim(yaw, pitch)) || null; },
     home() { return this.aim(0, 0); },
     track(on) { x.mb_track(on ? 1 : 0); },

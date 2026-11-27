@@ -69,6 +69,7 @@ __attribute__((export_name("mb_detection"))) void mb_detection(float by, float b
     mainboard_detection(mb, by, bp, py, pp, hy, hp, taken);
 }
 
+__attribute__((export_name("mb_forget"))) void mb_forget(void) { mainboard_forget(mb); }
 __attribute__((export_name("mb_attach"))) void mb_attach(int on) { mainboard_attach(mb, on != 0); }
 __attribute__((export_name("mb_track"))) void mb_track(int on) { mainboard_track(mb, on != 0); }
 

@@ -20,6 +20,7 @@ WORK="$(mktemp -d)"
 git clone -q https://github.com/JonahXplorer/esp32c3supermini.git "$WORK/src"
 git -C "$WORK/src" checkout -q 28eb327
 patch -d "$WORK/src" -p1 < "$HERE/idf-5.5.patch"          # ESP-IDF 5.5: esp_rom_uart.h
+patch -d "$WORK/src" -p1 < "$HERE/slow-visor.patch"       # servo speed down to 5 (90 deg in 2 s)
 idf.py -C "$WORK/src/esp32c3" -D SERVO_PEER_MAC="$PEER" -D SERVO_ADDITIONAL_PEER_MAC="$ADDITIONAL" \
   -D SERVO_AMOLED_PEER_MAC="$AMOLED" build
 mkdir -p "$HERE/dist"

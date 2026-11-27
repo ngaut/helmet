@@ -254,6 +254,17 @@ async def main():
         check("held the dot: the firmware forgets the key, gets the new one and is back online",
               sess is not None and sum(1 for d in ctx["devices"].listing() if d["node"] == "web-sim") == 1
               and sess.device == next(d["device"] for d in ctx["devices"].listing() if d["node"] == "web-sim"))
+        # a hidden tab: no animation frames, timers slowed; the firmware runs on the worker's beat
+        await page.evaluate("Object.defineProperty(document, 'hidden', {configurable: true, get: () => true});"
+                            "window.requestAnimationFrame = () => 0;")
+        await asyncio.sleep(1.0)
+        hv = Helmet(ctx, node("left-badge"))
+        r = await hv.call("visor_set", {"open": True})
+        await asyncio.sleep(2.5)
+        r2 = await hv.call("turret_aim", {"yaw": 20, "pitch": 0})
+        check("hidden tab: the firmware keeps running (visor opens, turret turns and acks)",
+              r.get("ok") and node("left-badge").state.get("visor") == "open" and r2.get("ok"),
+              (r, node("left-badge").state.get("visor"), r2))
         # a second tab takes the helmet over; the first lets go and does not fight back
         page2 = await browser.new_page(viewport={"width": 1280, "height": 900})
         await page2.goto(url)

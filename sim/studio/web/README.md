@@ -19,7 +19,8 @@ The film says this on screen (bottom right, and on the end card).
 
 ## How it is shot
 
-- `init.js` runs before the page's own scripts:
+- `sim/web/virtual.js` (the simulator's virtual mode, also used by the deterministic tests) and
+  `overlay.js` run before the page's own scripts:
   - It puts the page on a virtual clock (timers, animation frames, `performance.now`). The film
     advances it one frame at a time, so the result does not depend on the machine's speed.
   - It stands in for the assistant's server. It speaks the real protocol (handshake, status,
@@ -27,7 +28,7 @@ The film says this on screen (bottom right, and on the end card).
     firmware and the mainboard stand-in carry out the commands themselves: the visor moves when the
     receiver answers, and the turret turns at its servo speed.
   - It draws the film's layout, captions and cards.
-- `audio.js` stands in for the page's audio while filming. It logs when each sentence would play,
+- `sim/web/virtual_audio.js` stands in for the page's audio while filming. It logs when each sentence would play,
   for the soundtrack, and the badge's face follows the same levels.
 - `film.py` does the rest:
   - plans the timeline from the voice lengths;

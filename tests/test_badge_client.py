@@ -160,13 +160,15 @@ async def main():
                 t1 = time.monotonic()
                 r1 = await tools.execute(sess, "visor_set", '{"open": true}')
                 got["ms"] = round((time.monotonic() - t1) * 1000)
-                await asyncio.sleep(0.8)
+                await asyncio.sleep(0.5)
+                got["mid_open"] = sess.state.get("visor")           # 0.83 s to open
+                await asyncio.sleep(1.1)                            # (+ up to 0.5 s to the next poll)
                 got["states"].append(sess.state.get("visor"))
                 r2 = await tools.execute(sess, "visor_set", '{"open": false}')
                 r3 = await tools.execute(sess, "visor_set", '{"open": "maybe"}')
-                await asyncio.sleep(0.45)
-                got["mid_close"] = sess.state.get("visor")          # slower than opening (0.4 s)
-                await asyncio.sleep(0.55)
+                await asyncio.sleep(1.0)
+                got["mid_close"] = sess.state.get("visor")          # 1.4 s to close
+                await asyncio.sleep(1.4)
                 got["states"].append(sess.state.get("visor"))
                 got["results"] = [r1, r2, r3]
             elif sess and got["caps"] is None and mode == "dead":
@@ -175,7 +177,7 @@ async def main():
         out, err = await task
         return got, out, err
 
-    vis, vout, verr = await visor_run("1", 6)
+    vis, vout, verr = await visor_run("1", 10)
     r = vis["results"]
     check("visor receiver answering: the badge adds the visor to its caps and reports it closed",
           vis["caps"] == ["battery", "face", "visor"] and vis["states"][:1] == ["closed"], (vis, vout[:6]))
@@ -186,9 +188,14 @@ async def main():
           vis["states"][1:] == ["open", "closed"] and r[1].get("ok") is True and "RECEIVER close" in vout, vis["states"])
     check("a malformed visor argument is refused before it reaches the badge", r[2].get("ok") is False, r[2:])
     rx_lines = [l for l in vout if l.startswith("RECEIVER")]
-    check("closing is slower: the badge sets speed 15 just before closing (and 25 is already set for opening)",
-          rx_lines[:3] == ["RECEIVER open", "RECEIVER speed 15", "RECEIVER close"] and vis.get("mid_close") == "closing",
-          (rx_lines[:4], vis.get("mid_close")))
+    check("the visor moves slowly: speed 12 before opening (0.83 s), 7 before closing (1.4 s)",
+          rx_lines[:4] == ["RECEIVER speed 12", "RECEIVER open", "RECEIVER speed 7", "RECEIVER close"]
+          and vis.get("mid_open") == "opening" and vis.get("mid_close") == "closing", (rx_lines[:5], vis.get("mid_open"), vis.get("mid_close")))
+    vis_s, vout_s, _ = await visor_run("stock", 10)
+    rx_s = [l for l in vout_s if l.startswith("RECEIVER")]
+    check("a stock receiver (speeds 10-50) refuses 7: the badge closes at 10 instead, and the command succeeds",
+          rx_s[:4] == ["RECEIVER speed 12", "RECEIVER open", "RECEIVER speed 10", "RECEIVER close"]
+          and vis_s["results"] and vis_s["results"][1].get("ok") is True, (rx_s[:5], vis_s.get("results", [])[:2]))
     vis2, vout2, verr2 = await visor_run("dead", 4)
     check("visor receiver silent (unpaired or off): no visor in caps, so Jarvis offers no visor tool",
           vis2["caps"] == ["battery", "face"], (vis2, vout2[:4]))

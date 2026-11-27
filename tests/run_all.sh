@@ -1,11 +1,12 @@
 #!/bin/bash
 # Every test suite: server end to end, the badge client against the server, the web simulator in
-# headless Chrome, the motion extension, and the firmware host tests.
+# headless Chrome (live, and on its virtual clock), the motion extension, and the firmware host tests.
 set -e
 cd "$(dirname "$0")/.."
 python3 tests/test_e2e.py | tail -1
 python3 tests/test_badge_client.py | tail -1
 python3 tests/test_sim_web.py | tail -1
+python3 tests/test_sim_virtual.py | tail -1
 python3 tests/test_extension.py | tail -2 | head -1
 bash firmware/common/helmet_light/tests/run.sh | tail -1
 bash firmware/common/turret_ctl/tests/run.sh | tail -1

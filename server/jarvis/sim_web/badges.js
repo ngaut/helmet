@@ -7,6 +7,8 @@
 // page never blocks. This file gives it the WebSocket, the discovery answer, the clock and the key.
 // SPDX-License-Identifier: Apache-2.0
 
+import { clock } from './clock.js';
+
 const W = 360;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -112,8 +114,8 @@ export class Sockets {
     if (!s) return 0;
     if (ready(s)) return 1;
     return new Promise((resolve) => {
-      const t = setTimeout(() => { s.wake = s.wake.filter((f) => f !== done); resolve(ready(s) ? 1 : 0); }, ms);
-      const done = () => { clearTimeout(t); resolve(ready(s) ? 1 : 0); };
+      const t = clock.after(ms, () => { s.wake = s.wake.filter((f) => f !== done); resolve(ready(s) ? 1 : 0); });
+      const done = () => { clock.cancel(t); resolve(ready(s) ? 1 : 0); };
       s.wake.push(done);
     });
   }
@@ -134,7 +136,7 @@ export function netImports(x, task, socks, hooks, side) {
   return {
     log: (p) => hooks.log?.(side, str(p)),
     now_ms: () => performance.now() >>> 0,
-    sleep_ms: task.wrap((ms) => new Promise((r) => setTimeout(r, ms >>> 0))),
+    sleep_ms: task.wrap((ms) => clock.sleep(ms >>> 0)),
     key_load: task.wrap(async (buf, size) => {
       const key = saved ?? await Promise.resolve(hooks.getKey?.()).catch(() => null);
       if (!key) return 0;

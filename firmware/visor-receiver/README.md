@@ -11,5 +11,11 @@ If it is, nothing needs to change here. If not:
     firmware/visor-receiver/build.sh <left badge MAC> [peer|additional|amoled]
 
 replaces one slot (default `additional`) and builds the receiver with ESP-IDF 5.5.4
-(`idf-5.5.patch`: one include renamed in 6.x). Flash with `idf.py -p <port> app-flash`, which
+(`idf-5.5.patch`: one include renamed in 6.x; `slow-visor.patch`: the slowest servo speed goes
+from 10 to 5 µs per 10 ms, so the badge can close the visor in 1.4 s instead of at most 1 s).
+
+The badge works with a stock receiver too: it then closes the visor at the stock receiver's
+slowest speed, 10 (1 s). To get the slower close, rebuild and flash the receiver with this script
+even if the badge's MAC is already in its list. (A controller built from the original repository
+shows the receiver's speed as invalid while it is below 10; the badges here run their own firmware.) Flash with `idf.py -p <port> app-flash`, which
 keeps the receiver's saved angle and speed. Keep the reactor's MAC in the list if you use it.

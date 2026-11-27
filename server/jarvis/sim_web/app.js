@@ -7,6 +7,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Audio } from './audio.js';
+import { clock } from './clock.js';
 import { loadBadges, LINK, PHASE } from './badges.js';
 import { decodeModel, encodeModel, partsFromPreviewHtml } from './model.js';
 import { loadMainboard } from './mainboard.js';
@@ -170,6 +171,13 @@ $('takeBack').addEventListener('click', () => location.reload());
 
 function onMainboardMessage(m) {
   if (m?.type === 'error' && String(m.message).startsWith('replaced')) { replaced(); return; }
+  // Revoked on the admin page: the mainboard has no screen to hold a dot on, so the simulator
+  // re-pairs it at once (it loads the simulator's new key, as the badge does when its dot is held).
+  if (m?.type === 'error' && /unknown device|bad key/.test(String(m.message))) {
+    log('M Jarvis does not know this mainboard: pairing it again with the simulator\'s key');
+    turret.forget();
+    return;
+  }
   if (m?.type === 'welcome') {
     sim.mainboard = 'online';
     log(`M welcome: session ${m.session}, tools ${m.tools.join(', ')}`);
@@ -399,8 +407,13 @@ function caps() {
 }
 const GESTURES = ['', 'nod', 'shake', 'recenter'];
 let gestureCount = 0;
-function frame(once = false) {
+// One step of everything: the firmware, the radio, the turret, the room. once: only bring the
+// helmet's pose up to date (for a picture). draw = false: do not draw (the page is hidden; the
+// clock's beat runs the steps then, see clock.js).
+let lastFrameAt = 0;
+function frame(once = false, draw = true) {
   const now = performance.now();
+  lastFrameAt = now;
   sim.pose = headPose(now);
   const v = badges.voice();
   if (v.link !== sim.link || v.detail !== sim.detail) showLink(v);
@@ -409,7 +422,7 @@ function frame(once = false) {
   badges.pose(sim.pose.yaw, sim.pose.pitch, sim.pose.roll, sim.stream);
   const changed = badges.step(now);
   for (const side of ['left', 'right']) {
-    if (!changed[side]) continue;
+    if (!changed[side] || !draw) continue;
     badges[side].paint(imgs[side].data);
     ctxs[side].putImageData(imgs[side], 0, 0);
     view.screen(side, imgs[side]);
@@ -423,6 +436,7 @@ function frame(once = false) {
   view.pose(travel, sim.pose, { yaw: tp.yaw, pitch: tp.pitch, light });
   if (once) return;
   detect(now);
+  if (!draw) return;
   const tc = $('tcam'), stage = $('stage');
   const showInset = view.loaded && sim.turretAttached && view.hasTurret;
   tc.classList.toggle('show', showInset);
@@ -465,10 +479,16 @@ function frame(once = false) {
     sim.visor = vs;
     sim.travel = travel;
   }
-  requestAnimationFrame(() => frame());
 }
+function loop() {
+  frame();
+  requestAnimationFrame(loop);
+}
+clock.onBeat((now) => {
+  if (document.hidden && now - lastFrameAt >= 33) frame(false, false);
+});
 
 sim.turret = turret.state();
 turret.start();
 loadModel();
-requestAnimationFrame(() => frame());
+requestAnimationFrame(loop);

@@ -2,7 +2,7 @@
 
 The page (server/jarvis/sim_web) runs as it does for the wearer: the badge firmware in WebAssembly
 (screens, Jarvis client, visor link, lighting), the turret controller, the 3D helmet from the CAD
-and the room. init.js puts it on a virtual clock and stands in for Jarvis with the answers and
+and the room. sim/web/virtual.js puts it on a virtual clock and stands in for Jarvis with the answers and
 response times recorded from the real models on the Mac (2026-11-27); the firmware and the
 mainboard stand-in do everything else. Every frame is rendered, so the result does not depend on
 the machine's speed. Nothing is recorded from a microphone or a screen.
@@ -101,7 +101,7 @@ def load_voices(work):
 
 
 def plan(voices):
-    """Film time (s) of every press, release and card; the turns' steps for init.js."""
+    """Film time (s) of every press, release and card; the turns' steps for virtual.js."""
     dur = {k: len(v) / SR for k, v in voices.items()}
     t = 6.0
     presses, captions, chapters, turns = [], [], [], []
@@ -196,7 +196,7 @@ async def route(r, work):
     if path in ("/sim", "/sim/"):
         f = WEB / "index.html"
     elif path == "/sim/audio.js":
-        f = HERE / "audio.js"
+        f = ROOT / "sim" / "web" / "virtual_audio.js"
     elif path == "/sim/helmet_model.bin":
         f = work / "helmet_model.bin"
     elif path.startswith("/sim/"):
@@ -222,7 +222,8 @@ async def shoot(work, p, voices16, scenes, stills, out):
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: m.type == "error" and errors.append(m.text))
-        await page.add_init_script(path=str(HERE / "init.js"))
+        await page.add_init_script(path=str(ROOT / "sim" / "web" / "virtual.js"))
+        await page.add_init_script(path=str(HERE / "overlay.js"))
         await page.route("**/*", lambda r: route(r, work))
         await page.goto("http://localhost:8765/sim/")
         for _ in range(240):                     # (the page's own timers run on the film's clock)

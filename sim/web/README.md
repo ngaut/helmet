@@ -44,6 +44,17 @@ that the badge loads as it would from NVS. Revoked there, the badge says "Jarvis
 this badge" and waits; holding the link dot 3 s makes the firmware forget the key and load a new
 one (the mainboard fetches its new key by itself).
 
+## Clock
+
+The firmware's waits and ticks run on `clock.js`: a worker beats every 10 ms, so they keep their
+time in a hidden tab, where the browser stops animation frames and slows timers to once a second.
+While the page is hidden the beat also steps the firmware without drawing.
+
+`virtual.js` puts the page on a virtual clock instead, with a scripted Jarvis that speaks the real
+protocol: a run no longer depends on the machine's speed and gives the same result every time. The
+film (`sim/studio/web`) is shot that way, and `tests/test_sim_virtual.py` checks the firmware's
+timing to the millisecond with it.
+
 ## Building
 
 ```
@@ -54,6 +65,9 @@ python3 sim/web/build_model.py <helmet CAD folder> helmet_model.bin   # from par
 `helmet_model.bin` lives beside `devices.json`; the page can also take one dropped onto it.
 
 ## Test
+
+`python3 tests/test_sim_virtual.py`: on the virtual clock against a scripted Jarvis (visor
+timing, the turret interlock, two runs identical).
 
 `python3 tests/test_sim_web.py`: headless Chrome against Jarvis with fake model services
 (the firmware client's discovery and handshake, receiver discovery, a typed turn whose `visor_set`

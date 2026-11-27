@@ -64,6 +64,21 @@ void jv_visor_set_speeds(jv_visor_t *v, uint8_t open_speed, uint8_t close_speed)
     v->close_speed = valid_speed(close_speed);
 }
 
+static void send_position(jv_visor_t *v, uint32_t now);
+
+/* The speed first (if the receiver's differs), then the move. */
+static void send_speed_or_position(jv_visor_t *v, uint8_t speed, uint32_t now)
+{
+    if (speed && speed != v->rx_speed) {
+        v->cmd = (jv_servo_msg_t){.session = v->session, .sequence = ++v->sequence,
+                                  .type = JV_SERVO_SET_SPEED, .speed = speed};
+        v->next_send = now;
+        v->sends = 0;
+    } else {
+        send_position(v, now);
+    }
+}
+
 static void send_position(jv_visor_t *v, uint32_t now)
 {
     v->cmd = (jv_servo_msg_t){.session = v->session, .sequence = ++v->sequence,
@@ -87,14 +102,8 @@ void jv_visor_request(jv_visor_t *v, uint32_t id, bool open, uint32_t now, jv_vi
     v->want_position = open ? JV_SERVO_OPEN : JV_SERVO_CLOSED;
     v->started = now;
     uint8_t speed = open ? v->open_speed : v->close_speed;
-    if (speed && speed != v->rx_speed) {           /* the speed first, then the move */
-        v->cmd = (jv_servo_msg_t){.session = v->session, .sequence = ++v->sequence,
-                                  .type = JV_SERVO_SET_SPEED, .speed = speed};
-        v->next_send = now;
-        v->sends = 0;
-    } else {
-        send_position(v, now);
-    }
+    if (speed && speed < v->speed_floor) speed = v->speed_floor;
+    send_speed_or_position(v, speed, now);
 }
 
 bool jv_visor_tick(jv_visor_t *v, uint32_t now, jv_servo_msg_t *out, jv_visor_event_t *ev)
@@ -135,8 +144,11 @@ bool jv_visor_receive(jv_visor_t *v, const jv_servo_msg_t *m, uint32_t now, jv_v
     if (v->busy && m->sequence == v->cmd.sequence && v->cmd.type == JV_SERVO_SET_SPEED) {
         if (m->speed == v->cmd.speed) {
             send_position(v, now);                     /* confirmed: now the move */
+        } else if (v->cmd.speed < JV_SERVO_SPEED_STOCK_MIN && !v->speed_floor) {
+            v->speed_floor = JV_SERVO_SPEED_STOCK_MIN;  /* a stock receiver: as slow as it goes */
+            send_speed_or_position(v, JV_SERVO_SPEED_STOCK_MIN, now);
         } else {
-            fail(v, "the visor receiver refused the servo speed", ev);
+            send_position(v, now);                     /* move at the receiver's own speed */
         }
     } else if (v->busy && m->sequence == v->cmd.sequence) {
         if (m->position == v->cmd.position) {

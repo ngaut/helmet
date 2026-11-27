@@ -5,7 +5,8 @@
  *     controller on the channel it is listening to, then stays there while packets keep coming.
  *   - A command runs when its session is new or its sequence is higher than the last one run;
  *     every command or query gets a STATE reply with its session and sequence.
- *   - SET_SPEED sets the servo speed (10-50 us of pulse per 10 ms, 25 at start; kept while
+ *   - SET_SPEED sets the servo speed (5-50 us of pulse per 10 ms, as built by
+ *     firmware/visor-receiver/build.sh; 25 at start; kept while
  *     unpowered, as the receiver saves it); the servos travel between A (closed) and B (open,
  *     90 degrees = 1000 us) in 10000 / speed ms. The page reads the travel to turn the 3D visor.
  * SPDX-License-Identifier: Apache-2.0
@@ -79,7 +80,7 @@ bool sim_receiver_handle(const uint8_t *in, size_t len, uint8_t channel, uint32_
         rx.last_session = m.session;
         rx.last_sequence = m.sequence;
         rx.executed++;
-    } else if (fresh && m.type == JV_SERVO_SET_SPEED && m.speed >= 10 && m.speed <= 50) {
+    } else if (fresh && m.type == JV_SERVO_SET_SPEED && m.speed >= 5 && m.speed <= 50) {
         rx.speed = m.speed;
         rx.last_session = m.session;
         rx.last_sequence = m.sequence;
