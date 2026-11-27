@@ -13,6 +13,7 @@ import { CAM_H, CAM_W, HelmetView } from './view3d.js';
 const $ = (id) => document.getElementById(id);
 const audio = new Audio();
 const view = new HelmetView($('stage'));
+window.__view = view;          // camera control for tests and the film recorder
 const sim = {
   link: LINK.CONNECTING, detail: 'Jarvis', phase: 'idle', heard: '', talking: false,
   caps: '["face","battery"]', pose: { yaw: 0, pitch: 0, roll: 0 }, stream: false,
