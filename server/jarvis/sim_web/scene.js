@@ -46,11 +46,13 @@ function bullseye() {
 }
 
 const FLOOR = -1600;                      // the floor, below the wearer's head (mm)
-const std = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.7, metalness: 0.05, ...extra });
+// The room is not tone mapped (the helmet's showcase look is): a camera's processing keeps colours
+// saturated, while the ACES curve turned reds pink and oranges yellow in the turret's pictures.
+const std = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.7, metalness: 0.05, toneMapped: false, ...extra });
 
 export const COLORS = {
   red: '#c4101c', blue: '#1a3bb0', green: '#1f8a3a', yellow: '#e8c01a', orange: '#e8641a',
-  purple: '#6a2a9a', white: '#eeeeea', black: '#1b1d21',
+  purple: '#6a2a9a', white: '#eeeeea', black: '#0c0d0f',
 };
 const WORDS = ['EXIT', 'LAB 7', 'OPEN', 'STOP', 'ROOM 12', 'HELLO', 'TEST 3', 'DOCK', 'ZONE B', '42'];
 const KINDS = ['mug', 'book', 'bottle', 'ball', 'box', 'cone', 'plant', 'lamp', 'sign'];
@@ -123,7 +125,7 @@ function thing(kind, color, rnd) {
     case 'sign': {
       text = WORDS[Math.floor(rnd() * WORDS.length)];
       const card = new THREE.Mesh(new THREE.PlaneGeometry(560, 320),
-        new THREE.MeshBasicMaterial({ map: label(text, 560, 320, { size: 120, bg: '#f4f4ef', ink: c === COLORS.white ? '#111' : c }) }));
+        new THREE.MeshBasicMaterial({ toneMapped: false, map: label(text, 560, 320, { size: 120, bg: '#f4f4ef', ink: c === COLORS.white ? '#111' : c }) }));
       card.position.set(0, 200, 0);
       item.add(card);
       g.userData.faceCard = card;
@@ -168,7 +170,7 @@ export class Room {
 
     // whiteboard straight ahead
     const board = new THREE.Mesh(new THREE.PlaneGeometry(1800, 1000),
-      new THREE.MeshBasicMaterial({ map: label('HELMET 42\nlab notes: visor test 14:00', 1024, 570, { size: 170 }) }));
+      new THREE.MeshBasicMaterial({ toneMapped: false, map: label('HELMET 42\nlab notes: visor test 14:00', 1024, 570, { size: 170 }) }));
     board.position.set(0, 100, 3990);
     board.rotation.y = Math.PI;
     this.furniture.add(board);
@@ -219,7 +221,7 @@ export class Room {
 
     // target stickers: one on the right wall, one on a cart sliding along the far wall
     const tex = bullseye();
-    const sticker = (r) => new THREE.Mesh(new THREE.CircleGeometry(r, 48), new THREE.MeshBasicMaterial({ map: tex }));
+    const sticker = (r) => new THREE.Mesh(new THREE.CircleGeometry(r, 48), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
     this.targets = [];
     const fixed = sticker(130);
     fixed.position.set(-3990, -150, 1500);
