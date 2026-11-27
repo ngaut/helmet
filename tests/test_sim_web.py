@@ -175,6 +175,17 @@ async def main():
         await page.evaluate("document.getElementById('tAttached').click()")
         await asyncio.sleep(0.5)
         check("and back", {"turret", "camera"} <= sess.caps, sess.caps)
+        # head motion through the right badge's own IMU fusion and gesture detector
+        await page.click("#nod")
+        await page.wait_for_function("window.__sim.lastGesture === 'nod'", timeout=4000)
+        await asyncio.sleep(1.2)                          # the detector's cool-down
+        await page.click("#shake")
+        await page.wait_for_function("window.__sim.lastGesture === 'shake'", timeout=4000)
+        check("nod and shake recognised by the badge firmware's detector", True)
+        await page.evaluate("const e=document.getElementById('yaw'); e.value=30; e.dispatchEvent(new Event('input'))")
+        await asyncio.sleep(1)
+        fused = await page.evaluate("document.getElementById('fFused').textContent")
+        check("the badge's fusion follows the head (yaw 30, within 1 deg)", abs(float(fused.split("°")[0]) - 30) < 1, fused)
         await page.screenshot(path=str(SHOTS / "3_turret.png"))
         check("no errors in the page", not errors, errors[:3])
 

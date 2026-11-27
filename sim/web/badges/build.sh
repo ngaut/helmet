@@ -41,7 +41,7 @@ build() {  # <name> <firmware> <stub dir> <glue.c> <extra sources...>
 mkdir -p "$OUT"
 VJ="$FW/ear-voice/main/jarvis"
 build left ear-voice stub_left left_badge.c "$VJ/jv_visor.c" "$VJ/jv_visor_link.c" "$HERE/sim_receiver.c" "$CJSON/cJSON.c" &
-build right ear-motion stub_right right_badge.c &
+build right ear-motion stub_right right_badge.c "$FW/ear-motion/main/motion_fusion.c" "$FW/ear-motion/main/motion_gesture.c" &
 TC="$FW/common/turret_ctl"
 $CC -target wasm32-wasi -mexec-model=reactor -O2 -s -Wall -Wextra -I"$HERE" -I"$TC/include" -I"$FW/ear-voice/main/jarvis" \
   "$TC/turret_ctl.c" "$HERE/sim_port.c" "$HERE/turret_wasm.c" -o "$OUT/turret.wasm" &

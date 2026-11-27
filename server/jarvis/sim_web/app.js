@@ -17,7 +17,20 @@ const sim = {
   link: LINK.CONNECTING, detail: 'Jarvis', phase: 'idle', heard: '', talking: false,
   caps: '["face","battery"]', pose: { yaw: 0, pitch: 0, roll: 0 }, stream: false,
   turretAttached: true, turret: null,
+  base: { yaw: 0, pitch: 0, roll: 0 }, anim: null,
 };
+// Head motion: the sliders' pose plus a nod (2 Hz, ±15° pitch) or a shake (2.5 Hz, ±20° yaw).
+function headPose(now) {
+  const p = { ...sim.base };
+  const a = sim.anim;
+  if (a) {
+    const t = (now - a.t0) / 1000;
+    if (t > a.secs) sim.anim = null;
+    else if (a.kind === 'nod') p.pitch += 15 * Math.sin(2 * Math.PI * 2 * t);
+    else p.yaw += 20 * Math.sin(2 * Math.PI * 2.5 * t);
+  }
+  return p;
+}
 window.__sim = sim;            // for tests and the film recorder
 
 // ---------- log and chat ----------
@@ -266,9 +279,11 @@ $('battery').addEventListener('input', (e) => {
   $('batteryOut').textContent = `${e.target.value}%`;
 });
 $('stream').addEventListener('change', (e) => { sim.stream = e.target.checked; });
+$('nod').addEventListener('click', () => { sim.anim = { kind: 'nod', t0: performance.now(), secs: 1 }; });
+$('shake').addEventListener('click', () => { sim.anim = { kind: 'shake', t0: performance.now(), secs: 1.2 }; });
 for (const k of ['yaw', 'pitch']) {
   $(k).addEventListener('input', (e) => {
-    sim.pose[k] = +e.target.value;
+    sim.base[k] = +e.target.value;
     $(`${k}Out`).textContent = `${e.target.value}°`;
   });
 }
@@ -380,8 +395,11 @@ function drawInset(light) {
   $('trec').classList.toggle('on', light);
 }
 
+const GESTURES = ['', 'nod', 'shake', 'recenter'];
+let gestureCount = 0;
 function frame(once = false) {
   const now = performance.now();
+  sim.pose = headPose(now);
   const speaker = sim.phase === 'speaking' ? audio.speakerLevel() : sim.talking ? audio.micLevel : 0;
   badges.voice(sim.link, PHASE[sim.phase] ?? 0, speaker, sim.detail, sim.heard);
   badges.pose(sim.pose.yaw, sim.pose.pitch, sim.pose.roll, sim.stream);
@@ -429,6 +447,14 @@ function frame(once = false) {
     $('fGlowR').textContent = `${g.right}/255`;
     $('fChan').textContent = g.rightChannel;
     $('fStream').textContent = sim.stream ? 'streaming' : 'advertising';
+    const fu = badges.fused();
+    $('fFused').textContent = `${fu.yaw.toFixed(1)}° / ${fu.pitch.toFixed(1)}°`;
+    if (fu.gestures !== gestureCount) {
+      gestureCount = fu.gestures;
+      $('fGesture').textContent = GESTURES[fu.gesture] || '—';
+      log(`R gesture: ${GESTURES[fu.gesture]} (the badge's own detector)`);
+      sim.lastGesture = GESTURES[fu.gesture];
+    }
     const ch = badges.receiverChannel();
     $('rxChan').textContent = ch ? `ch ${ch}` : 'off';
     sim.visor = vs;

@@ -127,6 +127,11 @@ export async function loadBadges(leftBytes, rightBytes, hooks, now) {
     visorState() { return ['offline', 'closed', 'open', 'closing', 'opening'][lx.left_visor_state()]; },
     glow() { return { left: lx.left_glow(), right: rx.right_glow(), rightChannel: rx.right_channel() }; },
     pose(yaw, pitch, roll, streaming) { rx.right_pose(yaw, pitch, roll, streaming ? 1 : 0); },
+    // The right badge's own reading (its fusion of the simulated IMU) and its gestures.
+    fused() {
+      const f = new Float32Array(rx.memory.buffer, rx.right_fused(), 5);
+      return { yaw: f[0], pitch: f[1], roll: f[2], gesture: f[3] | 0, gestures: f[4] | 0 };
+    },
   };
 }
 

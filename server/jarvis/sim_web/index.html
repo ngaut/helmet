@@ -135,6 +135,8 @@
       <dt>Listening on channel</dt><dd id="fChan">—</dd>
       <dt>Side light</dt><dd id="fGlowR">—</dd>
       <dt>Motion stream</dt><dd id="fStream">off</dd>
+      <dt>IMU fusion (yaw / pitch)</dt><dd id="fFused">—</dd>
+      <dt>Last gesture</dt><dd id="fGesture">—</dd>
     </dl>
   </div>
 </main>
@@ -158,6 +160,7 @@
       <span class="grow">Browser connected to the right badge (motion stream)</span></div>
     <div class="row"><span>Head yaw</span><input class="grow" type="range" id="yaw" min="-70" max="70" value="0"><output id="yawOut">0°</output></div>
     <div class="row"><span>Head pitch</span><input class="grow" type="range" id="pitch" min="-40" max="40" value="0"><output id="pitchOut">0°</output></div>
+    <div class="row"><span class="grow">Head gestures</span><button id="nod">Nod</button><button id="shake">Shake</button></div>
     <div class="note">Radio: ESP-NOW between the badges and the receiver is simulated in the page; the receiver scans channels until it hears the left badge.</div>
   </section>
   <section>
