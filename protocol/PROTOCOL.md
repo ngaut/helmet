@@ -97,7 +97,10 @@ The server sends `cmd`; the helmet executes it and answers `ack`. With no ack wi
 - Commands carry a target value (`visor_set(open)`), never a toggle, so a retry is harmless.
 - The `visor` state is `"closed"`, `"open"`, `"closing"` or `"opening"`. The left badge acks
   `visor_set` once the visor receiver has confirmed the new target (the servos are then still
-  moving, about 0.4 s), and offers the `visor` cap only while the receiver answers.
+  moving: about 0.4 s to open, 0.67 s to close), and offers the `visor` cap only while the
+  receiver answers. The receiver has one servo speed; the badge sets it before each move when it
+  differs (`CONFIG_JV_VISOR_OPEN_SPEED` 25 / `CONFIG_JV_VISOR_CLOSE_SPEED` 15, in µs of pulse per
+  10 ms: 90° takes 10000 / speed ms).
 - The mainboard must check every command again (interlocks, limits, current) and may refuse it.
 - There is no laser tool.
 - Turret commands are acked when the sensor head has arrived (about 0.5 s for 90°), so a picture

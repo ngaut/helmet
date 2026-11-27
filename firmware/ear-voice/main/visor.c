@@ -127,6 +127,7 @@ esp_err_t visor_start(jv_client_t *client, const char *base_caps)
        badge drives the visor (voice.c leaves it off too). */
     esp_wifi_set_ps(WIFI_PS_NONE);
     jv_visor_link_init(&s_link, client, base_caps, esp_random());
+    jv_visor_set_speeds(&s_link.visor, CONFIG_JV_VISOR_OPEN_SPEED, CONFIG_JV_VISOR_CLOSE_SPEED);
     helmet_light_init(&s_light, true, own, esp_random(), jv_now_ms());
     if (xTaskCreatePinnedToCore(radio_task, "visor", 4096, NULL, 4, NULL, 0) != pdPASS) return ESP_ERR_NO_MEM;
     s_started = true;

@@ -338,6 +338,8 @@
   #fx .chapter { position: absolute; left: 64px; top: 60px; opacity: 0; }
   #fx .chapter .num { font: 600 16px Sora; letter-spacing: .32em; color: #34d2f5; }
   #fx .chapter .title { font: 600 40px/1.15 Sora; margin-top: 10px; letter-spacing: -.01em; max-width: 760px; }
+  #fx .scrim { position: absolute; left: 0; right: 0; bottom: 0; height: 300px;
+    background: linear-gradient(180deg, #05070a00 0%, #05070a99 55%, #05070ad0 100%); }
   #fx .subs { position: absolute; left: 420px; right: 420px; bottom: 74px; display: flex; flex-direction: column; gap: 18px; align-items: center; }
   #fx .line { opacity: 0; text-align: center; max-width: 1080px; }
   #fx .who { font: 600 14px Sora; letter-spacing: .28em; color: #8a99a8; display: flex; gap: 12px; align-items: center; justify-content: center; }
@@ -368,7 +370,7 @@
     document.head.appendChild(st);
     const r = document.createElement('div');
     r.id = 'fx';
-    r.innerHTML = '<div class="chapter"><div class="num"></div><div class="title"></div></div><div class="subs"></div>'
+    r.innerHTML = '<div class="scrim"></div><div class="chapter"><div class="num"></div><div class="title"></div></div><div class="subs"></div>'
       + '<div class="tagline">SIMULATED HELMET · REAL FIRMWARE · REAL ANSWERS</div><div class="fade"></div>';
     document.body.appendChild(r);
     fx.root = r;

@@ -5,15 +5,15 @@
  *     controller on the channel it is listening to, then stays there while packets keep coming.
  *   - A command runs when its session is new or its sequence is higher than the last one run;
  *     every command or query gets a STATE reply with its session and sequence.
- *   - The servos travel between A (closed) and B (open) in MOVE_MS; the page reads the travel
- *     to turn the 3D visor.
+ *   - SET_SPEED sets the servo speed (10-50 us of pulse per 10 ms, 25 at start; kept while
+ *     unpowered, as the receiver saves it); the servos travel between A (closed) and B (open,
+ *     90 degrees = 1000 us) in 10000 / speed ms. The page reads the travel to turn the 3D visor.
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "sim_receiver.h"
 
 #include <string.h>
 
-#define MOVE_MS 450
 #define HOLD_MS 1000
 
 static struct {
@@ -22,11 +22,11 @@ static struct {
     uint32_t heard_at, hop_at;
     bool heard;
     uint32_t last_session, last_sequence;
-    uint8_t target;
+    uint8_t target, speed;
     float travel;                 /* 0 = A (closed) .. 1 = B (open) */
     uint32_t moved_ms;
     unsigned executed;
-} rx = {.channel = 1};
+} rx = {.channel = 1, .speed = 25};
 
 void sim_receiver_power(bool on, uint32_t now)
 {
@@ -61,7 +61,7 @@ void sim_receiver_tick(uint32_t now)
     uint32_t dt = now - rx.moved_ms;
     rx.moved_ms = now;
     if (dt > 100) dt = 100;
-    float step = (float)dt / MOVE_MS, goal = rx.target;
+    float step = (float)dt * rx.speed / 10000.0f, goal = rx.target;
     if (rx.travel < goal) rx.travel = rx.travel + step > goal ? goal : rx.travel + step;
     if (rx.travel > goal) rx.travel = rx.travel - step < goal ? goal : rx.travel - step;
 }
@@ -79,10 +79,14 @@ bool sim_receiver_handle(const uint8_t *in, size_t len, uint8_t channel, uint32_
         rx.last_session = m.session;
         rx.last_sequence = m.sequence;
         rx.executed++;
+    } else if (fresh && m.type == JV_SERVO_SET_SPEED && m.speed >= 10 && m.speed <= 50) {
+        rx.speed = m.speed;
+        rx.last_session = m.session;
+        rx.last_sequence = m.sequence;
     }
     bool moving = sim_receiver_moving();
     jv_servo_msg_t r = {.session = m.session, .sequence = m.sequence, .type = JV_SERVO_STATE,
-                        .position = rx.target, .speed = 25, .moving = moving, .angle_deg = 90,
+                        .position = rx.target, .speed = rx.speed, .moving = moving, .angle_deg = 90,
                         .angle_limit_deg = 145, .channel = rx.channel,
                         .light = !moving && rx.target == 0 ? JV_LIGHT_ON : JV_LIGHT_OFF};
     jv_servo_encode(out, &r);

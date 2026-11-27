@@ -42,6 +42,17 @@ void jv_servo_encode(uint8_t out[JV_SERVO_BYTES], const jv_servo_msg_t *m);
 /* False for anything that is not a 20-byte packet of this protocol. */
 bool jv_servo_decode(jv_servo_msg_t *m, const uint8_t *data, size_t len);
 
+/* Servo speed, as the receiver takes it (SET_SPEED): microseconds of pulse change per 10 ms tick,
+   10-50; 90 degrees of travel is 1000 us, so it takes 10000 / speed ms. The receiver has one speed
+   for both directions (and saves it, 0.75 s after a change), so the badge sets the speed for each
+   direction just before it moves the visor, only when the receiver's differs. */
+enum {
+    JV_SERVO_SPEED_MIN = 10,
+    JV_SERVO_SPEED_MAX = 50,
+    JV_VISOR_OPEN_SPEED = 25,     /* the receiver's default: about 0.4 s to open */
+    JV_VISOR_CLOSE_SPEED = 15,    /* about 0.67 s to close: gentler on the face */
+};
+
 enum {
     JV_VISOR_RETRY_MS = 180,      /* resend until the matching STATE arrives */
     JV_VISOR_COMMAND_MS = 5500,   /* the receiver may be scanning channels for us */
@@ -61,7 +72,10 @@ typedef struct {
     /* the command in flight */
     bool busy;
     uint32_t id;                  /* caller's id, handed back on completion */
-    jv_servo_msg_t cmd;
+    jv_servo_msg_t cmd;           /* the packet being sent: SET_SPEED first if needed, then SET_POSITION */
+    uint8_t want_position;
+    uint8_t open_speed, close_speed;   /* 0: leave the receiver's speed alone */
+    uint8_t rx_speed;             /* the speed the receiver last reported (0 = not heard yet) */
     uint32_t started, next_send;
     unsigned sends;
     /* what the receiver last said */
@@ -84,6 +98,10 @@ typedef struct {
 } jv_visor_event_t;
 
 void jv_visor_init(jv_visor_t *v, uint32_t session, uint32_t now);
+
+/* The servo speed for opening and for closing (JV_SERVO_SPEED_MIN..MAX; 0 = leave the receiver's
+   own speed). Defaults: JV_VISOR_OPEN_SPEED, JV_VISOR_CLOSE_SPEED. Applies from the next request. */
+void jv_visor_set_speeds(jv_visor_t *v, uint8_t open_speed, uint8_t close_speed);
 
 /* Ask for a position. A command still in flight is replaced and reported FAILED in `replaced`. */
 void jv_visor_request(jv_visor_t *v, uint32_t id, bool open, uint32_t now, jv_visor_event_t *replaced);

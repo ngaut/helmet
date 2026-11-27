@@ -150,19 +150,34 @@ def smooth(x):
 
 
 def keyframes(p):
-    """The 3D view: (time, yaw, pitch, dist, target y). yaw 0 = in front of the face."""
+    """The 3D view: (time, yaw, pitch, dist, target y). yaw 0 = in front of the face, + = toward the
+    wearer's left. The camera follows what moves: it closes in on the visor as it opens and
+    closes, on the turret as it swings to the table and back, and on the ear badge."""
     pr = p["presses"]
-    k = [(0.0, 1.25, 0.26, 1500, 20), (4.6, 0.95, 0.22, 1350, 20), (6.0, 0.85, 0.20, 1000, 15),
-         (pr[1][0] - 0.5, 0.55, 0.16, 760, 30),                    # the visor
-         (pr[2][0] - 0.3, 0.95, 0.30, 1050, 60),                   # the turret on the crown
-         (pr[3][1] + 4.0, 0.70, 0.36, 1000, 70),
-         (p["track"][0] + 0.5, -0.35, 0.28, 1150, 40),            # from the front right while it tracks
-         (p["track"][1], 0.15, 0.22, 1050, 30),
-         (pr[4][0] + 1.6, 1.50, 0.06, 600, -25),                   # the left ear badge, side on
-         (pr[5][0] - 0.3, 1.40, 0.08, 640, -20),
-         (pr[5][1] + 1.2, 0.70, 0.18, 900, 20),
-         (p["outro"], 0.75, 0.20, 1050, 20), (p["total"] + 1, 1.05, 0.22, 1300, 20)]
-    return k
+
+    def cmd(i):                                   # film time of turn i's first command
+        steps = [s for s in TURNS[i]["steps"] if "cmd" in s]
+        return pr[i][1] + (ASR_MS + steps[0]["at"]) / 1000
+    TUR = 148                                     # the turret head in the view (the head pose sits lower)
+    tr = p["track"]
+    return [
+        (0.0, 1.25, 0.26, 1500, 20), (4.6, 0.95, 0.22, 1350, 20), (6.0, 0.85, 0.20, 1000, 15),
+        (pr[0][1] + 6.0, 0.75, 0.20, 960, 15),
+        # 02: the visor, close and from the front, as it opens
+        (pr[1][0] - 0.2, 0.55, 0.16, 860, 15), (cmd(1) - 0.1, 0.28, 0.10, 720, 20), (cmd(1) + 1.8, 0.32, 0.12, 760, 25),
+        # 03: wide while the wearer asks, then onto the turret and with it as it swings left and down
+        (pr[2][0] + 0.2, 0.60, 0.26, 960, 40), (cmd(2) - 0.15, 0.30, 0.40, 520, TUR),
+        (cmd(2) + 0.65, 0.78, 0.34, 520, TUR), (pr[3][0] - 0.5, 0.82, 0.32, 500, TUR - 10),
+        # and back to the whiteboard
+        (cmd(3) - 0.1, 0.82, 0.36, 520, TUR), (cmd(3) + 0.7, 0.18, 0.38, 520, TUR),
+        (pr[3][1] + 6.5, 0.12, 0.40, 540, TUR - 10),
+        # 04: tracking: turret and head both in shot, from the front and above
+        (tr[0] + 0.6, 0.10, 0.48, 760, 110), (tr[1] - 0.5, -0.20, 0.42, 700, 110),
+        # 05: the left ear badge, side on
+        (pr[4][0] + 1.6, 1.50, 0.06, 600, -25), (pr[5][0] - 0.4, 1.40, 0.08, 640, -20),
+        # 06: the visor closes (slower than it opened)
+        (cmd(5) - 0.1, 0.28, 0.10, 720, 20), (cmd(5) + 1.8, 0.32, 0.12, 760, 25),
+        (p["outro"], 0.75, 0.20, 1050, 20), (p["total"] + 1, 1.05, 0.22, 1300, 20)]
 
 
 def camera(k, t):

@@ -164,7 +164,9 @@ async def main():
                 got["states"].append(sess.state.get("visor"))
                 r2 = await tools.execute(sess, "visor_set", '{"open": false}')
                 r3 = await tools.execute(sess, "visor_set", '{"open": "maybe"}')
-                await asyncio.sleep(0.8)
+                await asyncio.sleep(0.45)
+                got["mid_close"] = sess.state.get("visor")          # slower than opening (0.4 s)
+                await asyncio.sleep(0.55)
                 got["states"].append(sess.state.get("visor"))
                 got["results"] = [r1, r2, r3]
             elif sess and got["caps"] is None and mode == "dead":
@@ -183,6 +185,10 @@ async def main():
     check("the badge's visor state follows the receiver: open after the move, closed after closing",
           vis["states"][1:] == ["open", "closed"] and r[1].get("ok") is True and "RECEIVER close" in vout, vis["states"])
     check("a malformed visor argument is refused before it reaches the badge", r[2].get("ok") is False, r[2:])
+    rx_lines = [l for l in vout if l.startswith("RECEIVER")]
+    check("closing is slower: the badge sets speed 15 just before closing (and 25 is already set for opening)",
+          rx_lines[:3] == ["RECEIVER open", "RECEIVER speed 15", "RECEIVER close"] and vis.get("mid_close") == "closing",
+          (rx_lines[:4], vis.get("mid_close")))
     vis2, vout2, verr2 = await visor_run("dead", 4)
     check("visor receiver silent (unpaired or off): no visor in caps, so Jarvis offers no visor tool",
           vis2["caps"] == ["battery", "face"], (vis2, vout2[:4]))

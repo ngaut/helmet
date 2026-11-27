@@ -2,7 +2,8 @@
  * A stand-in for the visor's ESP32-C3 receiver (esp32c3supermini `esp32c3/main/main.c`) in the
  * host test: same packet, same rules. A command executes when its session is new or its sequence
  * is higher than the last executed one; every command gets a STATE reply with its session and
- * sequence; packets announcing another channel are dropped; the servos take 400 ms to move.
+ * sequence; packets announcing another channel are dropped; SET_SPEED sets the servo speed
+ * (10-50 us per 10 ms, 25 at start), and a move takes 10000 / speed ms.
  *   JV_FAKE_VISOR=1        answering receiver
  *   JV_FAKE_VISOR=late     answers only 2 s after the first packet (still scanning channels)
  *   JV_FAKE_VISOR=dead     never answers
@@ -19,7 +20,6 @@
 #include "jv_port.h"
 
 #define CHANNEL 6
-#define MOVE_MS 400
 
 static struct {
     int mode;                 /* 0 off, 1 answering, 2 late, 3 dead, 4 vanish, 5 slow */
@@ -27,10 +27,10 @@ static struct {
     uint32_t first_at;
     bool seen;
     uint32_t last_session, last_sequence;
-    uint8_t target, light;
+    uint8_t target, light, speed;
     uint32_t moved_at;
     unsigned executed;
-} rx = {.light = 2};
+} rx = {.light = 2, .speed = 25};
 
 void fake_receiver_init(void)
 {
@@ -78,10 +78,17 @@ bool fake_receiver_handle(const uint8_t *in, size_t len, uint8_t out[JV_SERVO_BY
         printf("RECEIVER %s\n", m.position ? "open" : "close");
         fflush(stdout);
     }
-    bool moving = rx.moved_at && now - rx.moved_at < MOVE_MS;
+    if (fresh && m.type == JV_SERVO_SET_SPEED && m.speed >= 10 && m.speed <= 50) {
+        rx.speed = m.speed;
+        rx.last_session = m.session;
+        rx.last_sequence = m.sequence;
+        printf("RECEIVER speed %u\n", (unsigned)m.speed);
+        fflush(stdout);
+    }
+    bool moving = rx.moved_at && now - rx.moved_at < 10000u / rx.speed;
     rx.light = !moving && rx.target == 0 ? 2 : 1;
     jv_servo_msg_t r = {.session = m.session, .sequence = m.sequence, .type = JV_SERVO_STATE,
-                        .position = rx.target, .speed = 25, .moving = moving, .angle_deg = 90,
+                        .position = rx.target, .speed = rx.speed, .moving = moving, .angle_deg = 90,
                         .angle_limit_deg = 145, .channel = CHANNEL, .light = rx.light};
     jv_servo_encode(out, &r);
     return true;

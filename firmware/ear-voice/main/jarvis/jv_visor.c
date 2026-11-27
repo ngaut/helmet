@@ -49,6 +49,27 @@ void jv_visor_init(jv_visor_t *v, uint32_t session, uint32_t now)
     memset(v, 0, sizeof *v);
     v->session = session;
     v->next_poll = now;
+    jv_visor_set_speeds(v, JV_VISOR_OPEN_SPEED, JV_VISOR_CLOSE_SPEED);
+}
+
+static uint8_t valid_speed(uint8_t s)
+{
+    if (!s) return 0;
+    return s < JV_SERVO_SPEED_MIN ? JV_SERVO_SPEED_MIN : s > JV_SERVO_SPEED_MAX ? JV_SERVO_SPEED_MAX : s;
+}
+
+void jv_visor_set_speeds(jv_visor_t *v, uint8_t open_speed, uint8_t close_speed)
+{
+    v->open_speed = valid_speed(open_speed);
+    v->close_speed = valid_speed(close_speed);
+}
+
+static void send_position(jv_visor_t *v, uint32_t now)
+{
+    v->cmd = (jv_servo_msg_t){.session = v->session, .sequence = ++v->sequence,
+                              .type = JV_SERVO_SET_POSITION, .position = v->want_position};
+    v->next_send = now;
+    v->sends = 0;
 }
 
 static void fail(jv_visor_t *v, const char *why, jv_visor_event_t *ev)
@@ -63,10 +84,17 @@ void jv_visor_request(jv_visor_t *v, uint32_t id, bool open, uint32_t now, jv_vi
     if (v->busy) fail(v, "replaced by a newer visor command", replaced);
     v->busy = true;
     v->id = id;
-    v->cmd = (jv_servo_msg_t){.session = v->session, .sequence = ++v->sequence,
-                              .type = JV_SERVO_SET_POSITION, .position = open ? JV_SERVO_OPEN : JV_SERVO_CLOSED};
-    v->started = v->next_send = now;
-    v->sends = 0;
+    v->want_position = open ? JV_SERVO_OPEN : JV_SERVO_CLOSED;
+    v->started = now;
+    uint8_t speed = open ? v->open_speed : v->close_speed;
+    if (speed && speed != v->rx_speed) {           /* the speed first, then the move */
+        v->cmd = (jv_servo_msg_t){.session = v->session, .sequence = ++v->sequence,
+                                  .type = JV_SERVO_SET_SPEED, .speed = speed};
+        v->next_send = now;
+        v->sends = 0;
+    } else {
+        send_position(v, now);
+    }
 }
 
 bool jv_visor_tick(jv_visor_t *v, uint32_t now, jv_servo_msg_t *out, jv_visor_event_t *ev)
@@ -100,10 +128,17 @@ bool jv_visor_receive(jv_visor_t *v, const jv_servo_msg_t *m, uint32_t now, jv_v
     v->heard = true;
     v->last_rx = m->sequence;
     v->last_reply = now;
+    v->rx_speed = m->speed;
     jv_visor_view_t was = v->view;
     v->view = (jv_visor_view_t){.online = true, .position = m->position, .moving = m->moving != 0,
                                 .light = m->light <= JV_LIGHT_ON ? m->light : JV_LIGHT_UNKNOWN};
-    if (v->busy && m->sequence == v->cmd.sequence) {
+    if (v->busy && m->sequence == v->cmd.sequence && v->cmd.type == JV_SERVO_SET_SPEED) {
+        if (m->speed == v->cmd.speed) {
+            send_position(v, now);                     /* confirmed: now the move */
+        } else {
+            fail(v, "the visor receiver refused the servo speed", ev);
+        }
+    } else if (v->busy && m->sequence == v->cmd.sequence) {
         if (m->position == v->cmd.position) {
             if (ev) *ev = (jv_visor_event_t){.result = JV_VISOR_DONE, .id = v->id};
             v->busy = false;
