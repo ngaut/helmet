@@ -59,6 +59,19 @@ Realistic by default (Hardware: "Ideal sensors" turns it off):
   one far from where the target should be is held back unless the next agrees.
 All of it is seeded, so a run on the virtual clock repeats exactly.
 
+## Rooms and the vision check
+
+Crown turret → Room: "Random" builds a room from a seed (`?scene=<seed>` in the address does the
+same): five to seven things on stands around the wearer (mugs, books, bottles, balls, boxes,
+cones, plants, lamps, signs with words), in random colours and places, under random light, with
+a manifest of what is where. "Standard" brings back the usual room.
+
+`__eval.run([1, 2, 3])` in the page's console is the vision check. For each thing in those rooms
+it aims the turret at it by hand, then asks Jarvis through the badge, as the wearer would ("What
+is the turret camera looking at right now? Name the object and its colour", or "Read me the sign
+…"). It scores each answer against the manifest (the kind of thing, its colour, a sign's words)
+and returns the rates and every answer. On the Mac it measures the real models.
+
 ## Faults
 
 The Faults panel breaks things the way they break on the helmet, and the firmware has to cope:

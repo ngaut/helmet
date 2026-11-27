@@ -8,6 +8,7 @@
 
 import { Audio } from './audio.js';
 import { clock } from './clock.js';
+import { installEval } from './eval.js';
 import { loadBadges, LINK, PHASE } from './badges.js';
 import { decodeModel, encodeModel, partsFromPreviewHtml } from './model.js';
 import { loadMainboard } from './mainboard.js';
@@ -150,6 +151,7 @@ function onChat(m) {
   }
 }
 function onBadgeMessage(m) {
+  if (m && typeof m === 'object') dispatchEvent(new CustomEvent('jarvis', { detail: m }));   // (eval.js listens)
   if (m?.type === 'error' && String(m.message).startsWith('replaced')) { replaced(); return; }
   if (m?.type === 'cmd') m.node = 'badge';
   onChat(m);
@@ -303,6 +305,17 @@ for (const id of ['tYaw', 'tPitch']) {
     if (err) log(`T ${err}`);
   });
 }
+
+// ---------- the room ----------
+function setRoom(seed) {
+  const manifest = view.room.random(seed);
+  $('roomOut').textContent = seed ? `random #${seed} · ${manifest.length} things` : 'standard';
+  log(seed ? `room #${seed}: ${manifest.map((m) => `${m.color} ${m.kind}${m.text ? ` "${m.text}"` : ''} at ${m.yaw}°`).join(', ')}`
+    : 'room: standard');
+}
+$('roomNew').addEventListener('click', () => setRoom(1 + Math.floor(Math.random() * 9999)));
+$('roomStd').addEventListener('click', () => setRoom(0));
+installEval({ view, turret, badges, sim, log });
 
 // ---------- faults ----------
 const fault = (what) => log(`! fault: ${what}`);
@@ -573,6 +586,8 @@ clock.onBeat((now) => {
 
 sim.turret = turret.state();
 turret.start();
+const sceneSeed = +new URLSearchParams(location.search).get('scene');
+if (sceneSeed) setRoom(sceneSeed);
 sim.ready = true;              // every module loaded and started (the virtual clock waits for this)
 loadModel();
 requestAnimationFrame(loop);

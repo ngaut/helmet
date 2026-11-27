@@ -236,6 +236,25 @@ async def main():
         check("narrow window: nothing overflows or overlaps", wide)
         await page.set_viewport_size({"width": 1440, "height": 960})
 
+        # random rooms and the vision check (here against the fake models: the mechanics only)
+        man = await page.evaluate("__view.room.random(7)")
+        first = man[0] if man else {}
+        await page.evaluate(f"document.getElementById('tYaw').value={first.get('yaw', 0)}; "
+                            f"document.getElementById('tPitch').value={first.get('pitch', 0)}; "
+                            "document.getElementById('tPitch').dispatchEvent(new Event('input'))")
+        await asyncio.sleep(1.5)
+        off = await page.evaluate("""(m) => { const a = m.yaw * Math.PI / 180, y = -1600 + 735 + 1.5 * (m.kind === 'sign' ? 200 : 140);
+            const b = __view.bearing(new THREE.Vector3(-Math.sin(a) * m.dist, y, Math.cos(a) * m.dist));
+            return b.inView ? Math.hypot(b.yaw, b.pitch) : 99; }""", first)
+        check("a random room: 5-7 things with a manifest; aimed at one, it is in the middle of the picture",
+              5 <= len(man) <= 7 and off < 3, (len(man), first, off))
+        await page.evaluate("document.getElementById('roomStd').click()")
+        res = await page.evaluate("__eval.run([3])")
+        check("the vision check asks Jarvis about every thing in the room and scores the answers",
+              res["summary"]["things"] >= 5 and all(r.get("reply") for r in res["results"])
+              and await page.evaluate("__view.room.seed") == 0,
+              (res["summary"], [r.get("reply", "")[:40] for r in res["results"]][:3]))
+
         # head motion through the right badge's own IMU fusion and gesture detector
         await page.click("#nod")
         await page.wait_for_function("window.__sim.lastGesture === 'nod'", timeout=4000)
