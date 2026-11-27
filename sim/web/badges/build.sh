@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the two badges for the web simulator from the firmware sources:
-#   server/jarvis/sim_web/left.wasm, server/jarvis/sim_web/right.wasm
+#   server/jarvis/sim_web/left.wasm, right.wasm (badges), turret.wasm (crown turret controller)
 # Needs Zig's C compiler (pip install ziglang): wasm32-wasi libc, reactor modules with no imports
 # other than the page's "sim" functions and a few WASI ones the page stubs.
 set -e
@@ -42,5 +42,8 @@ mkdir -p "$OUT"
 VJ="$FW/ear-voice/main/jarvis"
 build left ear-voice stub_left left_badge.c "$VJ/jv_visor.c" "$VJ/jv_visor_link.c" "$HERE/sim_receiver.c" "$CJSON/cJSON.c" &
 build right ear-motion stub_right right_badge.c &
-wait %1 && wait %2
-ls -la "$OUT"/left.wasm "$OUT"/right.wasm
+TC="$FW/common/turret_ctl"
+$CC -target wasm32-wasi -mexec-model=reactor -O2 -s -Wall -Wextra -I"$HERE" -I"$TC/include" -I"$FW/ear-voice/main/jarvis" \
+  "$TC/turret_ctl.c" "$HERE/sim_port.c" "$HERE/turret_wasm.c" -o "$OUT/turret.wasm" &
+wait %1 && wait %2 && wait %3
+ls -la "$OUT"/left.wasm "$OUT"/right.wasm "$OUT"/turret.wasm

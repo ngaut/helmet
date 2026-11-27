@@ -7,7 +7,8 @@ import { Audio } from './audio.js';
 import { loadBadges, LINK, PHASE } from './badges.js';
 import { JarvisClient } from './client.js';
 import { decodeModel, encodeModel, partsFromPreviewHtml } from './model.js';
-import { HelmetView } from './view3d.js';
+import { loadTurret } from './turret.js';
+import { CAM_H, CAM_W, HelmetView } from './view3d.js';
 
 const $ = (id) => document.getElementById(id);
 const audio = new Audio();
@@ -15,6 +16,7 @@ const view = new HelmetView($('stage'));
 const sim = {
   link: LINK.CONNECTING, detail: 'Jarvis', phase: 'idle', heard: '', talking: false,
   caps: '["face","battery"]', pose: { yaw: 0, pitch: 0, roll: 0 }, stream: false,
+  turretAttached: true, turret: null,
 };
 window.__sim = sim;            // for tests and the film recorder
 
@@ -54,7 +56,7 @@ function fatal(msg) {
   $('linkText').textContent = msg;
   throw new Error(msg);
 }
-const [lb, rb] = await Promise.all(['left.wasm', 'right.wasm'].map((f) => fetch(f).then((r) => {
+const [lb, rb, tb] = await Promise.all(['left.wasm', 'right.wasm', 'turret.wasm'].map((f) => fetch(f).then((r) => {
   if (!r.ok) fatal(`cannot load ${f} (${r.status})`);
   return r.arrayBuffer();
 })));
@@ -64,15 +66,29 @@ const badges = await loadBadges(lb, rb, {
   forget: () => log('L (forget pairing: the simulator keeps its key; revoke it on the admin page)'),
   battery: (p) => client.setState('battery', p),
   ack,
-  caps: (c) => { sim.caps = c; client.setCaps(c); },
+  caps: (c) => { sim.caps = c; pushCaps(); },
   state: (k, v) => client.setState(k, JSON.parse(v)),
 }, performance.now());
 badges.receiverPower(true);
 
+// ---------- the crown turret (the page plays the mainboard it hangs off) ----------
+const turret = await loadTurret(tb, (tag, ok, error) => ack(tag, ok, ok ? JSON.stringify(turret.state()) : '', error),
+  performance.now());
+turret.attach(true);
+
+// What Jarvis may use: the left badge's caps (from its firmware) plus the turret and its camera.
+function allCaps() {
+  let caps;
+  try { caps = JSON.parse(sim.caps); } catch { caps = ['face', 'battery']; }
+  if (sim.turretAttached) caps.push('turret', 'camera');
+  return caps;
+}
+function pushCaps() { client.setCaps(JSON.stringify(allCaps())); }
+
 // ---------- Jarvis ----------
 const client = new JarvisClient({
   url: `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/helmet`,
-  node: 'web-sim', fw: 'sim-0.1', caps: ['face', 'battery'],
+  node: 'web-sim', fw: 'sim-0.1', caps: ['face', 'battery', 'turret', 'camera'],
   getKey: async () => {
     const r = await fetch('/api/sim-key', { cache: 'no-store' });
     if (!r.ok) throw new Error(`sim key: ${r.status}`);
@@ -130,6 +146,21 @@ function onMessage(m) {
       if (m.name === 'badge_face') {
         badges.mood(String(m.args?.mood || ''));
         ack(tag, true, JSON.stringify({ mood: m.args?.mood }), '');
+      } else if (m.name === 'turret_aim' || m.name === 'turret_home') {
+        const yaw = Number(m.args?.yaw), pitch = Number(m.args?.pitch);
+        const err = m.name === 'turret_home' ? turret.home(tag)
+          : Number.isFinite(yaw) && Number.isFinite(pitch) ? turret.aim(tag, yaw, pitch) : 'turret_aim needs yaw and pitch';
+        if (err) ack(tag, false, '', err);
+        else $('tTrack').checked = false;                  // a command ends tracking
+      } else if (m.name === 'camera_snap') {
+        if (!sim.turretAttached || !view.hasTurret) {
+          ack(tag, false, '', sim.turretAttached ? 'no camera: the helmet model has no turret' : 'no camera: the turret is not attached');
+        } else {
+          turret.cameraUsed();
+          frame(true);                                     // the pose as of now, then the picture
+          ack(tag, true, JSON.stringify({ jpg: view.snapshot(), w: CAM_W, h: CAM_H }), '');
+          log('T camera: picture for Jarvis');
+        }
       } else if (!badges.command(tag, m.name, args)) {
         ack(tag, false, '', `${m.name} is not available on this badge`);
       }
@@ -241,6 +272,21 @@ for (const k of ['yaw', 'pitch']) {
   });
 }
 
+$('tAttached').addEventListener('change', (e) => {
+  sim.turretAttached = e.target.checked;
+  turret.attach(sim.turretAttached);
+  view.setTurretAttached(sim.turretAttached);
+  if (!sim.turretAttached) $('tTrack').checked = false;
+  pushCaps();
+  client.setState('turret', sim.turretAttached ? turret.state() : null);
+  log(`T turret ${sim.turretAttached ? 'attached' : 'came off (magnetic mount)'}`);
+});
+$('tTrack').addEventListener('change', (e) => {
+  turret.track(e.target.checked);
+  log(`T tracking ${e.target.checked ? 'on' : 'off'}`);
+});
+$('tHome').addEventListener('click', () => { $('tTrack').checked = false; turret.home(0); });
+
 // ---------- the helmet model ----------
 async function loadModel() {
   const r = await fetch('helmet_model.bin', { cache: 'no-store' });
@@ -281,8 +327,56 @@ $('pick').addEventListener('change', (e) => e.target.files[0] && importFile(e.ta
 // ---------- the loop ----------
 const imgs = { left: new ImageData(360, 360), right: new ImageData(360, 360) };
 const ctxs = { left: $('left').getContext('2d'), right: $('right').getContext('2d') };
-let lastPanel = 0;
-function frame() {
+let lastPanel = 0, lastTravel = 0, lastDetect = 0, lastBox = null;
+const detections = [];        // detections waiting out the detector's latency
+const DETECT_MS = 166, DETECT_LATENCY = 120;       // ESP32-S3 detector: about 6 a second
+
+// The camera's detector, simulated: every DETECT_MS, if the moving target is in the picture, its
+// bearing (with the pose the picture was taken at) reaches the controller DETECT_LATENCY later.
+function detect(now) {
+  const mode = turret.mode();
+  if (mode !== 'tracking' && mode !== 'target lost') { lastBox = null; return; }
+  if (now - lastDetect >= DETECT_MS) {
+    lastDetect = now;
+    const target = view.room.targets[1];
+    const b = view.bearing(view.room.where(target));
+    if (b.inView && b.dist > 300) {
+      detections.push({ due: now + DETECT_LATENCY, b, pose: turret.pose(), head: { ...sim.pose } });
+      const r = view.bearing(view.room.where(target).add(new THREE.Vector3(target.r, 0, 0)));
+      lastBox = { x: b.x, y: b.y, r: Math.max(6, Math.hypot(r.x - b.x, r.y - b.y)), at: now };
+    } else if (lastBox && now - lastBox.at > 400) {
+      lastBox = null;
+    }
+  }
+  while (detections.length && detections[0].due <= now) {
+    const d = detections.shift();
+    turret.detection(d.b, d.pose, d.head);
+  }
+}
+
+function drawInset(light) {
+  const c = $('tbox'), g = c.getContext('2d');
+  g.clearRect(0, 0, c.width, c.height);
+  const sx = c.width / CAM_W, sy = c.height / CAM_H;
+  g.strokeStyle = 'rgba(255,255,255,.5)';
+  g.lineWidth = 1;
+  g.beginPath();
+  g.moveTo(c.width / 2 - 8, c.height / 2); g.lineTo(c.width / 2 + 8, c.height / 2);
+  g.moveTo(c.width / 2, c.height / 2 - 8); g.lineTo(c.width / 2, c.height / 2 + 8);
+  g.stroke();
+  if (lastBox) {
+    g.strokeStyle = '#3ee08f';
+    g.lineWidth = 1.5;
+    const r = lastBox.r * 1.25;
+    g.strokeRect(lastBox.x * sx - r * sx, lastBox.y * sy - r * sy, 2 * r * sx, 2 * r * sy);
+    g.fillStyle = '#3ee08f';
+    g.font = '10px ui-monospace, monospace';
+    g.fillText('target', lastBox.x * sx - r * sx, lastBox.y * sy - r * sy - 3);
+  }
+  $('trec').classList.toggle('on', light);
+}
+
+function frame(once = false) {
   const now = performance.now();
   const speaker = sim.phase === 'speaking' ? audio.speakerLevel() : sim.talking ? audio.micLevel : 0;
   badges.voice(sim.link, PHASE[sim.phase] ?? 0, speaker, sim.detail, sim.heard);
@@ -295,8 +389,30 @@ function frame() {
     view.screen(side, imgs[side]);
   }
   const travel = badges.receiverTravel();
-  view.render(travel, sim.pose);
+  const visorMoving = Math.abs(travel - lastTravel) > 1e-5;
+  lastTravel = travel;
+  view.room.update(now);
+  if (turret.step(now, sim.pose, visorMoving)) {
+    sim.turret = turret.state();
+    client.setState('turret', sim.turret);
+  }
+  const tp = turret.pose(), light = turret.light();
+  view.pose(travel, sim.pose, { yaw: tp.yaw, pitch: tp.pitch, light });
+  if (once) return;
+  detect(now);
+  const tc = $('tcam'), stage = $('stage');
+  const showInset = view.loaded && sim.turretAttached && view.hasTurret;
+  tc.classList.toggle('show', showInset);
+  view.render(showInset ? { x: tc.offsetLeft, y: tc.offsetTop, w: tc.offsetWidth, h: tc.offsetHeight } : null);
+  if (showInset) drawInset(light);
   if (now - lastPanel > 120) {
+    const tm = turret.mode();
+    $('tPose').textContent = sim.turretAttached ? `${tp.yaw.toFixed(1)}° / ${tp.pitch.toFixed(1)}°` : '—';
+    $('tMode').textContent = tm + (turret.held() ? ' (waiting for the visor)' : '');
+    $('tLight').textContent = light ? 'on (camera in use)' : 'off';
+    $('tcap').textContent = `yaw ${tp.yaw.toFixed(0)}°  pitch ${tp.pitch.toFixed(0)}°  ${tm}`;
+    sim.turretMode = tm;
+    sim.turretPose = tp;
     lastPanel = now;
     const vs = badges.visorState();
     const g = badges.glow();
@@ -314,9 +430,11 @@ function frame() {
     sim.visor = vs;
     sim.travel = travel;
   }
-  requestAnimationFrame(frame);
+  requestAnimationFrame(() => frame());
 }
 
+sim.turret = turret.state();
+client.setState('turret', sim.turret);
 client.start();
 loadModel();
-requestAnimationFrame(frame);
+requestAnimationFrame(() => frame());

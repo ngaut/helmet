@@ -41,10 +41,15 @@ def tiny_preview_html():
             ("shell", "主壳", "#c8ccd0", False, box(-90, -60, -110, 90, 110, 80)),
             ("visor_shield", "面罩片", "#202428", True, box(-80, -40, 80, 80, 70, 95)),
             ("bezel_l", "徽章面圈", "#111111", False, box(-110, 0, -10, -92, 60, 50)),
-            ("bezel_r", "徽章面圈", "#111111", False, box(92, 0, -10, 110, 60, 50))]:
-        parts.append({"name": name, "label": label, "color": color, "moving": moving, "v": b[0], "i": b[1]})
-    return ("<html><script>var PARTS=" + json.dumps(parts) + ',CFG={"pivot": [85, 28], "open": 100};\n'
-            "</script></html>")
+            ("bezel_r", "徽章面圈", "#111111", False, box(92, 0, -10, 110, 60, 50)),
+            ("turret_stage", "炮塔", "#dddddd", "yaw", box(-30, 112, -20, 30, 140, 20)),
+            ("turret_head", "炮塔", "#333333", "pitch", box(-15, 130, -12, 15, 150, 15)),
+            ("turret_lens", "炮塔", "#050505", "pitch", box(-5, 135, 15, 5, 145, 17))]:
+        tur = moving if isinstance(moving, str) else ""
+        parts.append({"name": name, "label": label, "color": color, "moving": moving is True, "tur": tur,
+                      "v": b[0], "i": b[1]})
+    return ("<html><script>var PARTS=" + json.dumps(parts) +
+            ',CFG={"pivot": [85, 28], "open": 100, "C": [0, 110, 0], "hy": 140};\n</script></html>')
 
 
 async def main():
@@ -128,6 +133,42 @@ async def main():
         await page.evaluate("document.getElementById('rxPower').click()")
         await asyncio.sleep(1)
         await page.screenshot(path=str(SHOTS / "2_model.png"))
+        # the crown turret: Jarvis aims it, the controller confirms on arrival, the camera takes pictures
+        check("turret and camera in the caps, turret state reported",
+              {"turret", "camera"} <= sess.caps and sess.state.get("turret", {}).get("mode") == "idle",
+              (sess.caps, sess.state.get("turret")))
+        t0 = asyncio.get_running_loop().time()
+        r = await sess.call("turret_aim", {"yaw": -60, "pitch": 15})
+        took = asyncio.get_running_loop().time() - t0
+        res = r.get("result") or {}
+        check("turret_aim acked on arrival with the pose (servo speed: 60 deg in ~0.4-0.9 s)",
+              r.get("ok") and abs(res.get("yaw", 0) + 60) < 0.2 and abs(res.get("pitch", 0) - 15) < 0.3
+              and 0.3 < took < 1.5, (r, round(took, 2)))
+        r = await sess.call("turret_aim", {"yaw": 0, "pitch": 80})
+        check("turret_aim outside the pitch range refused", not r.get("ok") and "pitch" in r.get("error", ""), r)
+        r = await sess.call("camera_snap", {})
+        import base64 as b64
+        jpg = b64.b64decode((r.get("result") or {}).get("jpg", ""))
+        check("camera_snap: a 640x480 JPEG from the turret camera", r.get("ok") and jpg[:2] == b"\xff\xd8"
+              and r["result"].get("w") == 640, (r.get("ok"), r.get("error"), len(jpg)))
+        (SHOTS / "turret_camera.jpg").write_bytes(jpg)
+        r = await sess.call("turret_home", {})
+        check("turret_home", r.get("ok") and abs((r.get("result") or {}).get("yaw", 9)) < 0.1, r)
+        # tracking: the cart's target moves; the controller follows it
+        await page.evaluate("document.getElementById('tTrack').click()")
+        await asyncio.sleep(4)
+        tr = await page.evaluate("[window.__sim.turretMode, window.__sim.turretPose]")
+        check("tracking: the turret follows the moving target", tr[0] == "tracking" and abs(tr[1]["yaw"]) > 1, tr)
+        await page.evaluate("document.getElementById('tTrack').click()")
+        await page.evaluate("document.getElementById('tAttached').click()")
+        await asyncio.sleep(0.5)
+        check("turret comes off: turret and camera leave the caps", not ({"turret", "camera"} & sess.caps), sess.caps)
+        r = await sess.call("camera_snap", {})
+        check("no picture without the turret", not r.get("ok"), r)
+        await page.evaluate("document.getElementById('tAttached').click()")
+        await asyncio.sleep(0.5)
+        check("and back", {"turret", "camera"} <= sess.caps, sess.caps)
+        await page.screenshot(path=str(SHOTS / "3_turret.png"))
         check("no errors in the page", not errors, errors[:3])
 
         # revoke on the admin page's API: the page is locked out and says so

@@ -459,7 +459,10 @@ def live_status(sess, caps):
     if "visor" in caps and st.get("visor") in VISOR_STATES:
         bits.append(f"visor {st['visor']}")
     if "turret" in caps and isinstance(st.get("turret"), dict):
-        bits.append(f"turret yaw {st['turret'].get('yaw', 0)}, pitch {st['turret'].get('pitch', 0)}")
+        tu = st["turret"]
+        mode = tu.get("mode")
+        bits.append(f"turret yaw {tu.get('yaw', 0)}, pitch {tu.get('pitch', 0)}"
+                    + (f" ({mode})" if mode in ("tracking", "target lost") else ""))
     now = time.localtime()
     h12 = now.tm_hour % 12 or 12
     spoken = f"{h12}:{now.tm_min:02d} {'am' if now.tm_hour < 12 else 'pm'}; {zh_time(now.tm_hour, now.tm_min)}"

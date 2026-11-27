@@ -23,7 +23,8 @@ SPECS = {
     },
     "turret_aim": {
         "cap": "turret",
-        "description": "Point the crown turret in a direction (the laser stays off).",
+        "description": "Point the crown turret in a direction, relative to where the wearer faces; its camera "
+                       "looks there (the laser stays off).",
         "parameters": {"type": "object", "properties": {
             "yaw": {"type": "number", "minimum": -180, "maximum": 180, "description": "degrees, positive = right"},
             "pitch": {"type": "number", "minimum": -35, "maximum": 60, "description": "degrees, positive = up"}},

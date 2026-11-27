@@ -14,10 +14,17 @@ Open it with `19-web-simulator.command` after starting `3-jarvis-server.command`
 | Right ear badge screen | WebAssembly | `firmware/ear-motion/main/apps/ui_helloapp.c`, `ui_face.c` |
 | Jarvis client: hello, HMAC handshake, turns, audio, commands | JavaScript | `server/jarvis/sim_web/client.js` (protocol/PROTOCOL.md) |
 | Microphone up / voice down (pcm16, 16 kHz) | Web Audio | `audio.js` |
-| Helmet in 3D: visor turned by the receiver's servo travel, pinions geared, badge screens in the bezels | three.js r128 (vendored) | `view3d.js`, model from the CAD parts |
+| Crown turret: aim / home confirmed on arrival, servo speeds and steps, visor interlock, tracking with IMU feed-forward, breakaway, camera light | WebAssembly | `firmware/common/turret_ctl` (`badges/turret_wasm.c`) |
+| Turret camera: live view, pictures for Jarvis (`camera_snap`), the detector (~6 a second, 120 ms late) | three.js | `view3d.js`, `app.js` |
+| The room it looks at: whiteboard, table with a mug and a book, plant, mannequin, two target stickers (one on a moving cart) | three.js | `scene.js` |
+| Helmet in 3D: visor turned by the receiver's servo travel, pinions geared, turret, badge screens in the bezels | three.js r128 (vendored) | `view3d.js`, model from the CAD parts |
 
-The page plays only network, radio, microphone and speaker; everything the badges decide comes
-from the firmware code. The page is its own device (`web-sim` on the admin page), with a key from
+The page plays only network, radio, microphone, speaker and the helmet mainboard's wiring (it
+hands Jarvis's turret commands, the head pose and the camera's detections to the turret
+controller); everything the badges and the turret decide comes from the firmware code. The page
+is one helmet to Jarvis: the left badge's caps plus `turret` and `camera` while the turret is on.
+The CAD frame is left-handed (wearer's right = +x); the view mirrors it so that the world and the
+camera's pictures are right-handed. The page is its own device (`web-sim` on the admin page), with a key from
 `/api/sim-key`; revoking it there locks the page out until it fetches a new one.
 
 ## Building

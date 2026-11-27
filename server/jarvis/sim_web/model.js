@@ -3,7 +3,8 @@
 // PARTS / CFG are read out of the HTML and stored in the same binary form.
 //
 // helmet_model.bin: "HLM1", u32 header length, JSON header
-//   {"cfg": {"pivot": [y, z], "open": deg}, "parts": [{name, label, color, moving, v: [offset, count], i: [offset, count]}]}
+//   {"cfg": {"pivot": [y, z], "open": deg, "ratio", "gear": [y, z], "C": [x, y, z], "hy"},
+//    "parts": [{name, label, color, moving, gear, tur ("yaw" | "pitch" | ""), v: [offset, count], i: [offset, count]}]}
 // padded to 4 bytes, then the float32 xyz positions and uint32 indices the header points into.
 // SPDX-License-Identifier: Apache-2.0
 
@@ -27,7 +28,7 @@ export function partsFromPreviewHtml(html) {
   return {
     cfg,
     parts: parts.map((p) => ({
-      name: p.name, label: p.label, color: p.color, moving: !!p.moving,
+      name: p.name, label: p.label, color: p.color, moving: !!p.moving, gear: !!p.gear, tur: p.tur || '',
       v: new Float32Array(b64bytes(p.v).buffer), i: new Uint32Array(b64bytes(p.i).buffer),
     })),
   };
@@ -41,7 +42,7 @@ export function encodeModel(model) {
     off += p.v.length * 4;
     const i = [off, p.i.length];
     off += p.i.length * 4;
-    head.parts.push({ name: p.name, label: p.label, color: p.color, moving: p.moving, v, i });
+    head.parts.push({ name: p.name, label: p.label, color: p.color, moving: p.moving, gear: !!p.gear, tur: p.tur || '', v, i });
   }
   const json = new TextEncoder().encode(JSON.stringify(head));
   const start = (8 + json.length + 3) & ~3;
@@ -70,7 +71,7 @@ export function decodeModel(buf) {
   return {
     cfg: head.cfg,
     parts: head.parts.map((p) => ({
-      name: p.name, label: p.label, color: p.color, moving: p.moving,
+      name: p.name, label: p.label, color: p.color, moving: p.moving, gear: !!p.gear, tur: p.tur || '',
       v: new Float32Array(buf, start + p.v[0], p.v[1]),
       i: new Uint32Array(buf, start + p.i[0], p.i[1]),
     })),
