@@ -12,6 +12,7 @@ import { clock } from './clock.js';
 import { installEval } from './eval.js';
 import { loadBadges, LINK, PHASE } from './badges.js';
 import { decodeModel, encodeModel, partsFromPreviewHtml } from './model.js';
+import { RealCamera } from './realcam.js';
 import { loadTurret } from './turret.js';
 import { CAM_H, CAM_HFOV, CAM_W, HelmetView } from './view3d.js';
 
@@ -75,6 +76,8 @@ async function simKey() {
   return r.json();
 }
 let turret = null;            // the crown turret (below); the badge's broadcasts reach it once it is up
+// A real camera can stand in for the turret's (an iPhone through Continuity Camera, a webcam).
+const realCam = new RealCamera($('tvideo'));
 const badges = await loadBadges(lb, rb, {
   log: (side, text) => log(`${side} ${text}`),
   wsUrl: (path) => wsBase + path,
@@ -112,9 +115,13 @@ turret = await loadTurret(tb, {
   },
   closed: () => { if (sim.turretNode === 'online') log('T turret offline'); sim.turretNode = 'offline'; },
   // The turret camera: the 3D view from its lens, as of now (pictures need the CAD model's turret).
-  cameraReady: () => view.loaded && view.hasTurret && !sim.cameraBroken,
+  cameraReady: () => !sim.cameraBroken && (realCam.live || (view.loaded && view.hasTurret)),
   camera: () => {
     if (sim.cameraBroken) return null;
+    if (realCam.live) {
+      log(`T camera: picture for Jarvis from ${realCam.label}`);
+      return { jpg: realCam.snapshot(CAM_W, CAM_H), w: CAM_W, h: CAM_H };
+    }
     frame(true);
     log('T camera: picture for Jarvis');
     return { jpg: view.snapshot(), w: CAM_W, h: CAM_H };
@@ -317,6 +324,50 @@ function setRoom(seed) {
   log(seed ? `room #${seed}: ${manifest.map((m) => `${m.color} ${m.kind}${m.text ? ` "${m.text}"` : ''} at ${m.yaw}°`).join(', ')}`
     : 'room: standard');
 }
+// ---------- the turret camera's source ----------
+async function fillCameras(ask) {
+  const sel = $('camSrc'), keep = realCam.deviceId;
+  const cams = await realCam.list(ask);
+  sel.replaceChildren(new Option('3D view (simulated)', ''), ...cams.map((c) => new Option(c.label, c.id)));
+  sel.value = realCam.live ? keep : '';
+  return cams;
+}
+async function useCamera(id) {
+  if (!id) {
+    realCam.forget();
+    sim.realCamera = null;
+    log('T camera: the 3D view (simulated)');
+  } else {
+    try {
+      sim.realCamera = await realCam.open(id);
+      log(`T camera: ${sim.realCamera} (a real camera stands in for the turret's; the simulated detector is off)`);
+    } catch (e) {
+      log(`T camera: cannot open it (${e.name || e})`);
+      sim.realCamera = null;
+    }
+  }
+  $('camSrc').value = realCam.live ? realCam.deviceId : '';
+}
+$('camFind').addEventListener('click', async () => {
+  try {
+    const cams = await fillCameras(true);
+    log(`T cameras: ${cams.map((c) => c.label).join(', ') || 'none'}`);
+    if (cams.length && !realCam.live) {
+      const phone = cams.find((c) => /iphone|continuity/i.test(c.label)) || cams[0];
+      await useCamera(phone.id);
+    }
+  } catch (e) {
+    log(`T cameras: access refused (${e.name || e})`);
+  }
+});
+$('camSrc').addEventListener('change', (e) => useCamera(e.target.value));
+realCam.reopen().then((label) => {
+  if (!label) return;
+  sim.realCamera = label;
+  log(`T camera: ${label} again`);
+  fillCameras(false).catch(() => {});
+});
+
 $('roomNew').addEventListener('click', () => setRoom(1 + Math.floor(Math.random() * 9999)));
 $('roomStd').addEventListener('click', () => setRoom(0));
 installEval({ view, turret, badges, sim, log });
@@ -417,6 +468,7 @@ const gauss = () => Math.sqrt(-2 * Math.log(rand() + 1e-12)) * Math.cos(2 * Math
 let nextDetect = 0, lastSeen = null;
 function detect(now) {
   const mode = turret.mode();
+  if (realCam.live) { lastBox = null; sim.trackErr = null; return; }   // no detector on real pictures
   if (mode !== 'tracking' && mode !== 'target lost') { lastBox = null; sim.trackErr = null; return; }
   const truth = view.bearing(view.room.where(view.room.targets[1]));   // where it really is now
   sim.trackErr = truth.inView ? Math.hypot(truth.yaw, truth.pitch) : null;
@@ -530,9 +582,11 @@ function frame(once = false, draw = true) {
   detect(now);
   if (!draw) return;
   const tc = $('tcam'), stage = $('stage');
-  const showInset = view.loaded && sim.turretAttached && view.hasTurret;
+  const real = realCam.live && sim.turretAttached;
+  const showInset = real || (view.loaded && sim.turretAttached && view.hasTurret);
   tc.classList.toggle('show', showInset);
-  view.render(showInset ? { x: tc.offsetLeft, y: tc.offsetTop, w: tc.offsetWidth, h: tc.offsetHeight } : null);
+  tc.classList.toggle('real', real);
+  view.render(showInset && !real ? { x: tc.offsetLeft, y: tc.offsetTop, w: tc.offsetWidth, h: tc.offsetHeight } : null);
   if (showInset) drawInset(light);
   if (now - lastPanel > 120) {
     const tm = turret.mode();

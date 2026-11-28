@@ -193,6 +193,23 @@ async def main():
         (SHOTS / "turret_camera.jpg").write_bytes(jpg)
         r = await hv.call("turret_home", {})
         check("turret_home", r.get("ok") and abs((r.get("result") or {}).get("yaw", 9)) < 0.1, r)
+        # a real camera in place of the turret's (an iPhone via Continuity Camera; here Chrome's fake one)
+        await page.click("#camFind")
+        await page.wait_for_function("window.__sim.realCamera", timeout=10000)
+        await asyncio.sleep(0.5)
+        r = await hv.call("camera_snap", {})
+        real = b64.b64decode((r.get("result") or {}).get("jpg", ""))
+        logtext = await page.evaluate("document.getElementById('log').textContent")
+        shown = await page.evaluate("document.getElementById('tcam').classList.contains('real')")
+        check("real camera: camera_snap is a 640x480 JPEG from it, and the inset shows it",
+              r.get("ok") and real[:2] == b"\xff\xd8" and r["result"].get("w") == 640 and real != jpg and shown
+              and "picture for Jarvis from" in logtext, (r.get("ok"), len(real), shown))
+        (SHOTS / "turret_camera_real.jpg").write_bytes(real)
+        await page.screenshot(path=str(SHOTS / "5_real_camera.png"))
+        await page.select_option("#camSrc", "")
+        await asyncio.sleep(0.3)
+        check("back to the 3D view", not await page.evaluate("window.__sim.realCamera")
+              and not await page.evaluate("document.getElementById('tcam').classList.contains('real')"))
         # tracking: the cart's target moves; the controller follows it
         await page.evaluate("document.getElementById('tTrack').click()")
         await asyncio.sleep(3)

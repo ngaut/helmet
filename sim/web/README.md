@@ -61,6 +61,11 @@ Realistic by default (Hardware: "Ideal sensors" turns it off):
   own steps (0.088° / 0.29°); the camera sees where the sensor head really points.
 - **Turret camera**: the fixed-focus OV5640 the Sense now ships with (assumed 55° x 42°, a usual
   4.1 mm lens; Seeed publishes none), VGA JPEG.
+- **A real camera instead** (Crown turret: Camera, Find): any camera Chrome can open, such as an
+  iPhone through macOS Continuity Camera. Jarvis's pictures (`camera_snap`) then come from it, cut
+  to 640 x 480 from the middle; the inset shows it live. The simulated detector is off then (it
+  only knows the 3D room), and the vision check refuses to run (it scores the 3D room). The choice
+  is remembered in this browser.
 - **Visor interlock**: the turret holds still while the left badge's visor status broadcast
   (ESP-NOW, `jv_visor_status.h`) says the visor may be moving: from the command until the
   receiver's servo pulse has arrived, so also while a blocked visor stalls.

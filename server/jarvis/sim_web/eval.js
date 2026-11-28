@@ -58,6 +58,7 @@ export function installEval({ view, turret, badges, sim, log }) {
   }
 
   async function run(seeds = [1, 2, 3]) {
+    if (sim.realCamera) throw new Error('the vision check scores the 3D room: switch the camera back to the 3D view');
     const results = [];
     for (const seed of seeds) {
       const manifest = view.room.random(seed);
