@@ -356,6 +356,12 @@ async def main():
         await page.evaluate("document.getElementById('fxBadgeWifi').click()")
         gone = await wait_for(lambda: node("left-badge") is None, 3)
         caps_gone = "visor" not in Helmet(ctx, node("turret")).caps
+        try:
+            await page.wait_for_function("window.__sim.detail === 'no Wi-Fi'", timeout=6000)
+            says = True
+        except Exception:
+            says = await page.evaluate("window.__sim.detail")
+        check("badge Wi-Fi down: the badge says no Wi-Fi (not that it cannot find Jarvis)", says is True, says)
         await page.evaluate("document.getElementById('fxBadgeWifi').click()")
         back = await wait_for(lambda: node("left-badge") is not None and "visor" in node("left-badge").caps, 25)
         check("badge Wi-Fi down: its node and the visor leave Jarvis; back up, the firmware reconnects by itself",
@@ -435,10 +441,32 @@ async def main():
         check("turret camera broken: the camera leaves the caps and a picture fails; fixed, it is back",
               no_cam and not r.get("ok") and cam, (no_cam, r, cam))
         ids = {node("left-badge").id, node("turret").id}
+        hist = ctx.setdefault("histories", {})
+        hist["sim/left-badge"] = [{"role": "user", "content": "remember me"}]
+        hist["main/left-badge"] = [{"role": "user", "content": "the real helmet"}]
         await page.evaluate("document.getElementById('fxDrop').click()")
         both = await wait_for(lambda: node("left-badge") and node("turret")
                               and not ({node("left-badge").id, node("turret").id} & ids), 20)
         check("Jarvis restarts (connections drop): both firmware nodes reconnect by themselves", both)
+        check("Jarvis restarts: the simulator's conversation is forgotten, the real helmet's is not",
+              not hist.get("sim/left-badge") and hist.get("main/left-badge"), sorted(hist))
+        hist.pop("main/left-badge", None)
+
+        # Space: a focused button keeps it; a window that loses focus lets go of the talk pad
+        held = "document.getElementById('talkBtn').classList.contains('held')"
+        await page.focus("#tHome")                  # (homes the turret on keyup: harmless)
+        await page.keyboard.down("Space")
+        on_button = await page.evaluate(held)
+        await page.keyboard.up("Space")
+        await page.evaluate("document.activeElement.blur()")
+        await page.keyboard.down("Space")
+        on_page = await page.evaluate(held)
+        await page.evaluate("dispatchEvent(new Event('blur'))")
+        after_blur = await page.evaluate(held)
+        await page.keyboard.up("Space")
+        check("Space: ignored on a focused button; held on the page; released when the window loses focus",
+              not on_button and on_page and not after_blur, (on_button, on_page, after_blur))
+        await asyncio.sleep(1.5)
 
         # revoke on the admin page's API: the page is locked out and says so
         dev = next(d["device"] for d in ctx["devices"].listing() if d["node"] == "web-sim")

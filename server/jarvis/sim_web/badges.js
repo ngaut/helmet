@@ -36,8 +36,9 @@ export async function instantiate(bytes, sim) {
 // export it was called from returns, the task is parked; when the promise settles, the task is
 // rewound into the same import, which this time returns the promise's value.
 export class Task {
-  constructor(areaExport) {
+  constructor(areaExport, onFail) {
     this.areaExport = areaExport;
+    this.onFail = onFail;     // (error): the firmware task trapped (an abort, a bad pointer)
     this.x = null;
     this.pending = null;
     this.value = 0;
@@ -70,8 +71,12 @@ export class Task {
     try {
       x[entry]();
     } catch (e) {
+      // After the first resume this runs inside a promise, where a throw would only be an
+      // unhandled rejection: say so instead, once, and leave the task stopped.
       this.failed = e;
-      throw e;
+      console.error(`${entry} stopped:`, e);
+      this.onFail?.(e);
+      return;
     }
     if (x.asyncify_get_state() !== 1) return;     // returned for good (jv_client_run never does)
     x.asyncify_stop_unwind();
@@ -83,9 +88,21 @@ export class Task {
   }
 }
 
+// xorshift32 in [0, 1): the page's own random numbers for injected faults, seeded like the C side.
+export function jsRandom(seed) {
+  let s = (seed >>> 0) || 1;
+  return () => {
+    s ^= s << 13; s >>>= 0;
+    s ^= s >>> 17;
+    s ^= s << 5; s >>>= 0;
+    return s / 4294967296;
+  };
+}
+
 // The left badge's WebSockets: a handle per jv_ws_connect, frames queued for jv_ws_poll.
 export class Sockets {
-  constructor(url, tap, onClose) {
+  constructor(url, tap, onClose, rand = Math.random) {
+    this.rand = rand;         // jitter: seeded under the virtual clock, so its runs repeat
     this.url = url;
     this.tap = tap;
     this.onClose = onClose;
@@ -98,7 +115,7 @@ export class Sockets {
   // Deliver after the injected latency, in order.
   later(s, fn) {
     if (!this.latency) { fn(); return; }
-    const at = Math.max(performance.now() + this.latency * (0.5 + Math.random()), s.last || 0);
+    const at = Math.max(performance.now() + this.latency * (0.5 + this.rand()), s.last || 0);
     s.last = at;
     clock.after(at - performance.now(), fn);
   }
@@ -122,7 +139,9 @@ export class Sockets {
       else s.q.push({ op: 2, b: new Uint8Array(ev.data) });
       wake();
     });
-    s.ws.onclose = () => { s.closed = true; wake(); this.onClose?.(); };
+    // Behind the messages still in flight (with latency injected): the last word before a close,
+    // such as error "replaced", must reach the firmware before the close does.
+    s.ws.onclose = () => this.later(s, () => { s.closed = true; wake(); this.onClose?.(); });
     this.map.set(h, s);
     return h;
   }
@@ -148,7 +167,17 @@ export class Sockets {
 // the discovery answer, the clock, the device key in place of NVS, and the log.
 // x: () => the module's exports; side: the log prefix.
 export function netImports(x, task, socks, hooks, side) {
-  let saved = null;            // a key this node got by pairing with a code (jv_key_save)
+  // A key this node got by pairing with a code (jv_key_save), kept like the device's NVS: in this
+  // browser, per node (not under the virtual clock, whose runs start from nothing).
+  const store = `helmet-sim.paired-key.${side}`;
+  const nvs = {
+    get() { if (globalThis.__virtual) return null; try { return localStorage.getItem(store); } catch { return null; } },
+    set(v) {
+      if (globalThis.__virtual) return;
+      try { if (v) localStorage.setItem(store, v); else localStorage.removeItem(store); } catch { /* storage off */ }
+    },
+  };
+  let saved = nvs.get();
   const str = (p) => cstr(x().memory, p);
   return {
     log: (p) => hooks.log?.(side, str(p)),
@@ -164,9 +193,10 @@ export function netImports(x, task, socks, hooks, side) {
       v[b.length] = 0;
       return 1;
     }),
-    key_save: (p) => { saved = str(p); return 1; },
-    key_erase: () => { saved = null; },
-    jarvis_port: () => hooks.port(),
+    key_save: (p) => { saved = str(p); nvs.set(saved); return 1; },
+    key_erase: () => { saved = null; nvs.set(null); },
+    jarvis_port: () => (socks.offline ? 0 : hooks.port()),     // no Wi-Fi: discovery hears nothing
+    net_up: () => (socks.offline ? 0 : 1),
     ws_open: (host, port, path) => socks.open(str(path)),
     ws_wait_open: task.wrap((h, ms) => Promise.resolve(socks.wait(h, ms >>> 0, (s) => s.open || s.closed)).then(() => {
       const s = socks.map.get(h);
@@ -253,9 +283,10 @@ export async function loadBadges(leftBytes, rightBytes, hooks, now) {
     log: (p) => hooks.log?.('R', right.str(p)),
   });
   right = new Badge(rx, 'right');
-  const task = new Task('left_async_area');
+  const task = new Task('left_async_area', (e) => hooks.failed?.('L', e));
   let radioLoss = 0;
-  const socks = new Sockets(hooks.wsUrl, hooks.tap);
+  const rand = jsRandom(seed());
+  const socks = new Sockets(hooks.wsUrl, hooks.tap, undefined, rand);
   const lx = await instantiate(leftBytes, {
     ...netImports(() => lx, task, socks, hooks, 'L'),
     audio_out: (ptr, n) => hooks.audio?.(new Int16Array(lx.memory.buffer, ptr, n).slice()),
@@ -263,7 +294,7 @@ export async function loadBadges(leftBytes, rightBytes, hooks, now) {
     speaker_level: () => hooks.speaker?.() ?? -1,
     light_tx: (ptr, len, ch) => {
       const frame = new Uint8Array(lx.memory.buffer, ptr, len).slice();
-      const heard = right.x.right_channel() === ch && Math.random() * 100 >= radioLoss;
+      const heard = right.x.right_channel() === ch && rand() * 100 >= radioLoss;
       hooks.radio?.({ kind: 'light', channel: ch, heard, frame });
       if (heard) {
         right.putBytes(0, frame);

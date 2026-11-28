@@ -75,6 +75,16 @@ async function simKey() {
   if (!r.ok) throw new Error(`sim key: ${r.status}`);
   return r.json();
 }
+// A firmware task that trapped (an abort, a bad pointer) stops for good: say so on the page.
+sim.stopped = [];
+function firmwareStopped(side, e) {
+  const name = { L: 'left badge', T: 'turret' }[side] || side;
+  sim.stopped.push({ side, error: String(e?.message || e) });
+  log(`${side} FIRMWARE STOPPED: ${e?.message || e}`);
+  const w = $('fwStopped');
+  w.textContent = `The ${name}'s firmware stopped (${e?.message || e}). Reload the page to start it again.`;
+  w.hidden = false;
+}
 let turret = null;            // the crown turret (below); the badge's broadcasts reach it once it is up
 // A real camera can stand in for the turret's (an iPhone through Continuity Camera, a webcam).
 const realCam = new RealCamera($('tvideo'));
@@ -83,6 +93,7 @@ const badges = await loadBadges(lb, rb, {
   wsUrl: (path) => wsBase + path,
   port: () => +location.port || (location.protocol === 'https:' ? 443 : 80),
   getKey: async () => { const k = await simKey(); return `${k.device}:${k.key}`; },
+  failed: (side, e) => firmwareStopped(side, e),
   audio: (pcm) => audio.play(pcm),
   flush: () => audio.flush(),
   speaker: () => (audio.playing() ? audio.speakerLevel() : -1),
@@ -105,6 +116,7 @@ turret = await loadTurret(tb, {
   wsUrl: (path) => wsBase + path,
   port: () => +location.port || (location.protocol === 'https:' ? 443 : 80),
   getKey: async () => { const k = await simKey(); return `${k.device}:${k.key}`; },
+  failed: (side, e) => firmwareStopped(side, e),
   tap: (text) => { try { onTurretMessage(JSON.parse(text)); } catch { /* not JSON */ } },
   tapOut: (text) => {
     let m;
@@ -245,7 +257,8 @@ $('talkBtn').addEventListener('pointerup', () => padDown(false));
 $('talkBtn').addEventListener('pointercancel', () => padDown(false));
 let spaceHeld = false;
 addEventListener('keydown', (e) => {
-  if (e.code !== 'Space' || e.repeat || e.target.tagName === 'INPUT') return;
+  // Space on a focused control is that control's own (a button clicks, a select opens).
+  if (e.code !== 'Space' || e.repeat || e.target.closest?.('input, textarea, select, button, [contenteditable]')) return;
   e.preventDefault();
   spaceHeld = true;
   micOn();
@@ -256,6 +269,10 @@ addEventListener('keyup', (e) => {
   spaceHeld = false;
   padDown(false);
 });
+// A keyup that goes to another window (Cmd-Tab with Space held) never arrives: let go here.
+const releaseSpace = () => { if (spaceHeld) { spaceHeld = false; padDown(false); } };
+addEventListener('blur', releaseSpace);
+document.addEventListener('visibilitychange', () => { if (document.hidden) releaseSpace(); });
 
 // Touch on the badge screens: canvas pixels -> the panel's 360 x 360.
 for (const [id, badge] of [['left', badges.left], ['right', badges.right]]) {
@@ -401,10 +418,19 @@ $('fxCamera').addEventListener('change', (e) => {
   sim.cameraBroken = e.target.checked;
   fault(e.target.checked ? 'turret camera broken' : 'turret camera fixed');
 });
-$('fxDrop').addEventListener('click', () => {
-  badges.sockets.closeAll();
-  turret.sockets.closeAll();
-  fault('Jarvis restarted: every connection dropped');
+// Jarvis itself drops the simulator's connections and forgets its conversation (the real helmet's
+// are untouched); the nodes find it again as they would after a real restart.
+$('fxDrop').addEventListener('click', async () => {
+  try {
+    const r = await fetch('/api/sim-restart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || r.status);
+    fault(`Jarvis restarted: ${j.closed} connection(s) dropped, conversation forgotten`);
+  } catch (e) {
+    badges.sockets.closeAll();               // an older Jarvis without the endpoint: drop them here
+    turret.sockets.closeAll();
+    fault(`Jarvis restart (page only: ${e.message || e}): every connection dropped`);
+  }
 });
 
 // ---------- the helmet model ----------

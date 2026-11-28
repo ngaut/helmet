@@ -9,6 +9,7 @@
 uint32_t sim_now;
 int64_t preview_now_us;
 static uint32_t s_seed = 0x9e3779b9u;
+static uint32_t s_loss_seed = 0x85ebca6bu;
 
 void sim_set_now(uint32_t now_ms)
 {
@@ -19,6 +20,7 @@ void sim_set_now(uint32_t now_ms)
 __attribute__((export_name("sim_seed"))) void sim_seed(uint32_t seed)
 {
     s_seed = seed ? seed : 1;
+    s_loss_seed = (seed ^ 0x85ebca6bu) ? (seed ^ 0x85ebca6bu) : 1;
 }
 
 uint32_t sim_random(void)
@@ -27,6 +29,15 @@ uint32_t sim_random(void)
     s_seed ^= s_seed >> 17;
     s_seed ^= s_seed << 5;
     return s_seed;
+}
+
+uint32_t sim_random_loss(void)
+{
+    s_loss_seed ^= s_loss_seed << 13;   /* the same xorshift32, its own state: injected radio
+                                           losses never move the firmware's own random numbers */
+    s_loss_seed ^= s_loss_seed >> 17;
+    s_loss_seed ^= s_loss_seed << 5;
+    return s_loss_seed;
 }
 
 void sim_vlog(const char *fmt, va_list ap)

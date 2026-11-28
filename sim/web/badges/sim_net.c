@@ -39,7 +39,7 @@ ssize_t sendto(int fd, const void *buf, size_t len, int flags, const struct sock
 {
     (void)flags; (void)to; (void)tolen;
     if (fd != FAKE_FD) return -1;
-    if (len && strstr((const char *)buf, "\"discover\"")) {
+    if (len && strstr((const char *)buf, "\"discover\"") && js_jarvis_port() > 0) {   /* 0: no network */
         reply_len = snprintf(reply, sizeof reply, "{\"v\":1,\"type\":\"here\",\"port\":%d}", js_jarvis_port());
     }
     return (ssize_t)len;

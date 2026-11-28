@@ -7,6 +7,7 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -24,6 +25,12 @@ uint32_t jv_now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 void jv_sleep_ms(uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms) ? pdMS_TO_TICKS(ms) : 1); }
 
 uint32_t jv_random(void) { return esp_random(); }
+
+bool jv_net_up(void)
+{
+    wifi_ap_record_t ap;
+    return esp_wifi_sta_get_ap_info(&ap) == ESP_OK;         /* joined an access point */
+}
 
 void jv_log(const char *fmt, ...)
 {

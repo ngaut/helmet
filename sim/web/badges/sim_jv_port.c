@@ -17,6 +17,7 @@ SIM_IMPORT(sleep_ms) void js_sleep_ms(uint32_t ms);              /* async */
 SIM_IMPORT(key_load) int js_key_load(char *buf, size_t size);   /* async: /api/sim-key */
 SIM_IMPORT(key_save) int js_key_save(const char *key);
 SIM_IMPORT(key_erase) void js_key_erase(void);
+SIM_IMPORT(net_up) int js_net_up(void);                          /* this node's Wi-Fi (faults panel) */
 
 uint32_t sim_jv_latest;       /* the latest time the firmware's code has read (see left_badge.c) */
 
@@ -41,6 +42,7 @@ static struct jv_mutex s_mutex;
 jv_mutex_t *jv_mutex_new(void) { return &s_mutex; }
 void jv_lock(jv_mutex_t *m) { (void)m; }
 void jv_unlock(jv_mutex_t *m) { (void)m; }
+bool jv_net_up(void) { return js_net_up() != 0; }
 bool jv_key_load(char *buf, size_t size) { return js_key_load(buf, size) != 0; }
 bool jv_key_save(const char *key) { return js_key_save(key) != 0; }
 void jv_key_erase(void) { js_key_erase(); }

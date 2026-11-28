@@ -30,6 +30,10 @@ bool jv_key_load(char *buf, size_t size);
 bool jv_key_save(const char *key);
 void jv_key_erase(void);
 
+/* The network is up (Wi-Fi joined, an address), so a failed discovery means no Jarvis rather
+   than no Wi-Fi. */
+bool jv_net_up(void);
+
 /* Large buffers (PSRAM on the badge). */
 void *jv_alloc_big(size_t size);
 

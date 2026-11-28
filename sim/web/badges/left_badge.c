@@ -142,7 +142,7 @@ static void read_pointer(lv_indev_drv_t *d, lv_indev_data_t *data)
 
 static int radio_loss;                          /* a fault: % of ESP-NOW packets lost, each way */
 
-static bool lost(void) { return radio_loss > 0 && (int)(sim_random() % 100) < radio_loss; }
+static bool lost(void) { return radio_loss > 0 && (int)(sim_random_loss() % 100) < radio_loss; }
 
 static void send_servo(const jv_servo_msg_t *m, void *user)
 {

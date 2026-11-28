@@ -6,7 +6,7 @@
 // magnetic mount's pogo pins: taken off the helmet it is off; put back, it boots afresh).
 // SPDX-License-Identifier: Apache-2.0
 
-import { cstr, instantiate, netImports, Sockets, Task } from './badges.js';
+import { cstr, instantiate, jsRandom, netImports, Sockets, Task } from './badges.js';
 
 const MODES = ['idle', 'moving', 'tracking', 'target lost'];
 
@@ -28,12 +28,13 @@ function nvsWrite(b) {
 }
 
 export async function loadTurret(bytes, hooks, now) {
-  const socks = new Sockets(hooks.wsUrl, hooks.tap, hooks.closed);   // its Wi-Fi, kept across boots
+  const socks = new Sockets(hooks.wsUrl, hooks.tap, hooks.closed,     // its Wi-Fi, kept across boots
+    globalThis.__virtual ? jsRandom(0x7e57) : Math.random);
   let x = null, task = null, ideal = false, boots = 0;
   let nvs = nvsRead();
 
   async function boot(t) {
-    const tk = new Task('tn_async_area');
+    const tk = new Task('tn_async_area', (e) => hooks.failed?.('T', e));
     const inst = await instantiate(bytes, {
       ...netImports(() => inst, tk, socks, hooks, 'T'),
       camera_jpeg: (buf, cap, wp, hp) => {

@@ -48,6 +48,8 @@ void jv_unlock(jv_mutex_t *m) { pthread_mutex_unlock(&m->m); }
 
 static const char *key_path(void) { const char *p = getenv("JV_KEY_FILE"); return p ? p : "/tmp/jv_key"; }
 
+bool jv_net_up(void) { return true; }
+
 bool jv_key_load(char *buf, size_t size)
 {
     FILE *f = fopen(key_path(), "r");

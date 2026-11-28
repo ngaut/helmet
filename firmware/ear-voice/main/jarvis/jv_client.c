@@ -726,8 +726,13 @@ static void step(jv_client_t *c)
         c->device[0] = c->key[0] = 0;
     }
     if (!c->device[0]) load_key(c);
-    report(c, JV_FINDING, NULL);
     uint32_t wait = 0;
+    if (!jv_net_up()) {                             /* say what is wrong: not Jarvis, the Wi-Fi */
+        report(c, JV_OFFLINE, "no Wi-Fi");
+        nap(c, 2000);
+        return;
+    }
+    report(c, JV_FINDING, NULL);
     if (!discover(c)) {
         report(c, JV_OFFLINE, "Jarvis not found on this network");
     } else if (!c->device[0]) {

@@ -22,4 +22,6 @@ void sim_vlog(const char *fmt, va_list ap);
 
 void sim_set_now(uint32_t now_ms);
 uint32_t sim_random(void);
+/* A separate stream for the faults panel's radio losses (seeded with sim_seed too). */
+uint32_t sim_random_loss(void);
 char *sim_scratch(int i);   /* 4 x 512 bytes the page writes strings and packets into */

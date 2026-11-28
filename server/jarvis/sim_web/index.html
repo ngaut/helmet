@@ -115,6 +115,7 @@
     max-width: 460px; display: flex; flex-direction: column; gap: 14px; }
   .takenover b { font-size: 16px; }
   .takenover p { margin: 0; color: var(--dim); }
+  .fwstopped { margin: 0; padding: 9px 22px; background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--text, #e8eef3); border-bottom: 1px solid var(--bad); font-size: 13px; }
   kbd { font-family: var(--mono); font-size: 11px; padding: 1px 5px; border: 1px solid #34404c; border-radius: 4px; color: var(--dim); }
 </style>
 </head>
@@ -124,6 +125,7 @@
   <span class="sub">Badge firmware, Jarvis client included, compiled to WebAssembly · live Jarvis on this Mac</span>
   <span class="link"><span class="dot" id="linkDot"></span><span id="linkText">starting…</span></span>
 </header>
+<p class="fwstopped" id="fwStopped" role="alert" hidden></p>
 
 <main>
   <div class="badge">
