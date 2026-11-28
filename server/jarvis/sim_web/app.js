@@ -320,6 +320,7 @@ function setRoom(seed) {
 $('roomNew').addEventListener('click', () => setRoom(1 + Math.floor(Math.random() * 9999)));
 $('roomStd').addEventListener('click', () => setRoom(0));
 installEval({ view, turret, badges, sim, log });
+window.__probeTurret = turret;        // for tests: the turret's calibration store
 
 // ---------- faults ----------
 const fault = (what) => log(`! fault: ${what}`);

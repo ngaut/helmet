@@ -12,6 +12,9 @@
 #include "motion_fusion.h"
 
 #define JPEG_MAX (160 * 1024)
+#define TURN_TRIES 3                /* alignment turns per boot, then not again until the next */
+#define TURN_UPRIGHT_DEG 30.0f      /* only with the helmet this close to upright: lying on its side
+                                       or upside down, the turret may be against the table */
 #define HISTORY 64                  /* 10 ms ticks: 640 ms, longer than the detector's latency */
 #define D2R 0.017453292519943295f
 #define R2D 57.29577951308232f
@@ -36,6 +39,8 @@ struct turret_node {
     /* the IMU's calibration and the alignment turn (legs of 120 deg, by hand: tag 0) */
     turret_imu_t imu;
     int leg;                       /* 0: not turning; 1..3: the leg under way */
+    unsigned turns;                /* alignment turns started this boot (at most TURN_TRIES) */
+    float up[3];                   /* the accelerometer, stage frame (g): which way is up */
     float leg_from;                /* yaw where the turn started (it ends there) */
     unsigned windows_seen;
 };
@@ -253,7 +258,10 @@ static void turn_step(turret_node_t *m, uint32_t now, const turret_event_t *ev, 
     }
     if (m->leg || m->imu.cal.has_axis || !m->imu.learned || m->imu.windows == m->windows_seen) return;
     m->windows_seen = m->imu.windows;
-    if (m->turret.mode != TURRET_IDLE || visor_hold) return;
+    if (m->turret.mode != TURRET_IDLE || visor_hold || m->turns >= TURN_TRIES) return;
+    float un = sqrtf(m->up[0] * m->up[0] + m->up[1] * m->up[1] + m->up[2] * m->up[2]);
+    if (un < 0.5f || m->up[2] / un < cosf(TURN_UPRIGHT_DEG * D2R)) return;     /* not upright: wait */
+    m->turns++;
     float yaw, pitch;
     turret_pose(&m->turret, &yaw, &pitch);
     m->leg_from = yaw;
@@ -280,6 +288,7 @@ void turret_node_tick(turret_node_t *m, uint32_t now, const float raw_g[3], cons
     /* The stage's readings: bias out, the board's tilt turned out (turret_imu.h). */
     float gyro[3], accel[3];
     bool still = turret_imu_sample(&m->imu, raw_g, raw_a, servo_yaw, servos_still, dt, gyro, accel);
+    memcpy(m->up, accel, sizeof m->up);
     /* The stage's attitude; the stage is the head turned right by the yaw servo, so the head is
        the stage turned back: q_head = q_stage * Rz(+yaw) (a right turn is a negative z rotation). */
     motion_fusion_update(&m->fusion, gyro, accel, dt, still);

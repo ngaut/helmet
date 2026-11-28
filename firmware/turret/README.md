@@ -42,7 +42,10 @@ exists is the portable core, which runs in the web simulator.
     head is rarely still for a second, so it is usually learned when the helmet is put down; until
     then the saved bias is used.
   - board tilt: once per board, after a still second while idle, the turret turns once round its
-    yaw axis (3 x 120 deg, ~2 s); the gyro's direction is the yaw axis in the board's frame.
+    yaw axis (3 x 120 deg, ~2 s); the gyro's direction is the yaw axis in the board's frame. Only
+    with the helmet within 30 deg of upright (lying on its side or upside down, the turret may be
+    against the table), at most 3 tries a boot. Neither the bias nor the turn needs the helmet
+    level: a still helmet turns at zero, however it lies.
     Samples count only while the gyro's rate matches the yaw encoder's (the head kept still);
     any command stops the turn and it is tried again later. The board's twist about that axis is
     taken as built.

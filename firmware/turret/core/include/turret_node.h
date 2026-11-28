@@ -13,8 +13,10 @@
  *     measures the head's motion plus the turret's own yaw; the yaw servo's position is taken out
  *     (head = stage turned back by the servo's yaw). The turret calibrates it itself
  *     (turret_imu.h): the gyro bias in every still second, and once per board the board's tilt,
- *     by turning once round its yaw axis right after a still second while it is idle (any
- *     command stops the turn; it is tried again at the next still second).
+ *     by turning once round its yaw axis right after a still second while it is idle and the
+ *     helmet stands within 30 deg of upright (lying on its side or upside down, the turret may be
+ *     against the table). Any command stops the turn; it is tried again at the next still second,
+ *     at most 3 times a boot.
  *   - Visor interlock: the left badge's visor status broadcast (ESP-NOW on the same Wi-Fi channel,
  *     jv_visor_status.h). While the visor may be moving, the servos hold still (current limit).
  *   - Detector: the camera's detections, matched with the head angles and servo positions of the
