@@ -15,7 +15,7 @@ DEFAULTS = {
     },
     "llm": {
         "url": "http://127.0.0.1:8000/v1",
-        "model": "unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M",
+        "model": "nokeepai/Inkling-2-Mini-Prime-GGUF:Q4_K_M",
         "api_key": "",
         "temperature": 0.6,
         "max_tokens": 16384,        # includes reasoning tokens

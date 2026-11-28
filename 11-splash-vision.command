@@ -3,13 +3,14 @@
 # tower and downloads the 0.64 GB projector at the next start. This script asks before each step:
 #   1. (optional) remove the half-downloaded Qwen3.5-9B vision model and its venv from earlier today
 #   2. stop the running Splash (like Ctrl+C), brew upgrade splash to 1.7.3, start it again with
-#      the same model and port as before:  splash serve --model unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M
+#      the same model ([llm] model in config.toml) and port as before
 # Splash then keeps running in this window (log: logs/splash.log), started as 15-splash-fast.command
 # starts it. Close the window to stop it.
 cd "$(dirname "$0")"
 export PATH="$HOME/.local/bin:$HOME/.homebrew/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 mkdir -p logs
-MODEL="unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M"
+MODEL=$(sed -n '/^\[llm\]/,/^\[/s/^model *= *"\([^"]*\)".*/\1/p' config.toml 2>/dev/null | head -1)
+MODEL="${MODEL:-nokeepai/Inkling-2-Mini-Prime-GGUF:Q4_K_M}"
 ask() { read -r -p "$1 [y/N] " a; [[ "$a" == "y" || "$a" == "Y" ]]; }
 
 echo "Splash now: $(splash --version 2>&1)"

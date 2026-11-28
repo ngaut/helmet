@@ -8,12 +8,16 @@
 #       Splash normally frees the model's memory after 10 minutes without a request, and the next
 #       request waits about 1 s (longer if macOS dropped the files from memory) while it loads them
 #       again. Off keeps the model loaded; the Mac has 128 GB.
-# Same model, port and version as now; no download. Inkling is unavailable for about a minute.
+# The model is [llm] model in config.toml (since 2026-11-28 Inkling-2-Mini-Prime: the original model
+# plus a small LoRA against thinking loops; logs/llm_ab_run*.log). A model not yet downloaded is
+# downloaded first. Inkling is unavailable for about a minute (longer while downloading).
 # Splash then keeps running in this window (log: logs/splash.log). Close the window to stop it.
 cd "$(dirname "$0")"
 export PATH="$HOME/.local/bin:$HOME/.homebrew/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 mkdir -p logs
-MODEL="unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M"
+MODEL=$(sed -n '/^\[llm\]/,/^\[/s/^model *= *"\([^"]*\)".*/\1/p' config.toml 2>/dev/null | head -1)
+MODEL="${MODEL:-nokeepai/Inkling-2-Mini-Prime-GGUF:Q4_K_M}"
+echo "Model: $MODEL"
 TEMPLATE="$PWD/server/jarvis/templates/inkling2_jarvis.jinja"
 [ -f "$TEMPLATE" ] || { echo "missing $TEMPLATE"; exit 1; }
 
