@@ -68,7 +68,7 @@ MO="$FW/ear-motion/main"
 turret() {  # firmware/turret/core + turret_ctl + the IMU fusion + the firmware's Jarvis client
   $CC -target wasm32-wasi -mexec-model=reactor -O2 -Wall -Wextra -Wno-unused-parameter -Wl,-z,stack-size=1048576 \
     -I"$HERE" -I"$HERE/stub_left" -I"$VJ" -I"$TN/include" -I"$TC/include" -I"$MO" -I"$CJSON" \
-    "$TN/turret_node.c" "$TC/turret_ctl.c" "$MO/motion_fusion.c" "$VJ/jv_visor_status.c" "$WORK/jv_client.o" \
+    "$TN/turret_node.c" "$TN/turret_imu.c" "$TC/turret_ctl.c" "$MO/motion_fusion.c" "$VJ/jv_visor_status.c" "$WORK/jv_client.o" \
     "$VJ/jv_crypto.c" "$HERE/sim_jv_port.c" "$HERE/sim_ws.c" "$HERE/sim_net.c" "$HERE/sim_port.c" \
     "$HERE/turret_wasm.c" "$CJSON/cJSON.c" -o "$WORK/turret.wasm"
   asyncify "$WORK/turret.wasm" "$OUT/turret.wasm" tn_net_start

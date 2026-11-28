@@ -51,8 +51,10 @@ one (the turret fetches its new key by itself).
 Realistic by default (Hardware: "Ideal sensors" turns it off):
 - **Right badge IMU** (QMI8658 as sugarat_imu delivers it): gyro noise 0.09 °/s and accel noise
   1 mg RMS, and what is left of the gyro bias after it was learned (up to 0.15 °/s, wandering).
-- **Turret IMU** (6-axis, on the stage next to the XIAO): the same noise and bias, plus the yaw's
-  lever arm (15 mm off the axis). It turns with the stage, so the turret's firmware fuses it and
+- **Turret IMU** (6-axis, on the stage next to the XIAO): the same noise, a raw gyro bias of up to
+  2.2 deg/s that wanders, the board tilted 2.5 deg on the stage, and the yaw's lever arm (15 mm off
+  the axis). The turret's firmware calibrates bias and tilt itself (it turns once round after its
+  first still second; kept in localStorage like NVS). It turns with the stage, so the turret's firmware fuses it and
   turns the result back by the yaw servo's read-back position to get the head's angles for its
   feed-forward; its noise and drift reach the turret.
 - **Turret servos** follow the controller's setpoint with a ~35 ms lag and are read back in their

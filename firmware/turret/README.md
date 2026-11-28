@@ -33,6 +33,20 @@ exists is the portable core, which runs in the web simulator.
   discovery, handshake, acks, state, reconnects).
 - **Motion**: `common/turret_ctl`.
 - **Head**: `ear-motion/main/motion_fusion.c` on the stage IMU, turned back by the yaw servo.
+- **IMU calibration** (`turret_imu.h`, host tests in `core/tests/run.sh`). The IMU has no
+  magnetometer and needs none (the mount's N52 magnets and the servo motors are centimetres away;
+  tracking only uses relative angles). The turret calibrates it itself:
+  - gyro bias (a cheap part is off 1-3 deg/s): every still second (servos holding, gyro and
+    accelerometer steady) gives it; the first of a boot sets it, later ones follow it slowly
+    (temperature); a still second far off the bias is taken for a slow turn and ignored. A worn
+    head is rarely still for a second, so it is usually learned when the helmet is put down; until
+    then the saved bias is used.
+  - board tilt: once per board, after a still second while idle, the turret turns once round its
+    yaw axis (3 x 120 deg, ~2 s); the gyro's direction is the yaw axis in the board's frame.
+    Samples count only while the gyro's rate matches the yaw encoder's (the head kept still);
+    any command stops the turn and it is tried again later. The board's twist about that axis is
+    taken as built.
+  - both are saved through `cal_load` / `cal_save` (NVS); a saved alignment is not redone.
 - **Interlock**: `jv_visor_status.c` (listener).
 - **Detections** are matched with the head angles and servo positions of the moment the picture
   was taken (the last 640 ms are kept).
@@ -56,5 +70,10 @@ glue simulates the stage IMU from the head's true pose and the yaw servo (noise,
 the servos' lag and read-back steps, and the camera (the 3D view from the lens; the OV5640 the
 Sense now ships with). Taking the turret off cuts its power; putting it back boots it afresh.
 
-Open questions for the hardware: the IMU part and its I2C pins next to the Sense board; the
-OV5640's real field of view (assumed 55° x 42°).
+In the simulator the board sits 2.5 deg tilted with a gyro bias of up to 2.2 deg/s that wanders;
+the firmware gets the bias within 0.1 deg/s and the tilt within 0.3 deg. The calibration is kept
+in the browser (localStorage) like NVS.
+
+Open questions for the hardware: the IMU part, its I2C pins next to the Sense board and how its
+board is oriented in the bay (the core assumes its axes are the stage's, give or take the tilt);
+the OV5640's real field of view (assumed 55° x 42°).

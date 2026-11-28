@@ -562,6 +562,11 @@ function frame(once = false, draw = true) {
     const th = turret.head();
     $('tHead').textContent = th ? `${th.yaw.toFixed(1)}° / ${th.pitch.toFixed(1)}°` : '—';
     sim.turretHead = th;
+    const ti = turret.imu();
+    sim.turretImu = ti;
+    $('tImu').textContent = !ti ? '—' : ti.turning ? 'turning once to align…'
+      : { raw: 'learning the gyro bias (hold still)', bias: 'bias learned; aligns at the next still moment',
+        aligned: 'calibrated' }[ti.state];
     sim.visorHold = turret.visorHold();
     if (fu.gestures !== gestureCount) {
       gestureCount = fu.gestures;

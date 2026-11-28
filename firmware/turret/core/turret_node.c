@@ -33,7 +33,14 @@ struct turret_node {
     unsigned nhist;
     /* the visor interlock */
     jv_visor_status_rx_t visor;
+    /* the IMU's calibration and the alignment turn (legs of 120 deg, by hand: tag 0) */
+    turret_imu_t imu;
+    int leg;                       /* 0: not turning; 1..3: the leg under way */
+    float leg_from;                /* yaw where the turn started (it ends there) */
+    unsigned windows_seen;
 };
+
+static void stop_turn(turret_node_t *m);
 
 static void finish(turret_node_t *m, const turret_event_t *ev)
 {
@@ -136,6 +143,7 @@ static bool on_command(uint32_t tag, const char *name, const char *args_json, vo
     turret_event_t replaced;
     const char *err = NULL;
     jv_lock(m->mu);
+    stop_turn(m);
     bool ok = turret_aim(&m->turret, tag, yaw, pitch, m->now, &replaced, &err);
     finish(m, &replaced);
     report(m);
@@ -156,6 +164,9 @@ turret_node_t *turret_node_new(const turret_node_config_t *config, uint32_t now)
     turret_attach(&m->turret, true, now, &ev);      /* powered = plugged in */
     motion_fusion_init(&m->fusion);
     jv_visor_status_rx_init(&m->visor);
+    turret_imu_cal_t saved;
+    bool have = config->cal_load && config->cal_load(&saved, config->user);
+    turret_imu_init(&m->imu, have ? &saved : NULL);
     jv_config_t c = {
         .node = "turret", .fw = config->fw ? config->fw : "turret-0.1", .caps_json = "[]",
         .discovery_addr = config->discovery_addr ? config->discovery_addr : "255.255.255.255",
@@ -197,16 +208,80 @@ static void head_angles(const float q[4], float *pitch, float *roll, float *yaw)
     *yaw = -atan2f(-r01, r11) * R2D;
 }
 
-void turret_node_tick(turret_node_t *m, uint32_t now, const float gyro[3], const float accel[3], float servo_yaw,
+/* Any command, by hand or from Jarvis, stops the alignment turn (it is tried again later). Lock held. */
+static void stop_turn(turret_node_t *m)
+{
+    if (!m->leg) return;
+    turret_imu_spin_abort(&m->imu);
+    m->leg = 0;
+    jv_log("turret: IMU alignment turn stopped by a command; again at the next still moment");
+}
+
+static float wrap180(float a)
+{
+    while (a > 180) a -= 360;
+    while (a < -180) a += 360;
+    return a;
+}
+
+/* The alignment turn, after a still second while idle: three legs of +120 deg back to the start. */
+static void turn_step(turret_node_t *m, uint32_t now, const turret_event_t *ev, bool visor_hold)
+{
+    if (m->leg && ev->result != TURRET_NONE && ev->tag == 0) {
+        if (ev->result == TURRET_FAILED) {
+            stop_turn(m);
+            return;
+        }
+        if (m->leg < 3) {
+            m->leg++;
+            float pitch, yaw;
+            turret_pose(&m->turret, &yaw, &pitch);
+            turret_event_t replaced;
+            const char *err;
+            turret_aim(&m->turret, 0, wrap180(m->leg_from + 120.0f * (float)m->leg), pitch, now, &replaced, &err);
+            return;
+        }
+        m->leg = 0;
+        bool ok = turret_imu_spin_end(&m->imu);
+        const float *a = m->imu.cal.axis;
+        if (ok) {
+            jv_log("turret: IMU aligned: the yaw axis is %.2f deg off the board's z", acosf(a[2]) * R2D);
+        } else {
+            jv_log("turret: IMU alignment turn not usable (the head moved?); again at the next still moment");
+        }
+        return;
+    }
+    if (m->leg || m->imu.cal.has_axis || !m->imu.learned || m->imu.windows == m->windows_seen) return;
+    m->windows_seen = m->imu.windows;
+    if (m->turret.mode != TURRET_IDLE || visor_hold) return;
+    float yaw, pitch;
+    turret_pose(&m->turret, &yaw, &pitch);
+    m->leg_from = yaw;
+    m->leg = 1;
+    turret_imu_spin_begin(&m->imu);
+    turret_event_t replaced;
+    const char *err;
+    if (!turret_aim(&m->turret, 0, wrap180(yaw + 120.0f), pitch, now, &replaced, &err)) {
+        turret_imu_spin_abort(&m->imu);
+        m->leg = 0;
+        return;
+    }
+    jv_log("turret: still: turning once round to align the IMU");
+}
+
+void turret_node_tick(turret_node_t *m, uint32_t now, const float raw_g[3], const float raw_a[3], float servo_yaw,
                       float servo_pitch)
 {
-    /* The stage's attitude; the stage is the head turned right by the yaw servo, so the head is
-       the stage turned back: q_head = q_stage * Rz(+yaw) (a right turn is a negative z rotation).
-       The gyro is still only when neither the head nor the turret turns. */
     float dt = (float)(now - m->last_imu) / 1000.0f;
     m->last_imu = now;
     if (dt <= 0 || dt > 0.1f) dt = 0.01f;
-    bool still = gyro[0] * gyro[0] + gyro[1] * gyro[1] + gyro[2] * gyro[2] < 9.0f;
+    bool servos_still = m->nhist && fabsf(wrap180(servo_yaw - m->servo[0])) < 0.01f &&
+                        fabsf(servo_pitch - m->servo[1]) < 0.01f;
+    /* The stage's readings: bias out, the board's tilt turned out (turret_imu.h). */
+    float gyro[3], accel[3];
+    bool still = turret_imu_sample(&m->imu, raw_g, raw_a, servo_yaw, servos_still, dt, gyro, accel);
+    /* The stage's attitude; the stage is the head turned right by the yaw servo, so the head is
+       the stage turned back: q_head = q_stage * Rz(+yaw) (a right turn is a negative z rotation). */
     motion_fusion_update(&m->fusion, gyro, accel, dt, still);
     float rz[4] = {cosf(servo_yaw * D2R / 2), 0, 0, sinf(servo_yaw * D2R / 2)}, q[4];
     qmul(m->fusion.q, rz, q);
@@ -227,10 +302,16 @@ void turret_node_tick(turret_node_t *m, uint32_t now, const float gyro[3], const
     m->hist[i].head_pitch = hp;
     m->hist[i].yaw = servo_yaw;
     m->hist[i].pitch = servo_pitch;
-    turret_tick(&m->turret, now, hy, hp, jv_visor_status_rx_moving(&m->visor, now), &ev);
+    bool hold = jv_visor_status_rx_moving(&m->visor, now);
+    turret_tick(&m->turret, now, hy, hp, hold, &ev);
+    turn_step(m, now, &ev, hold);
     finish(m, &ev);
     report(m);
+    bool save = m->imu.dirty;
+    turret_imu_cal_t cal = m->imu.cal;
+    m->imu.dirty = false;
     jv_unlock(m->mu);
+    if (save && m->cfg.cal_save) m->cfg.cal_save(&cal, m->cfg.user);
 }
 
 void turret_node_espnow(turret_node_t *m, const uint8_t *data, size_t len, uint32_t now)
@@ -264,6 +345,7 @@ void turret_node_track(turret_node_t *m, bool on)
 {
     turret_event_t ev;
     jv_lock(m->mu);
+    stop_turn(m);
     turret_track(&m->turret, on, m->now, &ev);
     finish(m, &ev);
     report(m);
@@ -274,6 +356,7 @@ bool turret_node_aim(turret_node_t *m, float yaw, float pitch, const char **erro
 {
     turret_event_t ev;
     jv_lock(m->mu);
+    stop_turn(m);
     bool ok = turret_aim(&m->turret, 0, yaw, pitch, m->now, &ev, error);
     finish(m, &ev);
     report(m);
@@ -305,4 +388,14 @@ bool turret_node_visor_hold(turret_node_t *m)
     bool hold = jv_visor_status_rx_moving(&m->visor, m->now);
     jv_unlock(m->mu);
     return hold;
+}
+
+turret_imu_state_t turret_node_imu(turret_node_t *m, turret_imu_cal_t *cal, bool *turning)
+{
+    jv_lock(m->mu);
+    turret_imu_state_t st = turret_imu_state(&m->imu);
+    if (cal) *cal = m->imu.cal;
+    if (turning) *turning = m->leg != 0;
+    jv_unlock(m->mu);
+    return st;
 }

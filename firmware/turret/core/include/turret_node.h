@@ -11,7 +11,10 @@
  *     Feetech serial bus, through the slip ring; the XIAO drives it and reads both positions back.
  *   - Head angles: from the 6-axis IMU next to the XIAO (I2C). It sits on the yawing stage, so it
  *     measures the head's motion plus the turret's own yaw; the yaw servo's position is taken out
- *     (head = stage turned back by the servo's yaw).
+ *     (head = stage turned back by the servo's yaw). The turret calibrates it itself
+ *     (turret_imu.h): the gyro bias in every still second, and once per board the board's tilt,
+ *     by turning once round its yaw axis right after a still second while it is idle (any
+ *     command stops the turn; it is tried again at the next still second).
  *   - Visor interlock: the left badge's visor status broadcast (ESP-NOW on the same Wi-Fi channel,
  *     jv_visor_status.h). While the visor may be moving, the servos hold still (current limit).
  *   - Detector: the camera's detections, matched with the head angles and servo positions of the
@@ -35,6 +38,7 @@
 
 #include "jv_client.h"
 #include "turret_ctl.h"
+#include "turret_imu.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -48,6 +52,9 @@ typedef struct {
        if there is none. Called on the network task. */
     size_t (*camera_jpeg)(uint8_t *buf, size_t cap, int *w, int *h, void *user);
     bool (*camera_ready)(void *user);       /* the camera works */
+    /* The IMU calibration, kept like the device key (NVS): load returns false if there is none. */
+    bool (*cal_load)(turret_imu_cal_t *cal, void *user);
+    void (*cal_save)(const turret_imu_cal_t *cal, void *user);
     void *user;
 } turret_node_config_t;
 
@@ -84,6 +91,8 @@ void turret_node_forget(turret_node_t *t);
 void turret_node_turret(turret_node_t *t, turret_t *out);
 void turret_node_head(turret_node_t *t, float *yaw, float *pitch, float *roll);
 bool turret_node_visor_hold(turret_node_t *t);
+/* The IMU's calibration as it stands, and whether the alignment turn is under way. */
+turret_imu_state_t turret_node_imu(turret_node_t *t, turret_imu_cal_t *cal, bool *turning);
 
 #ifdef __cplusplus
 }

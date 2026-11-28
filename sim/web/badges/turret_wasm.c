@@ -3,10 +3,13 @@
  * "turret" with the firmware's jv_client.c, common/turret_ctl, the IMU fusion, the visor
  * interlock), compiled to WebAssembly with Asyncify like the left badge. This file plays the
  * hardware around the XIAO:
- *   - the 6-axis IMU on the stage: the head's true orientation (from the page) turned by the yaw
- *     servo's real position gives the stage's; its gyro and accelerometer readings (with the
- *     yaw's lever arm: the IMU sits ~15 mm off the yaw axis) get the same noise and residual
- *     bias as the badge's QMI8658, unless ideal;
+ *   - the 6-axis IMU board on the stage: the head's true orientation (from the page) turned by
+ *     the yaw servo's real position gives the stage's; its gyro and accelerometer readings (with
+ *     the yaw's lever arm: the IMU sits ~15 mm off the yaw axis) are given in the board's own
+ *     frame, which sits tilted 2.5 deg (and twisted 0.6 deg) on the stage, with a raw gyro bias
+ *     of up to 2.2 deg/s per axis that wanders with temperature, and noise like the QMI8658's.
+ *     The firmware calibrates both itself (turret_imu.h). Ideal: no noise, no wandering, no lever
+ *     arm (the board's tilt and fixed bias stay: they are the hardware, and calibrated away);
  *   - the servos on the bus: they follow the controller's goal with a lag (first order, ~35 ms
  *     at 10 ms steps), unless ideal, and are read back in their own steps (0.088 / 0.29 deg);
  *   - the camera (the page's JPEG of the 3D view from the lens) and the ESP-NOW broadcasts heard
@@ -21,6 +24,8 @@
 
 SIM_IMPORT(camera_jpeg) int js_camera_jpeg(uint8_t *buf, size_t cap, int *w, int *h);
 SIM_IMPORT(camera_ready) int js_camera_ready(void);
+SIM_IMPORT(cal_load) int js_cal_load(void *buf, int size);      /* the board's NVS, kept by the page */
+SIM_IMPORT(cal_save) void js_cal_save(const void *buf, int size);
 
 #define D2R 0.017453292519943295f
 #define R2D 57.29577951308232f
@@ -36,7 +41,35 @@ static float pose_from[3], pose_to[3];   /* the head's true yaw, pitch, roll: la
 static float q_last[4] = {1, 0, 0, 0};
 static float rate_last;                  /* the stage's yaw rate about z (rad/s), for the lever arm */
 static bool started;
-static float bias[3];
+/* This board: its gyro bias (deg/s, board frame) and how it sits on the stage. */
+static const float BOARD_BIAS[3] = {1.7f, -2.2f, 0.9f};
+static const float BOARD_TILT = 2.5f, BOARD_TILT_DIR = 40.0f, BOARD_TWIST = 0.6f;
+static float Q[9];                       /* stage frame -> board frame */
+static float wander[3];                  /* the bias's temperature wander */
+
+static void board_init(void)
+{
+    float ux = cosf(BOARD_TILT_DIR * D2R), uy = sinf(BOARD_TILT_DIR * D2R);
+    float c = cosf(BOARD_TILT * D2R), s = sinf(BOARD_TILT * D2R);
+    float T[9] = {c + ux * ux * (1 - c), ux * uy * (1 - c), uy * s,
+                  ux * uy * (1 - c), c + uy * uy * (1 - c), -ux * s,
+                  -uy * s, ux * s, c};
+    float ct = cosf(BOARD_TWIST * D2R), st = sinf(BOARD_TWIST * D2R);
+    float Z[9] = {ct, -st, 0, st, ct, 0, 0, 0, 1};
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) {
+            float v = 0;
+            for (int k = 0; k < 3; k++) v += T[j * 3 + k] * Z[k * 3 + i];
+            Q[i * 3 + j] = v;
+        }
+}
+
+static void to_board(float v[3])
+{
+    float o[3];
+    for (int i = 0; i < 3; i++) o[i] = Q[i * 3] * v[0] + Q[i * 3 + 1] * v[1] + Q[i * 3 + 2] * v[2];
+    memcpy(v, o, sizeof o);
+}
 
 __attribute__((export_name("tn_ideal"))) void tn_ideal(int on) { ideal = on != 0; }
 
@@ -93,26 +126,44 @@ static void imu(const float q[4], float dt, float gyro[3], float accel[3])
     accel[1] = a[2];
     accel[2] = a[3];
     memcpy(q_last, q, sizeof q_last);
-    if (ideal) return;
-    /* The lever arm of the yaw: centripetal (toward the axis) and tangential acceleration. */
-    float w = gyro[2] * D2R, alpha = (w - rate_last) / dt;
-    rate_last = w;
-    accel[0] += -w * w * LEVER_M / 9.81f;
-    accel[1] += alpha * LEVER_M / 9.81f;
+    if (!ideal) {
+        /* The lever arm of the yaw: centripetal (toward the axis) and tangential acceleration. */
+        float w = gyro[2] * D2R, alpha = (w - rate_last) / dt;
+        rate_last = w;
+        accel[0] += -w * w * LEVER_M / 9.81f;
+        accel[1] += alpha * LEVER_M / 9.81f;
+    }
+    to_board(gyro);
+    to_board(accel);
     for (int i = 0; i < 3; i++) {
-        if (bias[i] == 0) bias[i] = 0.15f * (2.0f * (float)(sim_random() % 1000) / 999.0f - 1.0f) + 1e-6f;
-        bias[i] += 0.0005f * gauss();
-        if (bias[i] > 0.15f) bias[i] = 0.15f;
-        if (bias[i] < -0.15f) bias[i] = -0.15f;
-        gyro[i] += bias[i] + 0.09f * gauss();
+        gyro[i] += BOARD_BIAS[i];
+        if (ideal) continue;
+        wander[i] += 0.0005f * gauss();                  /* slowly, a few 0.1 deg/s over minutes */
+        if (wander[i] > 0.3f) wander[i] = 0.3f;
+        if (wander[i] < -0.3f) wander[i] = -0.3f;
+        gyro[i] += wander[i] + 0.09f * gauss();
         accel[i] += 0.001f * gauss();
     }
+}
+
+static bool cal_load(turret_imu_cal_t *cal, void *user)
+{
+    (void)user;
+    return js_cal_load(cal, (int)sizeof *cal) == (int)sizeof *cal;
+}
+
+static void cal_save(const turret_imu_cal_t *cal, void *user)
+{
+    (void)user;
+    js_cal_save(cal, (int)sizeof *cal);
 }
 
 __attribute__((export_name("tn_init"))) int tn_init(uint32_t now)
 {
     sim_set_now(now);
-    turret_node_config_t c = {.fw = "turret-0.1", .camera_jpeg = camera_jpeg, .camera_ready = camera_ready};
+    board_init();
+    turret_node_config_t c = {.fw = "turret-0.1", .camera_jpeg = camera_jpeg, .camera_ready = camera_ready,
+                              .cal_load = cal_load, .cal_save = cal_save};
     tn = turret_node_new(&c, now);
     last = now;
     return tn != NULL;
@@ -216,6 +267,24 @@ __attribute__((export_name("tn_head"))) float *tn_head(void)
 {
     turret_node_head(tn, &out3[0], &out3[1], &out3[2]);
     return out3;
+}
+
+/* The IMU calibration: [state (0 raw, 1 bias, 2 aligned), turning, bias error (deg/s, worst
+   axis), axis error (deg)], against this board's truth. */
+static float imu_out[4];
+__attribute__((export_name("tn_imu"))) float *tn_imu(void)
+{
+    turret_imu_cal_t cal;
+    bool turning;
+    imu_out[0] = (float)turret_node_imu(tn, &cal, &turning);
+    imu_out[1] = turning;
+    float e = 0, up[3] = {0, 0, 1};
+    for (int i = 0; i < 3; i++) e = fmaxf(e, fabsf(cal.bias[i] - BOARD_BIAS[i] - wander[i]));
+    imu_out[2] = cal.has_bias ? e : -1;
+    to_board(up);
+    float d = up[0] * cal.axis[0] + up[1] * cal.axis[1] + up[2] * cal.axis[2];
+    imu_out[3] = cal.has_axis ? acosf(d > 1 ? 1 : d) * R2D : -1;
+    return imu_out;
 }
 
 __attribute__((export_name("tn_visor_hold"))) int tn_visor_hold(void) { return turret_node_visor_hold(tn); }

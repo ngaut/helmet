@@ -12,9 +12,25 @@ const MODES = ['idle', 'moving', 'tracking', 'target lost'];
 
 // hooks: as for the badges (log, wsUrl, port, getKey, tap, tapOut, closed), plus camera() ->
 // {jpg (base64), w, h} or null, and cameraReady(). now(): the page clock, for a boot.
+// The board's NVS for its IMU calibration (turret_imu.h): kept across power cycles, and across
+// page loads in this browser (not on the virtual clock, whose runs must repeat).
+const NVS_KEY = 'helmet-sim.turret-imu-cal';
+function nvsRead() {
+  if (globalThis.__virtual) return null;
+  try {
+    const v = localStorage.getItem(NVS_KEY);
+    return v ? Uint8Array.from(atob(v), (c) => c.charCodeAt(0)) : null;
+  } catch { return null; }
+}
+function nvsWrite(b) {
+  if (globalThis.__virtual) return;
+  try { localStorage.setItem(NVS_KEY, btoa(String.fromCharCode(...b))); } catch { /* storage off */ }
+}
+
 export async function loadTurret(bytes, hooks, now) {
   const socks = new Sockets(hooks.wsUrl, hooks.tap, hooks.closed);   // its Wi-Fi, kept across boots
   let x = null, task = null, ideal = false, boots = 0;
+  let nvs = nvsRead();
 
   async function boot(t) {
     const tk = new Task('tn_async_area');
@@ -31,6 +47,16 @@ export async function loadTurret(bytes, hooks, now) {
         return b.length;
       },
       camera_ready: () => (hooks.cameraReady?.() ? 1 : 0),
+      cal_load: (ptr, size) => {
+        if (!nvs || nvs.length !== size) return 0;
+        new Uint8Array(inst.memory.buffer, ptr, size).set(nvs);
+        return size;
+      },
+      cal_save: (ptr, size) => {
+        nvs = new Uint8Array(inst.memory.buffer, ptr, size).slice();
+        nvsWrite(nvs);
+        hooks.log?.('T', 'IMU calibration saved');
+      },
     });
     tk.bind(inst);
     const seed = new Uint32Array(1);
@@ -90,6 +116,15 @@ export async function loadTurret(bytes, hooks, now) {
       return { yaw: f[0], pitch: f[1], roll: f[2] };
     },
     visorHold() { return on() && !!x.tn_visor_hold(); },
+    // The IMU calibration: state, whether it is turning to align, and its errors against the
+    // simulated board's truth (bias deg/s, axis deg; -1 = not yet).
+    imu() {
+      if (!on()) return null;
+      const f = new Float32Array(x.memory.buffer, x.tn_imu(), 4);
+      return { state: ['raw', 'bias', 'aligned'][f[0] | 0], turning: !!f[1], biasErr: f[2], axisErr: f[3] };
+    },
+    // Forget the saved calibration (as if the board were new).
+    eraseCalibration() { nvs = null; try { localStorage.removeItem(NVS_KEY); } catch { /* */ } },
     state() {
       if (!on()) return null;
       const s = str(x.tn_state());

@@ -156,6 +156,17 @@ async def main():
         await page.evaluate("document.getElementById('rxPower').click()")
         await asyncio.sleep(1)
         await page.screenshot(path=str(SHOTS / "2_model.png"))
+        # the turret calibrates its own IMU: the gyro bias in a still second, then the board's tilt by
+        # turning once round its yaw axis (checked against the yaw servo's encoder); saved like NVS
+        for _ in range(100):
+            imu = await page.evaluate("window.__sim.turretImu")
+            if imu and imu["state"] == "aligned":
+                break
+            await asyncio.sleep(0.1)
+        logtext = await page.evaluate("document.getElementById('log').textContent")
+        check("turret IMU calibrated by itself: bias within 0.1 deg/s, the board's 2.5 deg tilt within 0.3 deg",
+              imu and imu["state"] == "aligned" and 0 <= imu["biasErr"] < 0.1 and 0 <= imu["axisErr"] < 0.3
+              and "turning once round to align the IMU" in logtext and "IMU calibration saved" in logtext, imu)
         # the crown turret: Jarvis aims it, the controller confirms on arrival, the camera takes pictures
         check("turret and camera in the caps, turret state reported",
               {"turret", "camera"} <= mb.caps and mb.state.get("turret", {}).get("mode") == "idle",
@@ -225,6 +236,11 @@ async def main():
             await asyncio.sleep(0.1)
         check("put back: it boots, finds Jarvis and its caps are back (within 10 s)",
               {"turret", "camera"} <= hv.caps and node("turret") is not None, hv.caps)
+        await asyncio.sleep(2)
+        imu = await page.evaluate("window.__sim.turretImu")
+        turns = (await page.evaluate("document.getElementById('log').textContent")).count("turning once round")
+        check("after the power cycle it keeps its saved alignment (no second turn) and relearns the bias",
+              imu["state"] == "aligned" and turns == 1 and 0 <= imu["biasErr"] < 0.1, (imu, turns))
         # aiming by hand: the yaw slider turns the turret left and right through the controller
         await page.evaluate("const e=document.getElementById('tYaw'); e.value=-75; e.dispatchEvent(new Event('input'))")
         await asyncio.sleep(1.2)
