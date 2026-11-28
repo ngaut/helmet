@@ -677,6 +677,16 @@ async def e2e():
     check("turn the turret and look: no picture before it turns; aim, then a picture, then the answer",
           names == ["turret_aim", "camera_snap"] and m.get("fast_path") == "aim+look" and "green card" in m["reply"]
           and len(fake["vision_requests"]) - v0 == 1, (names, m.get("fast_path"), m.get("reply")))
+    h = await sim("--text", "Is today a good day for a bike ride?", "--turret", "--camera", str(green)).run()
+    m = h.metrics[-1]
+    check("it said it would look and did not call look: Jarvis looks and answers",
+          m.get("fast_path") == "promise+look" and "green card" in m["reply"] and ("camera_snap", {}) in h.cmds
+          and m["reply"].startswith("Let me take a look"), (m.get("fast_path"), m.get("reply"), h.cmds))
+    from jarvis.turn import promises_to_look
+    check("promise detection: short announcements only",
+          promises_to_look("我先看看外面的情况。") and promises_to_look("Let me take a look.")
+          and not promises_to_look("It looks sunny, a fine day for a ride.") and not promises_to_look("好的，马上合上面罩。")
+          and not promises_to_look("我看看" + "，" * 90))
     h = await sim("--text", "Point the turret right.", "--turret", "--camera", str(green)).run()
     m = h.metrics[-1]
     check("only turning the turret: no picture", [c[0] for c in h.cmds] == ["turret_aim"] and m.get("fast_path") == "ack",

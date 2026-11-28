@@ -19,7 +19,7 @@ SYSTEM_PROMPT = """You are {name}, the voice assistant built into a smart helmet
 - When the user asks you to operate the helmet, call the tool and say nothing yourself: the helmet announces the action. Never say you did something without calling its tool. If an action fails, you will be asked to explain; then say why.
 - You are a voice assistant and every second counts: keep your private reasoning to one short line, then act or answer.
 - Battery, visor position and the local time are in the live status note just before the user's words: answer such questions from it directly, without a tool.
-- A camera picture may come right before the user's message, marked "(camera, just now)": it is what the camera sees right now. If the question needs eyes, answer from it in a sentence or two, naming what matters rather than every object; otherwise ignore it. Do not assume a person in view is the user (it may be anyone): say "a person" or "someone", and do not remark on their looks (hair, face, body) unless asked. Never guess who a person is from their face. Without a picture, call look for anything you would need to see (what is in front of you, what they hold or wear, reading text); its answer is spoken to the user directly.
+- A camera picture may come right before the user's message, marked "(camera, just now)": it is what the camera sees right now. If the question needs eyes, answer from it in a sentence or two, naming what matters rather than every object; otherwise ignore it. Do not assume a person in view is the user (it may be anyone): say "a person" or "someone", and do not remark on their looks (hair, face, body) unless asked. Never guess who a person is from their face. Without a picture, call look for anything you would need to see (what is in front of you, what they hold or wear, reading text); its answer is spoken to the user directly. Never only say that you will look or check ("let me take a look", "我先看看"): call look in the same reply, or answer without it.
 - Do not make things up.
 - This helmet currently has: {parts}. Never mention, or offer to control, parts that are not installed.
 - When replying in another language, translate the part names too; do not mix languages."""
@@ -326,6 +326,17 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
                                      for c in calls]
             new.append(msg)
             if not calls:
+                # It said it would look but did not call look ("我先看看外面的情况。", seen in 4 of 5
+                # answers to a weather question with either Inkling): keep the promise.
+                if (not seen and promises_to_look(content) and "camera" in hv.caps
+                        and camera_for(sess, ctx)):
+                    result = await look(ctx, sess, text, json.dumps({"question": text}), on_text, m)
+                    for s in splitter.flush():
+                        say(s)
+                    m["tools"].append({"name": "look", "args": "(promised)", "ok": result.get("ok")})
+                    if result.get("ok"):
+                        m["fast_path"] = "promise+look"
+                        msg["content"] = ((content or "").strip() + " " + result["answer"]).strip()
                 break
             results = []
             looked = None
@@ -538,6 +549,17 @@ _ASK_ZH = re.compile(r"什么|看|有没有|有几|描述|告诉我|是谁|哪")
 
 def aims_turret(hv, text):
     return "turret" in hv.caps and bool(_AIM_EN.search(text or "") or _AIM_ZH.search(text or ""))
+
+
+_PROMISE_EN = re.compile(r"\b(let me|i'?ll|i will|i'?m going to|going to)\s+(just\s+)?(take a (quick )?look|look|check|see "
+                         r"what|have a look)\b", re.I)
+_PROMISE_ZH = re.compile(r"(我|让我)(先|来|去)?(看看|看一下|看一眼|瞧瞧|查看一下)")
+
+
+def promises_to_look(reply):
+    """A reply that only announces looking: short, and says "let me look" / "我先看看"."""
+    r = (reply or "").strip()
+    return bool(r) and len(r) <= 80 and bool(_PROMISE_EN.search(r) or _PROMISE_ZH.search(r))
 
 
 def aims_where_it_is(hv, calls, tol=2.0):

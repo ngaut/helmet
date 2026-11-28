@@ -26,7 +26,7 @@ import aiohttp
 
 from . import config, tools
 from .camera import test_picture
-from .turn import VISION_PROMPT, _AIM_EN, _AIM_ZH, pick_thought, system_prompt, wants_eyes
+from .turn import VISION_PROMPT, _AIM_EN, _AIM_ZH, pick_thought, promises_to_look, system_prompt, wants_eyes
 
 ROOT = Path(__file__).resolve().parents[2]
 ROOMS = Path(__file__).resolve().parent / "testdata" / "vision_rooms"
@@ -97,7 +97,10 @@ def says(*words, zh=False):
 
 
 def chat(zh=False):
-    return lambda r: not r["calls"] and len(r["text"].strip()) > 5 and (not zh or re.search(r"[\u4e00-\u9fff]", r["text"]))
+    """Small talk: an answer in the right language, not just a promise to look (turn.py would then
+    look for it, which is slower: such a reply counts as wrong here)."""
+    return lambda r: (not r["calls"] and len(r["text"].strip()) > 5 and not promises_to_look(r["text"])
+                      and (not zh or re.search(r"[\u4e00-\u9fff]", r["text"])))
 
 
 def sees():

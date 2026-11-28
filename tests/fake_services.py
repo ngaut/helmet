@@ -81,6 +81,8 @@ async def chat(request):
         args = json.dumps({"question": last["content"]})
         await r.write(_sse({"choices": [{"delta": {"tool_calls": [
             {"index": 0, "id": "call_l", "type": "function", "function": {"name": "look", "arguments": args}}]}}]}))
+    elif "bike" in last["content"].lower():         # a model that promises to look and does not
+        await say("Let me take a look outside.")
     elif "慢" in last["content"]:
         await say("这是一个很长很长的回答，" * 3, step=1)
         await asyncio.sleep(3)
