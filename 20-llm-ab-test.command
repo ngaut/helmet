@@ -3,8 +3,8 @@
 # English and Chinese commands and questions with Jarvis's prompt and tools, the simulator rooms'
 # pictures, and thinking-on answers. Candidate: Inkling-2-Mini-Prime (nokeepai; the original model
 # plus a small LoRA against thinking loops), Q4_K_M.
-# Starts a second Splash for it on port 8001 (the first run downloads about 18 GB, plus its vision
-# projector), runs the comparison (about 20 minutes), then stops that Splash; its files stay in
+# Starts a second Splash for it on port 8010 (8000 is Jarvis's LLM, 8001 speech, 8002 the optional
+# vision service; the first run downloads about 18 GB, plus its vision projector), runs the comparison (about 20 minutes), then stops that Splash; its files stay in
 # Splash's model folder. Jarvis keeps using port 8000 meanwhile and config.toml is not changed.
 # Results: logs/llm_ab.log (summary) and logs/llm_ab.json (every answer).
 cd "$(dirname "$0")"
@@ -12,7 +12,7 @@ export PATH="$HOME/.local/bin:$HOME/.homebrew/bin:/opt/homebrew/bin:/usr/local/b
 mkdir -p logs
 MODEL_B="${MODEL_B:-nokeepai/Inkling-2-Mini-Prime-GGUF:Q4_K_M}"
 LABEL_B="${LABEL_B:-Prime}"
-PORT_B=8001
+PORT_B=8010
 TEMPLATE="$PWD/server/jarvis/templates/inkling2_jarvis.jinja"
 
 if curl -s --max-time 2 "http://127.0.0.1:$PORT_B/health" >/dev/null; then
