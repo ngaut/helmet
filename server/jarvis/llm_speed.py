@@ -26,6 +26,7 @@ import aiohttp
 
 from . import config
 from .llm_ab import ROOMS, TURNS, ask, turn_body, vision_body
+from .turn import _AIM_EN, _AIM_ZH, wants_eyes
 
 ROOT = Path(__file__).resolve().parents[2]
 med = lambda xs: round(statistics.median(xs), 1) if xs else None
@@ -112,12 +113,16 @@ async def measure(cfg, label, runs):
             rs = []
             for _ in range(runs):
                 r = await ask(http, url, turn_body(cfg, side, user))
+                # as llm_ab: such a question comes with the picture Jarvis took first
+                r["eyes"] = isinstance(user, str) and wants_eyes(user) and not (_AIM_EN.search(user) or _AIM_ZH.search(user))
                 r["ok"] = bool(check(r)) if not r.get("error") else False
                 rs.append(r)
             ok += sum(r["ok"] for r in rs)
             n += len(rs)
             turns[name] = {"first_ms": med([r["first_ms"] for r in rs if r["first_ms"]]),
-                           "done_ms": med([r["done_ms"] for r in rs]), "ok": sum(r["ok"] for r in rs)}
+                           "done_ms": med([r["done_ms"] for r in rs]), "ok": sum(r["ok"] for r in rs),
+                           "wrong": [r.get("error") or (r["calls"][0]["name"] + r["calls"][0]["arguments"] if r["calls"]
+                                                        else r["text"][:120]) for r in rs if not r["ok"]]}
             t = turns[name]
             print(f"   {name:<22} {t['ok']}/{runs} ok  first {t['first_ms']} ms  done {t['done_ms']} ms")
         firsts = [t["first_ms"] for t in turns.values() if t["first_ms"]]
