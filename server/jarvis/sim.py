@@ -49,6 +49,10 @@ def setup(app, ctx_key):
         store = request.app[ctx_key]["devices"]
         for device, d in store.devices.items():
             if d.get("node") == NODE:
+                # A simulator key from before it had a helmet of its own is the wearer's ("main"):
+                # move it to "sim" (its connections join it when they next connect).
+                if store.set_helmet(device, HELMET):
+                    log.info("simulator device %s moved to helmet %r", device, HELMET)
                 return web.json_response({"device": device, "key": d["key"]}, headers={"Cache-Control": "no-store"})
         device, key = store.add(NODE, request.remote, helmet=HELMET)
         log.info("simulator device %s created", device)
@@ -81,7 +85,9 @@ def setup(app, ctx_key):
         conversations, which only live in memory, are gone."""
         ctx = request.app[ctx_key]
         closed = 0
-        for sess in [s for s in ctx["sessions"].values() if s.helmet == HELMET]:
+        sim_devices = {d for d, v in ctx["devices"].devices.items() if v.get("node") == NODE}
+        for sess in [s for s in ctx["sessions"].values()
+                     if s.helmet == HELMET or getattr(s, "device", None) in sim_devices]:
             ctx["sessions"].pop(sess.id, None)
             await sess.cancel_turn()
             await sess.ws.close(message=b"restart")

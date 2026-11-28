@@ -706,7 +706,7 @@ def prewarm(sess, ctx, frame=None, for_turn=False, delay=0.0):
                       tm.get("cache_n"), (time.monotonic() - t0) * 1000)
         except Exception as e:
             sess.prewarmed = None
-            log.debug("prewarm failed: %s", e)
+            log.warning("prewarm #%d failed (%d messages): %s", sess.id, len(messages), e)
 
     sess.prewarm_task = asyncio.create_task(run())
     return sess.prewarm_task

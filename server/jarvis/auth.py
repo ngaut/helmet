@@ -85,6 +85,14 @@ class DeviceStore:
         d = self.devices.get(device) if isinstance(device, str) else None
         return str(d.get("helmet") or MAIN) if d else MAIN
 
+    def set_helmet(self, device, helmet):
+        d = self.devices.get(device)
+        if d is None or d.get("helmet") == helmet:
+            return False
+        d["helmet"] = helmet
+        self._save()
+        return True
+
     def revoke(self, device):
         if self.devices.pop(device, None) is None:
             return False

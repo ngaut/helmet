@@ -508,6 +508,15 @@ async def main():
               sims == ["left-badge", "turret"] and await page2.evaluate("window.__sim.link") == 3, sims)
         await browser.close()
 
+    # a simulator key from before the simulator had its own helmet moves to "sim"
+    store = ctx["devices"]
+    dev = next(d for d, v in store.devices.items() if v.get("node") == "web-sim")
+    store.devices[dev].pop("helmet", None)
+    async with http.get(f"http://127.0.0.1:{JV}/api/sim-key") as r:
+        same = (await r.json())["device"] == dev
+    check("an old simulator key (no helmet) is moved to helmet sim, same key", same and store.helmet_for(dev) == "sim",
+          (same, store.helmet_for(dev)))
+
     async with http.get(f"http://127.0.0.1:{JV}/sim/../gateway.py") as r:
         check("no path escape from /sim/", r.status == 404, r.status)
     async with http.post(f"http://127.0.0.1:{JV}/api/sim-model", data=b"junk",
