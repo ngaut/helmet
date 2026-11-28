@@ -10,7 +10,7 @@ versions and options (logs/llm_speed_<label>.json; --compare prints them side by
    server that answers worse shows.
 2. Cold prefill: the same prompt with a nonce in front, so nothing is cached (as after a restart or
    a long gap): Jarvis's prompt (~1.4K tokens) and a long conversation (~8K tokens).
-3. Decode: a ~250-word answer without reasoning, tokens per second after the first.
+3. Decode: a ~250-word answer, tokens per second after the first (reasoning tokens count too).
 4. Vision: room pictures with the look prompt (the picture's prefill is most of it).
 """
 import argparse
@@ -71,7 +71,8 @@ async def streamed_count(http, url, body):
                 continue
             usage = j.get("usage") or usage
             for ch in j.get("choices") or []:
-                if (ch.get("delta") or {}).get("content"):
+                d = ch.get("delta") or {}
+                if d.get("content") or d.get("reasoning_content") or d.get("reasoning"):   # tokens either way
                     first = first or time.monotonic()
                     chunks += 1
     end = time.monotonic()
