@@ -91,7 +91,7 @@ def camera_where(hv):
         yaw = pitch = 0.0
     side = "straight ahead" if abs(yaw) < 5 else f"{abs(yaw):.0f} degrees to the wearer's {'right' if yaw > 0 else 'left'}"
     tilt = "" if abs(pitch) < 5 else f", {abs(pitch):.0f} degrees {'up' if pitch > 0 else 'down'}"
-    return (CAMERA_WHERE[True] + f" It points {side}{tilt}; the picture is about 62 degrees wide, "
+    return (CAMERA_WHERE[True] + f" It points {side}{tilt}; the picture is about 55 degrees wide, "
             "its left and right are the wearer's left and right.")
 
 

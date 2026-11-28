@@ -24,7 +24,7 @@ SPECS = {
     "turret_aim": {
         "cap": "turret",
         "description": "Point the crown turret in a direction, relative to where the wearer faces; its camera "
-                       "looks there (the laser stays off). The camera sees about 62 degrees wide and 48 high: "
+                       "looks there (the laser stays off). The camera sees about 55 degrees wide and 42 high: "
                        "for something on the wearer's left or right, 30 to 45 degrees is usually enough; "
                        "things on a table nearby are about 20 degrees down.",
         "parameters": {"type": "object", "properties": {

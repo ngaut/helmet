@@ -55,7 +55,12 @@ def setup(app, ctx_key):
     async def sim_model(request):
         if request.content_length and request.content_length > MAX_MODEL:
             return web.json_response({"ok": False, "error": "too large"}, status=413)
-        data = await request.read()
+        data = bytearray()          # read in chunks: the app's 1 MB body limit is for the API, not this
+        async for chunk in request.content.iter_chunked(1 << 16):
+            data += chunk
+            if len(data) > MAX_MODEL:
+                return web.json_response({"ok": False, "error": "too large"}, status=413)
+        data = bytes(data)
         if len(data) < 8 or data[:4] != b"HLM1" or len(data) > MAX_MODEL:
             return web.json_response({"ok": False, "error": "not a helmet_model.bin"}, status=400)
         (n,) = struct.unpack_from("<I", data, 4)

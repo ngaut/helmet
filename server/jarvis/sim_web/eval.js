@@ -35,7 +35,7 @@ export function score(item, reply) {
   return { kind: KIND[item.kind].test(r), color: item.kind === 'cone' || item.kind === 'plant' ? null : COLOR[item.color].test(r), text: null };
 }
 
-export function installEval({ view, turret, badges, sim, log }) {
+export function installEval({ view, turret, badges, sim, log, snap }) {
   const replies = [];
   let idle = false;
   addEventListener('jarvis', (e) => {
@@ -91,5 +91,23 @@ export function installEval({ view, turret, badges, sim, log }) {
     log(`eval: ${JSON.stringify(summary)}`);
     return window.__eval.last;
   }
-  window.__eval = { run, score, question, last: null };
+
+  // The same rooms and aims, without asking Jarvis: [{seed, item, question, jpg (base64)}], for
+  // testing vision models offline (server/jarvis/llm_ab.py).
+  async function snapshots(seeds = [1, 2, 3]) {
+    const out = [];
+    for (const seed of seeds) {
+      const manifest = view.room.random(seed);
+      for (const item of manifest) {
+        if (turret.aim(item.yaw, item.pitch)) continue;
+        await wait(() => { const p = turret.pose(); return Math.abs(p.yaw - item.yaw) < 1 && Math.abs(p.pitch - item.pitch) < 1; }, 6000);
+        await clock.sleep(400);
+        out.push({ seed, item, question: question(item), jpg: snap() });
+      }
+    }
+    view.room.random(0);
+    turret.home();
+    return out;
+  }
+  window.__eval = { run, snapshots, score, question, last: null };
 }

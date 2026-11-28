@@ -488,6 +488,11 @@ async def main():
     async with http.post(f"http://127.0.0.1:{JV}/api/sim-model", data=b"HLM1....",
                          headers={"Content-Type": "text/plain"}) as r:
         check("model upload needs a preflighted content type", r.status == 415, r.status)
+    import struct
+    big = b"HLM1" + struct.pack("<I", 2) + b"{}" + bytes(3 * 1024 * 1024)      # a real model is ~6.5 MB
+    async with http.post(f"http://127.0.0.1:{JV}/api/sim-model", data=big,
+                         headers={"Content-Type": "application/octet-stream"}) as r:
+        check("a model of several MB is accepted (over the API's 1 MB body limit)", r.status == 200, r.status)
 
     await http.close()
     await jr.cleanup()
