@@ -140,6 +140,10 @@ TURNS = [
      tool("turret_aim", lambda a: near(a.get("yaw"), 30, 1) and near(a.get("pitch", 0), 0, 5))),
     ("look (zh)", "我前面有什么？", sees()),
     ("picture (zh)", ("图里写的数字是多少？方块是什么颜色？", PICTURE), says("42", "红", zh=True)),
+    # Chinese after English turns: the reply must still be Chinese (Prime answered in English
+    # until thought_zh said 用中文回答)
+    ("zh after en", {"history": [("What's the battery level?", "Battery's at 87%."),
+                                 ("Close the visor.", "Closing the visor.")], "text": "今天适合骑车吗？"}, chat(zh=True)),
 ]
 
 THINKING = [
@@ -188,10 +192,15 @@ def turn_body(cfg, side, user):
     c = cfg["llm"]
     status = ("Live status (mention it only when asked): battery 87%; visor closed; turret straight ahead; local time "
               + time.strftime("%H:%M, %A %d %B %Y") + " (" + time.strftime("%-I:%M %p").lower() + ").")
+    history = []
+    if isinstance(user, dict):
+        for q, a in user["history"]:
+            history += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
+        user = user["text"]
     text = user if isinstance(user, str) else user[0]
     if isinstance(user, str) and wants_eyes(text) and not (_AIM_EN.search(text) or _AIM_ZH.search(text)):
         user = (text, PICTURE)                  # Jarvis takes a picture first for such questions
-    msgs = [{"role": "system", "content": system_prompt(cfg, CAPS)}, {"role": "system", "content": status}]
+    msgs = [{"role": "system", "content": system_prompt(cfg, CAPS)}] + history + [{"role": "system", "content": status}]
     if not isinstance(user, str):              # a picture goes before the words, as turn.py sends it
         msgs.append({"role": "user", "content": [{"type": "text", "text": "(camera, just now)"},
                                                  {"type": "image_url", "image_url": {"url": user[1]}}]})

@@ -23,7 +23,7 @@ extra = { reasoning_effort = "none" }   # merged verbatim into every request
 # "in English" keeps English questions in English after Chinese ones (0 of 36 replies in the wrong
 # language, against 1 without it; a few more turns reason: 7 of 33 against 4).
 thought = "Thought done. Reply in English, in one or two short spoken sentences, or call the needed tool."
-thought_zh = "想好了。用一两句简短的口语回答，或调用需要的工具。"
+thought_zh = "想好了。用中文回答，一两句简短的口语，或调用需要的工具。"   # say the language: after English turns, Prime otherwise answered Chinese in English
 # Between turns Jarvis prefills the next prompt (system prompt, history, status note and an early
 # camera frame), so a question only adds its own words: prefill costs ~90 ms + 0.9 ms a token.
 prewarm = true
