@@ -330,7 +330,10 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
             results = []
             looked = None
             early = None
-            if not (content or "").strip() and all(c["name"] in ACTION_TOOLS for c in calls):
+            # No "turning the turret" when it only "turns" to where it already points to look there
+            # (asked what is in front, the model often aims at straight ahead first): just answer.
+            if (not (content or "").strip() and all(c["name"] in ACTION_TOOLS for c in calls)
+                    and not (asks_to_see(text) and "camera" in hv.caps and aims_where_it_is(hv, calls))):
                 early = quick_ack(text, calls)
                 if early:                                    # say it now; the motors take a while
                     say(early)                               # (the history keeps the call as generated)
@@ -518,7 +521,7 @@ _EYES_EN = re.compile(
     r"in front|colou?r|count|how many|recogni[sz]e|picture|photo|camera|what'?s (this|that)|"
     r"what is (this|that))\b", re.I)
 _EYES_ZH = re.compile(r"看|瞧|拿着|手里|手上|穿着|戴着|读一下|念一下|读读|念念|这是什么|那是什么|这个是|颜色|几个|"
-                      r"多少个|长什么样|摄像头|镜头|眼前|面前|照片")
+                      r"多少个|长什么样|摄像头|镜头|眼前|面前|前面|前边|跟前|对面|照片")
 
 
 def wants_eyes(text):
@@ -535,6 +538,29 @@ _ASK_ZH = re.compile(r"什么|看|有没有|有几|描述|告诉我|是谁|哪")
 
 def aims_turret(hv, text):
     return "turret" in hv.caps and bool(_AIM_EN.search(text or "") or _AIM_ZH.search(text or ""))
+
+
+def aims_where_it_is(hv, calls, tol=2.0):
+    """True if every call is turret_aim / turret_home to where the turret already points."""
+    tu = hv.state.get("turret") if isinstance(hv.state.get("turret"), dict) else {}
+    try:
+        yaw, pitch = float(tu.get("yaw", 0)), float(tu.get("pitch", 0))
+    except (TypeError, ValueError):
+        return False
+    for c in calls:
+        if c["name"] == "turret_home":
+            ty, tp = 0.0, 0.0
+        elif c["name"] == "turret_aim":
+            try:
+                a = json.loads(c["arguments"] or "{}")
+                ty, tp = float(a.get("yaw", 0)), float(a.get("pitch", 0))
+            except (TypeError, ValueError, AttributeError):
+                return False
+        else:
+            return False
+        if abs(((ty - yaw + 180) % 360) - 180) > tol or abs(tp - pitch) > tol:
+            return False
+    return bool(calls)
 
 
 def asks_to_see(text):

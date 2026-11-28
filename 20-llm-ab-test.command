@@ -37,6 +37,6 @@ curl -s --max-time 2 "http://127.0.0.1:$PORT_B/health" >/dev/null || { echo "Spl
 source scripts/_venv.sh
 make_venv .venv -r requirements.txt
 export PYTHONPATH="$PWD/server"
-.venv/bin/python -m jarvis.llm_ab --b-url "http://127.0.0.1:$PORT_B/v1" --b-model "$MODEL_B" --b-label "$LABEL_B" \
+.venv/bin/python -m jarvis.llm_ab --b-url "http://127.0.0.1:$PORT_B/v1" --b-model "$MODEL_B" --b-label "$LABEL_B" "$@" \
   2>&1 | tee logs/llm_ab.log
 echo; echo "(saved to logs/llm_ab.log and logs/llm_ab.json; you can close this window)"

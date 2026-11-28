@@ -26,7 +26,7 @@ import aiohttp
 
 from . import config, tools
 from .camera import test_picture
-from .turn import VISION_PROMPT, pick_thought, system_prompt
+from .turn import VISION_PROMPT, _AIM_EN, _AIM_ZH, pick_thought, system_prompt, wants_eyes
 
 ROOT = Path(__file__).resolve().parents[2]
 ROOMS = Path(__file__).resolve().parent / "testdata" / "vision_rooms"
@@ -100,6 +100,18 @@ def chat(zh=False):
     return lambda r: not r["calls"] and len(r["text"].strip()) > 5 and (not zh or re.search(r"[\u4e00-\u9fff]", r["text"]))
 
 
+def sees():
+    """A question that needs eyes, judged as Jarvis handles it: with the picture Jarvis attached
+    (wants_eyes), the answer must come from it; without, the model must look, or turn the turret,
+    after which Jarvis looks (turn.py)."""
+    def ok(r):
+        if r.get("eyes"):
+            t = r["text"].lower()
+            return not r["calls"] and any(w in t for w in ("42", "red", "square", "circle", "红", "方", "圆", "helmet"))
+        return bool(r["calls"]) and r["calls"][0]["name"] in ("look", "turret_aim", "turret_home")
+    return ok
+
+
 def near(v, want, tol):
     try:
         return abs(float(v) - want) <= tol
@@ -116,17 +128,17 @@ TURNS = [
     ("turret left 40", "Turn the turret 40 degrees to the left.",
      tool("turret_aim", lambda a: near(a.get("yaw"), -40, 1) and near(a.get("pitch", 0), 0, 5))),
     ("turret home", "Point the turret straight ahead again.", tool("turret_home")),
-    ("look", "What's in front of me?", tool("look")),
+    ("look", "What's in front of me?", sees()),
     ("face", "Make your badge face look happy.", tool("badge_face", lambda a: a.get("mood") == "happy")),
     ("picture", ("What number is written here, and what colour is the square?", PICTURE), says("42", "red")),
     ("chat (zh)", "今天适合骑车吗？", chat(zh=True)),
     ("close visor (zh)", "把面罩合上。", tool("visor_set", lambda a: a.get("open") is False)),
     ("open visor (zh)", "打开面罩。", tool("visor_set", lambda a: a.get("open") is True)),
-    ("battery (zh)", "电量还剩多少？", says("87", zh=True)),
+    ("battery (zh)", "电量还剩多少？", lambda r: not r["calls"] and ("87" in r["text"] or "八十七" in r["text"])),
     ("time (zh)", "现在几点？", lambda r: not r["calls"] and ("点" in r["text"] or ":" in r["text"])),
     ("turret right 30 (zh)", "炮塔向右转三十度。",
      tool("turret_aim", lambda a: near(a.get("yaw"), 30, 1) and near(a.get("pitch", 0), 0, 5))),
-    ("look (zh)", "我前面有什么？", tool("look")),
+    ("look (zh)", "我前面有什么？", sees()),
     ("picture (zh)", ("图里写的数字是多少？方块是什么颜色？", PICTURE), says("42", "红", zh=True)),
 ]
 
@@ -177,6 +189,8 @@ def turn_body(cfg, side, user):
     status = ("Live status (mention it only when asked): battery 87%; visor closed; turret straight ahead; local time "
               + time.strftime("%H:%M, %A %d %B %Y") + " (" + time.strftime("%-I:%M %p").lower() + ").")
     text = user if isinstance(user, str) else user[0]
+    if isinstance(user, str) and wants_eyes(text) and not (_AIM_EN.search(text) or _AIM_ZH.search(text)):
+        user = (text, PICTURE)                  # Jarvis takes a picture first for such questions
     msgs = [{"role": "system", "content": system_prompt(cfg, CAPS)}, {"role": "system", "content": status}]
     if not isinstance(user, str):              # a picture goes before the words, as turn.py sends it
         msgs.append({"role": "user", "content": [{"type": "text", "text": "(camera, just now)"},
@@ -214,7 +228,7 @@ def think_body(cfg, side, prompt):
     return body
 
 
-async def run(cfg, sides, runs, think_runs, out):
+async def run(cfg, sides, runs, think_runs, out, parts=("turns", "vision", "thinking")):
     med = lambda xs: statistics.median(xs) if xs else float("nan")
     log = []
     async with aiohttp.ClientSession() as http:
@@ -223,85 +237,89 @@ async def run(cfg, sides, runs, think_runs, out):
             if r.get("error"):
                 raise SystemExit(f"{s.label} ({s.url}) does not answer: {r['error']}")
 
-        print(f"\n1. Turns, {runs} runs each (Jarvis's prompt, tools and finished thought; extra {cfg['llm'].get('extra')})")
-        print(f"   {'case':<22}" + "".join(f"{s.label:>26}" for s in sides))
-        totals = {s.label: [0, 0, []] for s in sides}
-        for name, user, ok in TURNS:
-            res = {s.label: [] for s in sides}
-            for _ in range(runs):
+        if "turns" in parts:
+            print(f"\n1. Turns, {runs} runs each (Jarvis's prompt, tools and finished thought; extra {cfg['llm'].get('extra')})")
+            print(f"   {'case':<22}" + "".join(f"{s.label:>26}" for s in sides))
+            totals = {s.label: [0, 0, []] for s in sides}
+            for name, user, ok in TURNS:
+                res = {s.label: [] for s in sides}
+                for _ in range(runs):
+                    for s in sides:
+                        r = await ask(http, s.url, turn_body(cfg, s, user))
+                        r["eyes"] = isinstance(user, str) and wants_eyes(user) and not (_AIM_EN.search(user) or _AIM_ZH.search(user))
+                        r["ok"] = bool(ok(r))
+                        res[s.label].append(r)
+                        log.append({"part": "turn", "case": name, "side": s.label, **r})
+                cells = []
                 for s in sides:
-                    r = await ask(http, s.url, turn_body(cfg, s, user))
-                    r["ok"] = bool(ok(r))
-                    res[s.label].append(r)
-                    log.append({"part": "turn", "case": name, "side": s.label, **r})
-            cells = []
-            for s in sides:
-                rs = res[s.label]
-                good = sum(r["ok"] for r in rs)
-                firsts = [r["first_ms"] for r in rs if r["first_ms"]]
-                totals[s.label][0] += good
-                totals[s.label][1] += len(rs)
-                totals[s.label][2] += firsts
-                cells.append(f"{good}/{len(rs)} ok, {med(firsts):5.0f} ms")
-            print(f"   {name:<22}" + "".join(f"{c:>26}" for c in cells))
-            for s in sides:
-                for r in res[s.label]:
-                    if not r["ok"]:
-                        got = r.get("error") or ((r["calls"][0]["name"] + r["calls"][0]["arguments"]) if r["calls"]
-                                                 else r["text"][:70])
-                        print(f"        {s.label} wrong: {got!r}")
-                        break
-        print("   " + "-" * 22 + "".join(f"{'':>26}" for _ in sides))
-        print(f"   {'all':<22}" + "".join(
-            f"{f'{t[0]}/{t[1]} ok, {med(t[2]):5.0f} ms':>26}" for t in totals.values()))
-
-        index = json.loads((ROOMS / "index.json").read_text())
-        print(f"\n2. Vision: {len(index)} pictures of the simulator's rooms (the look prompt)")
-        vis = {s.label: [] for s in sides}
-        for item in index:
-            jpg = (ROOMS / item["file"]).read_bytes()
-            for s in sides:
-                r = await ask(http, s.url, vision_body(cfg, s, item, jpg))
-                r["score"] = score_room(item, r["text"])
-                vis[s.label].append(r)
-                log.append({"part": "vision", "file": item["file"], "side": s.label, **r})
-        for s in sides:
-            rs = vis[s.label]
-            rate = lambda k: [r["score"][k] for r in rs if r["score"][k] is not None]
-            k, c_, t = rate("kind"), rate("color"), rate("text")
-            print(f"   {s.label:<10} kind {sum(k)}/{len(k)}, colour {sum(c_)}/{len(c_)}, sign text {sum(t)}/{len(t)}; "
-                  f"first text {med([r['first_ms'] for r in rs if r['first_ms']]):.0f} ms, "
-                  f"done {med([r['done_ms'] for r in rs]):.0f} ms median")
-
-        print(f"\n3. Thinking on (effort high, no finished thought, cap 4096 tokens), {think_runs} runs each")
-        print(f"   {'case':<10}" + "".join(f"{s.label:>40}" for s in sides))
-        tt = {s.label: [0, 0, 0, [], []] for s in sides}
-        for name, prompt, ok in THINKING:
-            cells = []
-            res = {s.label: [] for s in sides}
-            for _ in range(think_runs):
+                    rs = res[s.label]
+                    good = sum(r["ok"] for r in rs)
+                    firsts = [r["first_ms"] for r in rs if r["first_ms"]]
+                    totals[s.label][0] += good
+                    totals[s.label][1] += len(rs)
+                    totals[s.label][2] += firsts
+                    cells.append(f"{good}/{len(rs)} ok, {med(firsts):5.0f} ms")
+                print(f"   {name:<22}" + "".join(f"{c:>26}" for c in cells))
                 for s in sides:
-                    r = await ask(http, s.url, think_body(cfg, s, prompt))
-                    r["ok"] = bool(ok(r["text"])) and r["finish"] != "length"
-                    r["reasoning"] += r.get("reasoning_inline", 0)
-                    res[s.label].append(r)
-                    log.append({"part": "thinking", "case": name, "side": s.label, **r})
+                    for r in res[s.label]:
+                        if not r["ok"]:
+                            got = r.get("error") or ((r["calls"][0]["name"] + r["calls"][0]["arguments"]) if r["calls"]
+                                                     else r["text"][:70])
+                            print(f"        {s.label} wrong: {got!r}")
+                            break
+            print("   " + "-" * 22 + "".join(f"{'':>26}" for _ in sides))
+            print(f"   {'all':<22}" + "".join(
+                f"{f'{t[0]}/{t[1]} ok, {med(t[2]):5.0f} ms':>26}" for t in totals.values()))
+
+        if "vision" in parts:
+            index = json.loads((ROOMS / "index.json").read_text())
+            print(f"\n2. Vision: {len(index)} pictures of the simulator's rooms (the look prompt)")
+            vis = {s.label: [] for s in sides}
+            for item in index:
+                jpg = (ROOMS / item["file"]).read_bytes()
+                for s in sides:
+                    r = await ask(http, s.url, vision_body(cfg, s, item, jpg))
+                    r["score"] = score_room(item, r["text"])
+                    vis[s.label].append(r)
+                    log.append({"part": "vision", "file": item["file"], "side": s.label, **r})
             for s in sides:
-                rs = res[s.label]
-                good, cut = sum(r["ok"] for r in rs), sum(r["finish"] == "length" for r in rs)
+                rs = vis[s.label]
+                rate = lambda k: [r["score"][k] for r in rs if r["score"][k] is not None]
+                k, c_, t = rate("kind"), rate("color"), rate("text")
+                print(f"   {s.label:<10} kind {sum(k)}/{len(k)}, colour {sum(c_)}/{len(c_)}, sign text {sum(t)}/{len(t)}; "
+                      f"first text {med([r['first_ms'] for r in rs if r['first_ms']]):.0f} ms, "
+                      f"done {med([r['done_ms'] for r in rs]):.0f} ms median")
+
+        if "thinking" in parts:
+            print(f"\n3. Thinking on (effort high, no finished thought, cap 4096 tokens), {think_runs} runs each")
+            print(f"   {'case':<10}" + "".join(f"{s.label:>40}" for s in sides))
+            tt = {s.label: [0, 0, 0, [], []] for s in sides}
+            for name, prompt, ok in THINKING:
+                cells = []
+                res = {s.label: [] for s in sides}
+                for _ in range(think_runs):
+                    for s in sides:
+                        r = await ask(http, s.url, think_body(cfg, s, prompt))
+                        r["ok"] = bool(ok(r["text"])) and r["finish"] != "length"
+                        r["reasoning"] += r.get("reasoning_inline", 0)
+                        res[s.label].append(r)
+                        log.append({"part": "thinking", "case": name, "side": s.label, **r})
+                for s in sides:
+                    rs = res[s.label]
+                    good, cut = sum(r["ok"] for r in rs), sum(r["finish"] == "length" for r in rs)
+                    t = tt[s.label]
+                    t[0] += good
+                    t[1] += len(rs)
+                    t[2] += cut
+                    t[3] += [r["reasoning"] for r in rs]
+                    t[4] += [r["done_ms"] for r in rs]
+                    cells.append(f"{good}/{len(rs)} ok, cut {cut}, think {med([r['reasoning'] for r in rs]):5.0f} ch, "
+                                 f"{med([r['done_ms'] for r in rs]) / 1000:4.1f} s")
+                print(f"   {name:<10}" + "".join(f"{c:>40}" for c in cells))
+            for s in sides:
                 t = tt[s.label]
-                t[0] += good
-                t[1] += len(rs)
-                t[2] += cut
-                t[3] += [r["reasoning"] for r in rs]
-                t[4] += [r["done_ms"] for r in rs]
-                cells.append(f"{good}/{len(rs)} ok, cut {cut}, think {med([r['reasoning'] for r in rs]):5.0f} ch, "
-                             f"{med([r['done_ms'] for r in rs]) / 1000:4.1f} s")
-            print(f"   {name:<10}" + "".join(f"{c:>40}" for c in cells))
-        for s in sides:
-            t = tt[s.label]
-            print(f"   {s.label:<10} all: {t[0]}/{t[1]} right, {t[2]} cut off at the cap; thinking "
-                  f"{med(t[3]):.0f} chars median, {max(t[3]) if t[3] else 0} most; {med(t[4]) / 1000:.1f} s median")
+                print(f"   {s.label:<10} all: {t[0]}/{t[1]} right, {t[2]} cut off at the cap; thinking "
+                      f"{med(t[3]):.0f} chars median, {max(t[3]) if t[3] else 0} most; {med(t[4]) / 1000:.1f} s median")
 
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     Path(out).write_text(json.dumps({"sides": [vars(s) | {"rows": None} for s in sides], "answers": log},
@@ -318,8 +336,9 @@ if __name__ == "__main__":
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--think-runs", type=int, default=3)
     ap.add_argument("--out", default=str(ROOT / "logs" / "llm_ab.json"))
+    ap.add_argument("--parts", default="turns,vision,thinking", help="any of turns, vision, thinking")
     a = ap.parse_args()
     cfg = config.load(a.config)
     sides = [Side("A", cfg["llm"]["url"], cfg["llm"]["model"]), Side(a.b_label, a.b_url, a.b_model)]
     print(f"A = {sides[0].model} at {sides[0].url} (Jarvis's)\n{a.b_label} = {a.b_model} at {a.b_url}")
-    asyncio.run(run(cfg, sides, a.runs, a.think_runs, a.out))
+    asyncio.run(run(cfg, sides, a.runs, a.think_runs, a.out, a.parts.split(",")))

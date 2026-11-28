@@ -124,12 +124,22 @@ def unit():
     camera_unit()
     from jarvis.turn import wants_eyes
     yes = ["What do you see?", "What am I holding?", "Can you read this for me?", "What colour is my shirt?",
-           "你看看这是什么", "我手里拿的是什么", "帮我读一下", "Look at this.", "How many fingers?"]
+           "你看看这是什么", "我手里拿的是什么", "帮我读一下", "Look at this.", "How many fingers?",
+           "我前面有什么？", "What's in front of me?"]
     no = ["Close the visor.", "What is the battery level?", "你好，现在几点？", "Hi, introduce yourself.",
           "Open the visor halfway.", "把面罩合上"]
     check("eyes guess: visual requests match, helmet commands do not",
           all(wants_eyes(t) for t in yes) and not any(wants_eyes(t) for t in no),
           ([t for t in yes if not wants_eyes(t)], [t for t in no if wants_eyes(t)]))
+    from jarvis.turn import aims_where_it_is
+
+    class HV:
+        state = {"turret": {"yaw": 0.0, "pitch": 0.0}}
+    aim = lambda y, p: {"name": "turret_aim", "arguments": json.dumps({"yaw": y, "pitch": p})}
+    check("an aim to where the turret already points is told apart from a real turn",
+          aims_where_it_is(HV, [aim(0, 0)]) and aims_where_it_is(HV, [{"name": "turret_home", "arguments": "{}"}])
+          and not aims_where_it_is(HV, [aim(-40, 0)]) and not aims_where_it_is(HV, [aim(0, 0), {"name": "visor_set",
+                                                                                       "arguments": "{}"}]))
     print("unit")
     f = _TagFilter()
     out = "".join(f.feed(x) for x in ["你<th", "ink>不要</thi", "nk>好", "<", "b>"])
