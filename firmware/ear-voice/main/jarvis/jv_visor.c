@@ -162,6 +162,18 @@ bool jv_visor_receive(jv_visor_t *v, const jv_servo_msg_t *m, uint32_t now, jv_v
     return memcmp(&was, &v->view, sizeof was) != 0;
 }
 
+bool jv_visor_in_motion(const jv_visor_t *v) { return v->busy || (v->view.online && v->view.moving); }
+
+uint32_t jv_visor_travel_ms(const jv_visor_t *v)
+{
+    unsigned speed = v->rx_speed;
+    if (v->busy && v->cmd.type == JV_SERVO_SET_SPEED && v->cmd.speed && (!speed || v->cmd.speed < speed)) {
+        speed = v->cmd.speed;
+    }
+    if (speed < JV_SERVO_SPEED_MIN) speed = JV_SERVO_SPEED_MIN;     /* not heard yet: the slowest */
+    return 10000u / speed;
+}
+
 const char *jv_visor_state_name(const jv_visor_view_t *view)
 {
     if (!view->online) return NULL;

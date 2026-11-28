@@ -13,7 +13,12 @@
 import { Room } from './scene.js';
 
 const D2R = Math.PI / 180;
-export const CAM_W = 640, CAM_H = 480, CAM_VFOV = 48;      // the XIAO ESP32S3 Sense's OV2640, about 62 x 48 deg
+// The XIAO ESP32S3 Sense's camera as now shipped: a fixed-focus OV5640 (Seeed stopped the OV2640,
+// then the OV3660). Seeed publishes no lens data for it; a usual 1/4" OV5640 module with a 4.1 mm
+// lens sees about 68 deg diagonally, 55 x 42 (to check on the real part). VGA JPEG frames, as the
+// ESP32-S3 streams them.
+export const CAM_W = 640, CAM_H = 480, CAM_VFOV = 42;
+export const CAM_HFOV = 2 * Math.atan(Math.tan((CAM_VFOV / 2) * Math.PI / 180) * CAM_W / CAM_H) * 180 / Math.PI;
 const CAM_EXPOSURE = 1.2;                                   // the camera's auto exposure, for a dim room
 
 export class HelmetView {

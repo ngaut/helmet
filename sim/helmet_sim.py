@@ -1,4 +1,4 @@
-"""Helmet simulator: pretends to be the left-ear badge gateway + the mainboard and talks to the Jarvis server.
+"""Helmet simulator: pretends to be the left-ear badge gateway + the turret and talks to the Jarvis server.
 
   python sim/helmet_sim.py                       interactive: type to talk; /r to talk through the Mac mic; /q quits
   python sim/helmet_sim.py --text "Close the visor."   say one thing, then exit

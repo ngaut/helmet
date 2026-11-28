@@ -43,7 +43,9 @@ export class Task {
     this.value = 0;
     this.area = 0;
     this.failed = null;
+    this.dead = false;        // the board lost power: never resumed again
   }
+  kill() { this.dead = true; }
   bind(x) {
     this.x = x;
     this.area = x[this.areaExport]();
@@ -74,6 +76,7 @@ export class Task {
     if (x.asyncify_get_state() !== 1) return;     // returned for good (jv_client_run never does)
     x.asyncify_stop_unwind();
     this.pending.then((v) => { this.value = v | 0; }, () => { this.value = 0; }).then(() => {
+      if (this.dead) return;
       x.asyncify_start_rewind(this.area);
       this.run(entry);
     });
@@ -236,7 +239,8 @@ class Badge {
 // hooks: log(side, text), radio(event) for the page's radio view, audio(pcmInt16) and flush() for
 // Jarvis's voice as the badge plays it, speaker() -> 0..100 or -1 when nothing plays,
 // wsUrl(path), port() (Jarvis's, for the discovery answer), getKey() -> "device:key" or null,
-// tap(text) and tapOut(text) see each text message Jarvis and the badge send (the page's log).
+// tap(text) and tapOut(text) see each text message Jarvis and the badge send (the page's log),
+// espnow(frame, channel) gets the badge's visor status broadcasts (for the turret).
 export async function loadBadges(leftBytes, rightBytes, hooks, now) {
   let left, right;
   const seed = () => {
@@ -266,6 +270,12 @@ export async function loadBadges(leftBytes, rightBytes, hooks, now) {
         right.putBytes(1, [0x24, 0x58, 0x7c, 0x11, 0x22, 0x33]);
         rx.right_light_rx(len);
       }
+    },
+    // The visor status broadcast (losses already applied by the badge's radio): to the turret.
+    status_tx: (ptr, len, ch) => {
+      const frame = new Uint8Array(lx.memory.buffer, ptr, len).slice();
+      hooks.radio?.({ kind: 'status', channel: ch, heard: true, frame });
+      hooks.espnow?.(frame, ch);
     },
   });
   left = new Badge(lx, 'left');

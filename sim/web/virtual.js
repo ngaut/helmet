@@ -5,7 +5,7 @@
 //     gives the same result every time;
 //   - a scripted Jarvis in place of the WebSocket: it speaks the real protocol (handshake, status,
 //     transcript, reply, cmd/ack, pcm16 audio) with given answers and timings, to the badge and
-//     mainboard firmware, which do everything else themselves.
+//     turret firmware, which do everything else themselves.
 // The page's own code is unchanged; clock.js sees __virtual and uses these timers.
 // SPDX-License-Identifier: Apache-2.0
 (() => {

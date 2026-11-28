@@ -185,7 +185,7 @@ button pairs with it directly. Build, host test and flashing: `firmware/ear-moti
 
 - The server listens on the LAN (the helmet must reach it), so the device key must not be the default: the server refuses to start on the LAN with `change-me`.
 - The admin page and `/api` answer localhost only, because they show conversations and can speak for the helmet (which moves the visor). They also refuse unexpected `Host` headers (DNS rebinding) and non-JSON POSTs (cross-site requests). Set `server.admin_from_lan = true` to open them to the LAN.
-- Jarvis only gets tools for parts the helmet reported; there is no laser tool. The mainboard re-checks every command.
+- Jarvis only gets tools for parts the helmet reported; there is no laser tool. The node that carries out a command re-checks it.
 - Every badge gets its own key when it is paired (`devices.json`, beside `config.toml`, mode 0600)
   and can be revoked on the admin page. The simulator and the mainboard use `server.device_key` as
   device `shared`.
@@ -254,7 +254,7 @@ extension/       Helmet Motion browser extension (motion games)
 firmware/        ear-motion: right-ear badge head tracker (BLE motion service) + side lighting
                  ear-voice: left-ear badge, Jarvis's face, microphone and speaker (Wi-Fi), drives the visor
                  common/helmet_light: the reactor side lighting shared by both badges
-                 common/turret_ctl: the crown turret's motion controller (simulator; mainboard later)
+                 common/turret_ctl: the crown turret's motion controller (the turret node: firmware/turret/core)
                  reactor: optional reactor controller patch (follow the badges' channel)
                  visor-receiver: rebuild the visor's ESP32-C3 with the left badge's MAC
 server/jarvis/   gateway (WebSocket + admin page), turn pipeline, tools, backends (ASR / LLM / TTS), self-check

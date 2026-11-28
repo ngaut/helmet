@@ -183,12 +183,12 @@
     <div class="row"><span>Head yaw</span><input class="grow" type="range" id="yaw" min="-70" max="70" value="0"><output id="yawOut">0°</output></div>
     <div class="row"><span>Head pitch</span><input class="grow" type="range" id="pitch" min="-40" max="40" value="0"><output id="pitchOut">0°</output></div>
     <div class="row"><span class="grow">Head gestures</span><button id="nod">Nod</button><button id="shake">Shake</button></div>
-    <div class="note">Radio: ESP-NOW between the badges and the receiver is simulated in the page; the receiver scans channels until it hears the left badge.</div>
+    <div class="note">Radio: ESP-NOW between the badges, the receiver and the turret is simulated in the page; the receiver scans channels until it hears the left badge.</div>
   </section>
   <section>
     <h3>Crown turret</h3>
     <div class="row"><label class="switch"><input type="checkbox" id="tAttached" checked><span></span></label>
-      <span class="grow">Attached (magnetic mount)</span></div>
+      <span class="grow">Plugged in (magnetic mount; its power)</span></div>
     <div class="row"><label class="switch"><input type="checkbox" id="tTrack"><span></span></label>
       <span class="grow">Track the moving target</span><button id="tHome">Home</button></div>
     <div class="row"><span>Yaw</span><input class="grow" type="range" id="tYaw" min="-180" max="180" value="0"><output id="tYawOut">0°</output></div>
@@ -196,19 +196,20 @@
     <dl class="facts" style="max-width:none">
       <dt>Yaw / pitch</dt><dd id="tPose">—</dd>
       <dt>Mode</dt><dd id="tMode">—</dd>
+      <dt>Head (its IMU)</dt><dd id="tHead">—</dd>
       <dt>Camera light</dt><dd id="tLight">off</dd>
       <dt>Laser</dt><dd>off (no laser tool)</dd>
     </dl>
     <div class="row"><span class="grow">Room <output id="roomOut" style="min-width:0;text-align:left">standard</output></span>
       <button id="roomNew">Random</button><button id="roomStd">Standard</button></div>
-    <div class="note">Ask Jarvis to aim it (“turn the turret 40 degrees left”) or to look (“what's on the table?”): it sees through this camera.</div>
+    <div class="note">Ask Jarvis to aim it (“turn the turret 40 degrees left”) or to look (“what's on the table?”): it sees through this camera. The turret is its own node (the XIAO in its stage), with its own IMU; it holds still while the left badge says the visor may be moving.</div>
   </section>
   <section>
     <h3>Faults</h3>
     <div class="row"><label class="switch"><input type="checkbox" id="fxBadgeWifi"><span></span></label>
       <span class="grow">Badge Wi-Fi down</span></div>
-    <div class="row"><label class="switch"><input type="checkbox" id="fxMbWifi"><span></span></label>
-      <span class="grow">Mainboard Wi-Fi down</span></div>
+    <div class="row"><label class="switch"><input type="checkbox" id="fxTurretWifi"><span></span></label>
+      <span class="grow">Turret Wi-Fi down</span></div>
     <div class="row"><span>Net delay</span><input class="grow" type="range" id="fxLatency" min="0" max="800" step="50" value="0"><output id="fxLatencyOut">0 ms</output></div>
     <div class="row"><span>Radio loss</span><input class="grow" type="range" id="fxLoss" min="0" max="90" step="10" value="0"><output id="fxLossOut">0%</output></div>
     <div class="row"><label class="switch"><input type="checkbox" id="fxBlock"><span></span></label>

@@ -28,6 +28,7 @@ idf_component_register(
         "jarvis/jv_crypto.c"
         "jarvis/jv_visor.c"
         "jarvis/jv_visor_link.c"
+        "jarvis/jv_visor_status.c"
         "jarvis/jv_port_esp.c"
         "voice.c"
         "visor.c"

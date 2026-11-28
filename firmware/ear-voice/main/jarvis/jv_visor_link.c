@@ -14,6 +14,7 @@ void jv_visor_link_init(jv_visor_link_t *l, jv_client_t *client, const char *bas
     l->mu = jv_mutex_new();
     l->reported = "";
     jv_visor_init(&l->visor, session, jv_now_ms());
+    jv_visor_status_tx_init(&l->status, session ^ 0x5a5a5a5au);
 }
 
 static void finish(jv_visor_link_t *l, const jv_visor_event_t *ev)
@@ -96,6 +97,17 @@ void jv_visor_link_packet(jv_visor_link_t *l, const uint8_t *data, size_t len, u
     finish(l, &ev);
     report(l);
     jv_unlock(l->mu);
+}
+
+bool jv_visor_link_status(jv_visor_link_t *l, uint32_t now, uint8_t out[JV_VISOR_STATUS_BYTES])
+{
+    jv_lock(l->mu);
+    const jv_visor_t *v = &l->visor;
+    bool go = jv_visor_status_tx_tick(&l->status, now, v->view.online, v->busy ? v->want_position == JV_SERVO_OPEN
+                                                                                 : v->view.position == JV_SERVO_OPEN,
+                                      jv_visor_in_motion(v), jv_visor_travel_ms(v), out);
+    jv_unlock(l->mu);
+    return go;
 }
 
 jv_visor_view_t jv_visor_link_view(jv_visor_link_t *l)

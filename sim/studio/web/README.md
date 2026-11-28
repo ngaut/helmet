@@ -25,7 +25,7 @@ The film says this on screen (bottom right, and on the end card).
     advances it one frame at a time, so the result does not depend on the machine's speed.
   - It stands in for the assistant's server. It speaks the real protocol (handshake, status,
     transcript, reply, cmd/ack, pcm16 audio) with the recorded answers and timings. The badge
-    firmware and the mainboard stand-in carry out the commands themselves: the visor moves when the
+    firmware and the turret firmware carry out the commands themselves: the visor moves when the
     receiver answers, and the turret turns at its servo speed.
   - It draws the film's layout, captions and cards.
 - `sim/web/virtual_audio.js` stands in for the page's audio while filming. It logs when each sentence would play,

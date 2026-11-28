@@ -5,7 +5,7 @@ ring), pitch SCS0009 (−35°…+60°). Portable C, no hardware calls: the calle
 to the servos (goal position) and supplies the time, the IMU's head angles, the visor interlock
 and the camera's detections. See `include/turret_ctl.h` for the behaviour.
 
-Used today by the web simulator (`sim/web/badges/turret_wasm.c`); the helmet mainboard firmware
+Used today by the web simulator (`sim/web/badges/turret_wasm.c`); the turret node firmware (`firmware/turret/core`)
 is to use the same code. The laser is never switched on by this code.
 
     bash tests/run.sh       # host tests

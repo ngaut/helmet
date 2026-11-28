@@ -1,5 +1,5 @@
 """Tools Jarvis can call. Only tools whose capability (cap) the helmet reported are offered.
-The helmet mainboard checks every command again (interlocks, limits); this validation is only
+The node that carries out a command (badge, turret) checks it again (interlocks, limits); this validation is only
 the first line. There is deliberately no laser tool."""
 import datetime
 import json

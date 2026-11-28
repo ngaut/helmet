@@ -1,7 +1,7 @@
 """The helmet as one thing, made of the nodes connected now.
 
-Each node (the left ear badge, later the helmet mainboard; in the web simulator, its badge and its
-mainboard stand-in) has its own connection, caps and state. A turn runs on the node the wearer
+Each node (the left ear badge and the crown turret, which has its own computer and Wi-Fi; in the
+web simulator, both as their firmware) has its own connection, caps and state. A turn runs on the node the wearer
 spoke to, but may use any part of the helmet: the tools offered are the union of every node's
 caps, and each command goes to the node that has the part (the speaking node first). Status reads
 every node's state, the speaking node's own fields last.

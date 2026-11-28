@@ -119,6 +119,12 @@ bool jv_visor_tick(jv_visor_t *v, uint32_t now, jv_servo_msg_t *out, jv_visor_ev
    command in flight. */
 bool jv_visor_receive(jv_visor_t *v, const jv_servo_msg_t *m, uint32_t now, jv_visor_event_t *ev);
 
+/* The visor may be moving: a command in flight, or the receiver's servo pulse still travelling
+   (what the visor status broadcast reports, jv_visor_status.h). */
+bool jv_visor_in_motion(const jv_visor_t *v);
+/* A full travel at the speed in use (or about to be), in ms: 10000 / speed. */
+uint32_t jv_visor_travel_ms(const jv_visor_t *v);
+
 /* "closed" / "open" / "closing" / "opening", or NULL while offline. */
 const char *jv_visor_state_name(const jv_visor_view_t *view);
 

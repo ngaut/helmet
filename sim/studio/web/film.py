@@ -4,7 +4,7 @@ The page (server/jarvis/sim_web) runs as it does for the wearer: the badge firmw
 (screens, Jarvis client, visor link, lighting), the turret controller, the 3D helmet from the CAD
 and the room. sim/web/virtual.js puts it on a virtual clock and stands in for Jarvis with the answers and
 response times recorded from the real models on the Mac (2026-11-27); the firmware and the
-mainboard stand-in do everything else. Every frame is rendered, so the result does not depend on
+turret firmware do everything else. Every frame is rendered, so the result does not depend on
 the machine's speed. Nothing is recorded from a microphone or a screen.
 
     python3 sim/studio/web/film.py <work>         work/: lines.json, audio/<id>.wav, helmet_model.bin
@@ -245,11 +245,11 @@ async def shoot(work, p, voices16, scenes, stills, out):
         # setup: the badge finds "Jarvis", the visor receiver finds the badge (channel scan)
         for _ in range(60):
             await page.evaluate("__film.run(1000)")
-            ready = await page.evaluate("__sim.link === 3 && __sim.visor === 'closed' && __sim.mainboard === 'online'")
+            ready = await page.evaluate("__sim.link === 3 && __sim.visor === 'closed' && __sim.turretNode === 'online'")
             if ready:
                 break
         await page.evaluate("__film.run(1500)")
-        print("setup:", await page.evaluate("[__sim.link, __sim.visor, __sim.mainboard, __film.log.join('; ')]"), flush=True)
+        print("setup:", await page.evaluate("[__sim.link, __sim.visor, __sim.turretNode, __film.log.join('; ')]"), flush=True)
         await page.evaluate("__film.t0 = __film.now()")
 
         cuts = [0] + [int((pr[0] - 0.8) * FPS) for pr in p["presses"]] + [int(p["outro"] * FPS), total_frames]

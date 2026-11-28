@@ -3,7 +3,7 @@ firmware's timing checked to the millisecond, and the same run twice gives the s
 
     python3 tests/test_sim_virtual.py          (needs: pip install playwright; Chrome)
 
-What it checks, with the badge, receiver and mainboard firmware in WebAssembly:
+What it checks, with the badge, receiver and turret firmware in WebAssembly:
   - the visor opens in 10000/12 ms and closes in 10000/7 ms (the badge sets the receiver's speed);
   - a turret command that arrives while the visor moves waits for it (the interlock), then is
     acked on arrival;
@@ -66,9 +66,9 @@ async def run_once(browser):
     await page.evaluate("(t) => { __virtual.turns = t; }", TURNS)
     for _ in range(40):                          # the badge finds "Jarvis", the receiver finds the badge
         await page.evaluate("__virtual.run(1000)")
-        if await page.evaluate("__sim.link === 3 && __sim.visor === 'closed' && __sim.mainboard === 'online'"):
+        if await page.evaluate("__sim.link === 3 && __sim.visor === 'closed' && __sim.turretNode === 'online'"):
             break
-    ready = await page.evaluate("[__sim.link, __sim.visor, __sim.mainboard]")
+    ready = await page.evaluate("[__sim.link, __sim.visor, __sim.turretNode]")
     t0 = await page.evaluate("__virtual.now()")
     samples = []                                  # (ms, visor travel, turret yaw)
 
@@ -104,7 +104,7 @@ async def main():
         two = await run_once(browser)
         await browser.close()
 
-    check("setup: the badge firmware is online, the receiver found, the mainboard online",
+    check("setup: the badge firmware is online, the receiver found, the turret online",
           one["ready"] == [3, "closed", "online"], one["ready"])
     s = one["samples"]
     # sim.travel is read from the panel (every ~120 ms); the moves are timed from the samples
@@ -120,7 +120,7 @@ async def main():
           aim_ack is not None and closed_at is not None and aim_ack >= closed_at + closed - 150
           and acks["turret_aim"]["ok"], (aim_sent, aim_ack, closed_at, closed))
     check("every command reached its node and was acked",
-          all(c.get("node") in ("left-badge", "mainboard") for c in one["log"] if "ack" not in c)
+          all(c.get("node") in ("left-badge", "turret") for c in one["log"] if "ack" not in c)
           and all(c["ok"] for c in one["log"] if "ack" in c) and len(acks) == 2, one["log"])
     check("deterministic: a second run from a fresh page gives the same log, to the millisecond",
           one["log"] == two["log"] and one["samples"] == two["samples"],

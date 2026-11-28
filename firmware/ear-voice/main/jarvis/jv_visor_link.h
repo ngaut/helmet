@@ -14,6 +14,7 @@
 #include "jv_client.h"
 #include "jv_port.h"
 #include "jv_visor.h"
+#include "jv_visor_status.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -26,6 +27,7 @@ typedef struct {
     jv_visor_t visor;
     const char *reported;         /* last "visor" state sent to Jarvis ("" = none yet) */
     bool caps_visor;              /* "visor" currently in the caps sent to Jarvis */
+    jv_visor_status_tx_t status;  /* the visor status broadcast (radio task) */
 } jv_visor_link_t;
 
 typedef void (*jv_visor_send_fn)(const jv_servo_msg_t *m, void *user);
@@ -40,6 +42,10 @@ void jv_visor_link_tick(jv_visor_link_t *l, uint32_t now, jv_visor_send_fn send,
 
 /* Radio task: a packet that arrived from the receiver's MAC. */
 void jv_visor_link_packet(jv_visor_link_t *l, const uint8_t *data, size_t len, uint32_t now);
+
+/* Radio task, after jv_visor_link_tick: true and `out` filled when the visor status broadcast
+   (jv_visor_status.h, for the turret's interlock) should go out now. */
+bool jv_visor_link_status(jv_visor_link_t *l, uint32_t now, uint8_t out[JV_VISOR_STATUS_BYTES]);
 
 /* A copy of what the receiver last reported (for the screen and the lighting). */
 jv_visor_view_t jv_visor_link_view(jv_visor_link_t *l);

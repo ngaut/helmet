@@ -42,7 +42,7 @@ WebSocket: `ws://<Mac address>:8765/helmet`. Defined in `server/jarvis/protocol.
      `config.toml` (the simulator, the mainboard). `cnonce` is 16 fresh random bytes, in hex.
    - `caps` lists what this helmet has right now. Jarvis only sees the matching tools (turret tools need `turret`).
    - After a reconnect with the same `node`, Jarvis still remembers the conversation.
-   - The nodes of one helmet (the left badge, the mainboard) are one helmet to Jarvis: their caps
+   - The nodes of one helmet (the left badge, the turret) are one helmet to Jarvis: their caps
      add up and each command goes to the node that has the part. Which helmet a node belongs to
      comes from its device key: paired badges and the shared key are the wearer's helmet `main`,
      the web simulator's key is the helmet `sim` (a shared-key client may name another helmet with
@@ -109,7 +109,8 @@ The server sends `cmd`; the helmet executes it and answers `ack`. With no ack wi
   receiver answers. The receiver has one servo speed; the badge sets it before each move when it
   differs (`CONFIG_JV_VISOR_OPEN_SPEED` 12 / `CONFIG_JV_VISOR_CLOSE_SPEED` 7, in µs of pulse per
   10 ms: 90° takes 10000 / speed ms; a stock receiver goes no slower than 10).
-- The mainboard must check every command again (interlocks, limits, current) and may refuse it.
+- The node that carries out a command (the left badge for the visor, the turret for its servos) must check it
+  again (interlocks, limits, current) and may refuse it.
 - There is no laser tool.
 - Turret commands are acked when the sensor head has arrived (about 0.5 s for 90°), so a picture
   taken right after shows the new direction. While the visor moves the turret holds still and the

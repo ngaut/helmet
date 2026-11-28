@@ -1,9 +1,10 @@
 // The simulator page: wires the badges (firmware in WebAssembly), audio and the 3D helmet together.
 // The left badge is the firmware end to end: its screen and pad, voice.c and jv_client.c (Jarvis
 // discovery, handshake, turns, acks, reconnects), the visor link and the side lighting. The page
-// plays the network, radio, microphone and speaker. The helmet mainboard is firmware too
-// (firmware/mainboard/core with common/turret_ctl and the same jv_client.c): a second Jarvis node
-// with the crown turret and its camera; the page plays its camera, IMU input and detector.
+// plays the network, radio, microphone and speaker. The crown turret is firmware too
+// (firmware/turret/core with common/turret_ctl, the IMU fusion and the same jv_client.c): the
+// XIAO in its stage, a second Jarvis node on its own Wi-Fi; it hears the badge's visor status
+// broadcast for its interlock. The page plays its camera, the head's true pose and the detector.
 // SPDX-License-Identifier: Apache-2.0
 
 import { Audio } from './audio.js';
@@ -11,8 +12,8 @@ import { clock } from './clock.js';
 import { installEval } from './eval.js';
 import { loadBadges, LINK, PHASE } from './badges.js';
 import { decodeModel, encodeModel, partsFromPreviewHtml } from './model.js';
-import { loadMainboard } from './mainboard.js';
-import { CAM_H, CAM_W, HelmetView } from './view3d.js';
+import { loadTurret } from './turret.js';
+import { CAM_H, CAM_HFOV, CAM_W, HelmetView } from './view3d.js';
 
 const $ = (id) => document.getElementById(id);
 const audio = new Audio();
@@ -20,7 +21,7 @@ const view = new HelmetView($('stage'));
 window.__view = view;          // camera control for tests and the film recorder
 const sim = {
   link: LINK.FINDING, detail: '', phase: 'idle', heard: '', talking: false, mood: '',
-  mainboard: 'connecting', pose: { yaw: 0, pitch: 0, roll: 0 }, stream: false,
+  turretNode: 'connecting', pose: { yaw: 0, pitch: 0, roll: 0 }, stream: false,
   turretAttached: true, turret: null,
   base: { yaw: 0, pitch: 0, roll: 0 }, anim: null,
 };
@@ -61,7 +62,7 @@ function fatal(msg) {
   $('linkText').textContent = msg;
   throw new Error(msg);
 }
-const [lb, rb, mbb] = await Promise.all(['left.wasm', 'right.wasm', 'mainboard.wasm'].map((f) => fetch(f).then((r) => {
+const [lb, rb, tb] = await Promise.all(['left.wasm', 'right.wasm', 'turret.wasm'].map((f) => fetch(f).then((r) => {
   if (!r.ok) fatal(`cannot load ${f} (${r.status})`);
   return r.arrayBuffer();
 })));
@@ -73,6 +74,7 @@ async function simKey() {
   if (!r.ok) throw new Error(`sim key: ${r.status}`);
   return r.json();
 }
+let turret = null;            // the crown turret (below); the badge's broadcasts reach it once it is up
 const badges = await loadBadges(lb, rb, {
   log: (side, text) => log(`${side} ${text}`),
   wsUrl: (path) => wsBase + path,
@@ -89,24 +91,26 @@ const badges = await loadBadges(lb, rb, {
     if (m?.type === 'hello') log(`L hello: node ${m.node}, fw ${m.fw}, device ${m.device}`);
     if (m?.type === 'ack') log(`L ack ${m.id}: ${m.ok ? 'ok' : m.error}`);
   },
+  // The badge's visor status broadcast, heard by the turret on the same Wi-Fi channel (6).
+  espnow: (frame) => turret?.espnow(frame, performance.now()),
 }, performance.now());
 badges.receiverPower(true);
 
-// ---------- the mainboard: its Jarvis node, the crown turret and its camera ----------
-const turret = await loadMainboard(mbb, {
+// ---------- the turret: its own Jarvis node (the XIAO in the stage) and its camera ----------
+turret = await loadTurret(tb, {
   log: (side, text) => log(`${side} ${text}`),
   wsUrl: (path) => wsBase + path,
   port: () => +location.port || (location.protocol === 'https:' ? 443 : 80),
   getKey: async () => { const k = await simKey(); return `${k.device}:${k.key}`; },
-  tap: (text) => { try { onMainboardMessage(JSON.parse(text)); } catch { /* not JSON */ } },
+  tap: (text) => { try { onTurretMessage(JSON.parse(text)); } catch { /* not JSON */ } },
   tapOut: (text) => {
     let m;
     try { m = JSON.parse(text); } catch { return; }
-    if (Array.isArray(m?.caps)) sim.mbCaps = m.caps;
-    if (m?.type === 'hello') log(`M hello: node ${m.node}, fw ${m.fw}, device ${m.device}`);
-    if (m?.type === 'ack') log(`M ack ${m.id}: ${m.ok ? 'ok' : m.error}`);
+    if (Array.isArray(m?.caps)) sim.turretCaps = m.caps;
+    if (m?.type === 'hello') log(`T hello: node ${m.node}, fw ${m.fw}, device ${m.device}`);
+    if (m?.type === 'ack') log(`T ack ${m.id}: ${m.ok ? 'ok' : m.error}`);
   },
-  closed: () => { if (sim.mainboard === 'online') log('M mainboard offline'); sim.mainboard = 'offline'; },
+  closed: () => { if (sim.turretNode === 'online') log('T turret offline'); sim.turretNode = 'offline'; },
   // The turret camera: the 3D view from its lens, as of now (pictures need the CAD model's turret).
   cameraReady: () => view.loaded && view.hasTurret && !sim.cameraBroken,
   camera: () => {
@@ -116,8 +120,7 @@ const turret = await loadMainboard(mbb, {
     return { jpg: view.snapshot(), w: CAM_W, h: CAM_H };
   },
 }, performance.now());
-turret.attach(true);
-function allCaps() { return sim.mbCaps || []; }
+function allCaps() { return sim.turretCaps || []; }
 
 let replyEl = null;
 function onChat(m) {
@@ -172,21 +175,21 @@ function replaced() {
 }
 $('takeBack').addEventListener('click', () => location.reload());
 
-function onMainboardMessage(m) {
+function onTurretMessage(m) {
   if (m?.type === 'error' && String(m.message).startsWith('replaced')) { replaced(); return; }
-  // Revoked on the admin page: the mainboard has no screen to hold a dot on, so the simulator
+  // Revoked on the admin page: the turret has no screen to hold a dot on, so the simulator
   // re-pairs it at once (it loads the simulator's new key, as the badge does when its dot is held).
   if (m?.type === 'error' && /unknown device|bad key/.test(String(m.message))) {
-    log('M Jarvis does not know this mainboard: pairing it again with the simulator\'s key');
+    log('T Jarvis does not know this turret: pairing it again with the simulator\'s key');
     turret.forget();
     return;
   }
   if (m?.type === 'welcome') {
-    sim.mainboard = 'online';
-    log(`M welcome: session ${m.session}, tools ${m.tools.join(', ')}`);
+    sim.turretNode = 'online';
+    log(`T welcome: session ${m.session}, tools ${m.tools.join(', ')}`);
     return;
   }
-  if (m?.type === 'cmd') m.node = 'mainboard';
+  if (m?.type === 'cmd') m.node = 'turret';
   onChat(m);
 }
 
@@ -285,12 +288,13 @@ for (const k of ['yaw', 'pitch']) {
   });
 }
 
-$('tAttached').addEventListener('change', (e) => {
+// The magnetic mount: the pogo pins are the turret's power, so off the helmet it is off.
+$('tAttached').addEventListener('change', async (e) => {
   sim.turretAttached = e.target.checked;
-  turret.attach(sim.turretAttached);
   view.setTurretAttached(sim.turretAttached);
   if (!sim.turretAttached) $('tTrack').checked = false;
-  log(`T turret ${sim.turretAttached ? 'attached' : 'came off (magnetic mount)'}`);
+  log(`T turret ${sim.turretAttached ? 'put back: it boots' : 'came off (magnetic mount): it is off'}`);
+  await turret.power(sim.turretAttached, performance.now());
 });
 $('tTrack').addEventListener('change', (e) => {
   turret.track(e.target.checked);
@@ -323,9 +327,9 @@ $('fxBadgeWifi').addEventListener('change', (e) => {
   badges.sockets.setOffline(e.target.checked);
   fault(e.target.checked ? 'badge Wi-Fi down' : 'badge Wi-Fi back');
 });
-$('fxMbWifi').addEventListener('change', (e) => {
+$('fxTurretWifi').addEventListener('change', (e) => {
   turret.sockets.setOffline(e.target.checked);
-  fault(e.target.checked ? 'mainboard Wi-Fi down' : 'mainboard Wi-Fi back');
+  fault(e.target.checked ? 'turret Wi-Fi down' : 'turret Wi-Fi back');
 });
 $('fxLatency').addEventListener('input', (e) => {
   badges.sockets.latency = turret.sockets.latency = +e.target.value;
@@ -391,7 +395,7 @@ $('pick').addEventListener('change', (e) => e.target.files[0] && importFile(e.ta
 // ---------- the loop ----------
 const imgs = { left: new ImageData(360, 360), right: new ImageData(360, 360) };
 const ctxs = { left: $('left').getContext('2d'), right: $('right').getContext('2d') };
-let lastPanel = 0, lastTravel = 0, lastDetect = 0, lastBox = null;
+let lastPanel = 0, lastDetect = 0, lastBox = null;
 const detections = [];        // detections waiting out the detector's latency
 const DETECT_MS = 166, DETECT_LATENCY = 120;       // ESP32-S3 detector: about 6 a second
 
@@ -410,13 +414,6 @@ function rand() {                         // mulberry32
 }
 const gauss = () => Math.sqrt(-2 * Math.log(rand() + 1e-12)) * Math.cos(2 * Math.PI * rand());
 let nextDetect = 0, lastSeen = null;
-// The head's angles as the mainboard gets them: the right badge's own estimate (its IMU fusion,
-// noise and drift included), or the true pose with ideal sensors.
-function headForTurret() {
-  if (sim.ideal) return sim.pose;
-  const f = badges.fused();
-  return { yaw: f.yaw, pitch: f.pitch, roll: f.roll };
-}
 function detect(now) {
   const mode = turret.mode();
   if (mode !== 'tracking' && mode !== 'target lost') { lastBox = null; sim.trackErr = null; return; }
@@ -434,7 +431,7 @@ function detect(now) {
     if (!ideal) {
       const miss = 0.08 + (speed > 40 ? 0.4 : 0) + (t.dist > 3500 ? 0.1 : 0);
       if (found && rand() < miss) found = false;
-      const px = CAM_W / 62;              // pixels per degree near the centre
+      const px = CAM_W / CAM_HFOV;        // pixels per degree near the centre
       if (found) {
         const dy = 0.4 * gauss(), dp = 0.4 * gauss();
         b = { ...t, yaw: t.yaw + dy, pitch: t.pitch + dp, x: t.x + dy * px, y: t.y - dp * px };
@@ -448,7 +445,7 @@ function detect(now) {
     }
     if (found) {
       const latency = DETECT_LATENCY + (ideal ? 0 : (rand() - 0.5) * 60);
-      detections.push({ due: now + latency, taken: now, b, pose: turret.pose(), head: { ...headForTurret() } });
+      detections.push({ due: now + latency, taken: now, b });
       detections.sort((x, y) => x.due - y.due);
       const r = view.bearing(view.room.where(target).add(new THREE.Vector3(target.r, 0, 0)));
       lastBox = { x: b.x, y: b.y, r: Math.max(6, Math.hypot(r.x - b.x, r.y - b.y)), at: now };
@@ -458,7 +455,7 @@ function detect(now) {
   }
   while (detections.length && detections[0].due <= now) {
     const d = detections.shift();
-    turret.detection(d.b, d.pose, d.head, d.taken);
+    turret.detection(d.b, d.taken);
   }
 }
 
@@ -494,11 +491,11 @@ function showLink(v) {
       : `${state}${v.detail ? `: ${v.detail}` : ''}`;
   log(`L link ${state}${v.detail ? ` ${v.detail}` : ''}`);
 }
-// What Jarvis has from each node: the badge's caps (its firmware) and the mainboard's.
+// What Jarvis has from each node: the badge's caps (its firmware) and the turret's.
 function caps() {
   const out = {};
   for (const c of sim.badgeCaps || []) out[c] = 'badge';
-  if (sim.mainboard === 'online') for (const c of allCaps()) out[c] = 'mainboard';
+  if (sim.turretNode === 'online') for (const c of allCaps()) out[c] = 'turret';
   return out;
 }
 const GESTURES = ['', 'nod', 'shake', 'recenter'];
@@ -524,10 +521,8 @@ function frame(once = false, draw = true) {
     view.screen(side, imgs[side]);
   }
   const travel = badges.receiverTravel();
-  const visorMoving = Math.abs(travel - lastTravel) > 1e-5;
-  lastTravel = travel;
   view.room.update(now);
-  if (turret.step(now, headForTurret(), visorMoving)) sim.turret = turret.state();
+  if (turret.step(now, sim.pose)) sim.turret = turret.state();   // its own IMU and the visor broadcast
   const tp = turret.pose(), light = turret.light();
   view.pose(travel, sim.pose, { yaw: tp.yaw, pitch: tp.pitch, light });
   if (once) return;
@@ -540,7 +535,7 @@ function frame(once = false, draw = true) {
   if (showInset) drawInset(light);
   if (now - lastPanel > 120) {
     const tm = turret.mode();
-    $('tPose').textContent = sim.turretAttached ? `${tp.yaw.toFixed(1)}° / ${tp.pitch.toFixed(1)}°` : '—';
+    $('tPose').textContent = turret.powered ? `${tp.yaw.toFixed(1)}° / ${tp.pitch.toFixed(1)}°` : '—';
     for (const [id, v] of [['tYaw', tp.yaw], ['tPitch', tp.pitch]]) {
       if (document.activeElement !== $(id)) $(id).value = Math.round(v);
       $(`${id}Out`).textContent = `${Math.round(+$(id).value)}°`;
@@ -564,6 +559,10 @@ function frame(once = false, draw = true) {
     $('fStream').textContent = sim.stream ? 'streaming' : 'advertising';
     const fu = badges.fused();
     $('fFused').textContent = `${fu.yaw.toFixed(1)}° / ${fu.pitch.toFixed(1)}°`;
+    const th = turret.head();
+    $('tHead').textContent = th ? `${th.yaw.toFixed(1)}° / ${th.pitch.toFixed(1)}°` : '—';
+    sim.turretHead = th;
+    sim.visorHold = turret.visorHold();
     if (fu.gestures !== gestureCount) {
       gestureCount = fu.gestures;
       $('fGesture').textContent = GESTURES[fu.gesture] || '—';

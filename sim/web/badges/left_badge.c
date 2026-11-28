@@ -11,7 +11,8 @@
  *   - the visor link: jv_visor_link.c + jv_visor.c drive a simulated ESP32-C3 receiver
  *     (sim_receiver.c) over a simulated ESP-NOW channel, ack visor_set and report the "visor" cap
  *     and state through the client, exactly as on the badge (this file plays visor.c's radio);
- *   - the side lighting leader (helmet_light.c), whose frames the page carries to the right badge.
+ *   - the side lighting leader (helmet_light.c), whose frames the page carries to the right badge;
+ *   - the visor status broadcast (jv_visor_status.c), which the page carries to the turret.
  * The page plays the codec (sugarat_audio: microphone in, speaker out) and the radio.
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -38,6 +39,7 @@ SIM_IMPORT(audio_out) void js_audio_out(const int16_t *pcm, size_t n);
 SIM_IMPORT(audio_flush) void js_audio_flush(void);
 SIM_IMPORT(speaker_level) int js_speaker_level(void);           /* -1: nothing playing */
 SIM_IMPORT(light_tx) void js_light_tx(const uint8_t *frame, int len, int channel);
+SIM_IMPORT(status_tx) void js_status_tx(const uint8_t *frame, int len, int channel);   /* visor status broadcast */
 
 int sim_battery = 87;
 static uint16_t fb[W * W];
@@ -161,6 +163,8 @@ static void radio_tick(uint32_t now)
     sim_receiver_tick(now);
     if (!visor_on) return;
     jv_visor_link_tick(&link, now, send_servo, NULL);
+    uint8_t status[JV_VISOR_STATUS_BYTES];          /* for the turret's interlock, as visor.c sends it */
+    if (jv_visor_link_status(&link, now, status) && !lost()) js_status_tx(status, sizeof status, CHANNEL);
     jv_visor_view_t v = jv_visor_link_view(&link);
     helmet_light_visor_t lv = {.online = v.online, .open = v.position == JV_SERVO_OPEN, .moving = v.moving};
     uint8_t frame[LIGHTING_PACKET_BYTES];

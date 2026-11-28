@@ -671,10 +671,10 @@ async def e2e():
     m = h.metrics[-1]
     check("only turning the turret: no picture", [c[0] for c in h.cmds] == ["turret_aim"] and m.get("fast_path") == "ack",
           (h.cmds, m.get("fast_path")))
-    print("one helmet, several nodes: the badge speaks, the mainboard has the turret and camera")
+    print("one helmet, several nodes: the badge speaks, the turret node has the turret and camera")
     mb = sim("--text", "x", "--turret", "--camera", str(green))
     mb.ws = await http.ws_connect(f"ws://127.0.0.1:{JV}/helmet")
-    await mb.login("mainboard")
+    await mb.login("turret")
     mb_reader = asyncio.create_task(mb.reader())
     v0 = len(fake["vision_requests"])
     h = await sim("--text", "Turn the turret to the left and tell me what you see there.").run()
@@ -696,20 +696,20 @@ async def e2e():
     n0 = len(fake["llm_requests"])
     await sim("--text", "你好").run()
     tool_names = [t["function"]["name"] for t in fake["llm_requests"][n0].get("tools", [])]
-    check("mainboard gone: its tools are gone", "turret_aim" not in tool_names, tool_names)
+    check("turret gone: its tools are gone", "turret_aim" not in tool_names, tool_names)
     # another helmet (here: named in the hello) is never mixed in, and a node connects once
     other = sim("--text", "x", "--turret", "--camera", str(green))
     other.ws = await http.ws_connect(f"ws://127.0.0.1:{JV}/helmet")
-    await other.login("mainboard", helmet="bench")
+    await other.login("turret", helmet="bench")
     other_reader = asyncio.create_task(other.reader())
     await asyncio.sleep(0.2)
     n0 = len(fake["llm_requests"])
     await sim("--text", "你好").run()
     tool_names = [t["function"]["name"] for t in fake["llm_requests"][n0].get("tools", [])]
-    check("a mainboard of another helmet is not part of this one", "turret_aim" not in tool_names, tool_names)
+    check("a turret of another helmet is not part of this one", "turret_aim" not in tool_names, tool_names)
     second = sim("--text", "x", "--turret")
     second.ws = await http.ws_connect(f"ws://127.0.0.1:{JV}/helmet")
-    await second.login("mainboard", helmet="bench")
+    await second.login("turret", helmet="bench")
     second_reader = asyncio.create_task(second.reader())
     for _ in range(40):
         if other.ws.closed:

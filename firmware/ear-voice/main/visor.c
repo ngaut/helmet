@@ -78,6 +78,9 @@ static void radio_task(void *arg)
         }
         uint32_t now = jv_now_ms();
         jv_visor_link_tick(&s_link, now, send_packet, NULL);
+        /* The turret listens to this for its interlock (jv_visor_status.h). */
+        uint8_t status[JV_VISOR_STATUS_BYTES];
+        if (jv_visor_link_status(&s_link, now, status)) (void)esp_now_send(BROADCAST, status, sizeof status);
 
         /* Without a reactor this badge leads the side lighting from the visor state. */
         jv_visor_view_t v = jv_visor_link_view(&s_link);
@@ -115,7 +118,7 @@ esp_err_t visor_start(jv_client_t *client, const char *base_caps)
     memcpy(peer.peer_addr, s_receiver, sizeof s_receiver);
     err = esp_now_add_peer(&peer);
     if (err == ESP_OK) {
-        memcpy(peer.peer_addr, BROADCAST, sizeof BROADCAST);          /* lighting frames */
+        memcpy(peer.peer_addr, BROADCAST, sizeof BROADCAST);          /* lighting frames, visor status */
         err = esp_now_add_peer(&peer);
     }
     if (err == ESP_OK) err = esp_now_register_recv_cb(on_receive);

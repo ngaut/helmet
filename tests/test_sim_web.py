@@ -1,10 +1,10 @@
 """The web simulator end to end in headless Chrome, against Jarvis with fake model services:
 page loads, both badges run (WebAssembly), the left badge's own firmware client (voice.c,
 jv_client.c under Asyncify) finds Jarvis and passes the handshake with the simulator's key, the
-visor receiver is found and the firmware adds the visor cap, a typed turn on the mainboard
-stand-in gets a reply and a visor_set that Jarvis routes to the badge, whose firmware acks it,
+visor receiver is found and the firmware adds the visor cap, a typed turn gets a reply and a visor_set that Jarvis routes to the badge, whose firmware acks it,
 hold-to-talk with the fake microphone goes through the firmware with its pre-roll, turret commands
-are routed to the mainboard, a dropped preview page becomes the stored model, and revoking the
+are routed to the turret's own node (its firmware, with its own IMU and the visor interlock from
+the badge's broadcast), a dropped preview page becomes the stored model, and revoking the
 key locks the badge out until the wearer holds the link dot to pair again.
 
     python3 tests/test_sim_web.py          (needs: pip install playwright; Chrome)
@@ -82,16 +82,16 @@ async def main():
         def node(name):
             return next((x for x in ctx["sessions"].values() if x.node == name), None)
         for _ in range(50):
-            if node("mainboard"):
+            if node("turret"):
                 break
             await asyncio.sleep(0.1)
-        sess, mb = node("left-badge"), node("mainboard")
+        sess, mb = node("left-badge"), node("turret")
         check("the badge firmware's own client (jv_client.c) finds Jarvis and passes the handshake "
               "with the simulator's device key (web-sim)",
               sess is not None and sess.fw == "ear-voice-0.1" and sess.device != "shared"
               and any(d["node"] == "web-sim" and d["device"] == sess.device for d in ctx["devices"].listing()),
               sess and (sess.node, sess.fw))
-        check("the mainboard stand-in is a second node of the same helmet", mb is not None and mb.device == sess.device)
+        check("the turret firmware is a second node of the same helmet", mb is not None and mb.device == sess.device)
         check("the simulator is its own helmet (\"sim\"), never mixed with the wearer's",
               sess.helmet == "sim" and mb.helmet == "sim"
               and next(d["helmet"] for d in ctx["devices"].listing() if d["node"] == "web-sim") == "sim")
@@ -161,10 +161,10 @@ async def main():
               {"turret", "camera"} <= mb.caps and mb.state.get("turret", {}).get("mode") == "idle",
               (mb.caps, mb.state.get("turret")))
         hv = Helmet(ctx, sess)
-        check("one helmet: the badge's caps and the mainboard's together",
+        check("one helmet: the badge's caps and the turret's together",
               {"face", "battery", "visor", "turret", "camera"} <= hv.caps, hv.caps)
         t0 = asyncio.get_running_loop().time()
-        r = await hv.call("turret_aim", {"yaw": -60, "pitch": 15})        # routed to the mainboard
+        r = await hv.call("turret_aim", {"yaw": -60, "pitch": 15})        # routed to the turret node
         took = asyncio.get_running_loop().time() - t0
         res = r.get("result") or {}
         check("turret_aim acked on arrival with the pose (servo speed: 60 deg in ~0.4-0.9 s)",
@@ -194,8 +194,8 @@ async def main():
         check("tracking: the turret follows the moving target (camera within 2 deg)",
               tr[0] == "tracking" and abs(tr[1]["yaw"]) > 1 and len(errs) >= 15 and errs[len(errs) // 2] < 2,
               (tr, [round(e, 2) for e in errs]))
-        # realistic sensors (the default): the head turns while it tracks; the turret gets the right
-        # badge's own estimate of the head (noise, drift), the detector jitters, misses and errs
+        # realistic sensors (the default): the head turns while it tracks; the turret estimates the
+        # head with its own IMU on the stage (noise, drift, lever arm), the detector jitters and errs
         errs = []
         for k in range(40):
             yaw = round(25 * __import__("math").sin(k / 40 * 2 * __import__("math").pi))
@@ -210,13 +210,21 @@ async def main():
               (mode, len(seen), [round(e, 1) for e in seen[::4]]))
         await page.evaluate("document.getElementById('tTrack').click()")
         await page.evaluate("document.getElementById('tAttached').click()")
-        await asyncio.sleep(0.5)
-        check("turret comes off: turret and camera leave the caps", not ({"turret", "camera"} & hv.caps), hv.caps)
+        for _ in range(30):
+            if not ({"turret", "camera"} & hv.caps):
+                break
+            await asyncio.sleep(0.1)
+        check("turret comes off (its power): its node, turret and camera leave Jarvis",
+              node("turret") is None and not ({"turret", "camera"} & hv.caps), hv.caps)
         r = await hv.call("camera_snap", {})
         check("no picture without the turret", not r.get("ok"), r)
         await page.evaluate("document.getElementById('tAttached').click()")
-        await asyncio.sleep(0.5)
-        check("and back", {"turret", "camera"} <= hv.caps, hv.caps)
+        for _ in range(100):
+            if {"turret", "camera"} <= hv.caps:
+                break
+            await asyncio.sleep(0.1)
+        check("put back: it boots, finds Jarvis and its caps are back (within 10 s)",
+              {"turret", "camera"} <= hv.caps and node("turret") is not None, hv.caps)
         # aiming by hand: the yaw slider turns the turret left and right through the controller
         await page.evaluate("const e=document.getElementById('tYaw'); e.value=-75; e.dispatchEvent(new Event('input'))")
         await asyncio.sleep(1.2)
@@ -226,6 +234,17 @@ async def main():
         await asyncio.sleep(1.2)
         tp = await page.evaluate("window.__sim.turretPose")
         check("manual pitch slider (to 40, yaw kept)", abs(tp["pitch"] - 40) < 0.3 and abs(tp["yaw"] + 75) < 0.2, tp)
+        # the turret's own IMU sits on the yawing stage: with the turret at -75 deg and the head
+        # turned and nodding, its estimate of the head (stage turned back by the yaw servo) holds
+        await page.evaluate("const e=document.getElementById('yaw'); e.value=25; e.dispatchEvent(new Event('input'))")
+        await page.evaluate("const e=document.getElementById('pitch'); e.value=15; e.dispatchEvent(new Event('input'))")
+        await asyncio.sleep(2.5)
+        th = await page.evaluate("[window.__sim.turretHead, window.__sim.pose]")
+        check("the turret's own IMU, turret at -75: head yaw 25 / pitch 15 seen within 1.5 deg",
+              abs(th[0]["yaw"] - 25) < 1.5 and abs(th[0]["pitch"] - 15) < 1.5, th)
+        await page.evaluate("const e=document.getElementById('yaw'); e.value=0; e.dispatchEvent(new Event('input'))")
+        await page.evaluate("const e=document.getElementById('pitch'); e.value=0; e.dispatchEvent(new Event('input'))")
+        await asyncio.sleep(1)
         await page.set_viewport_size({"width": 820, "height": 1100})
         await asyncio.sleep(0.5)
         await page.screenshot(path=str(SHOTS / "4_narrow.png"), full_page=True)
@@ -279,7 +298,7 @@ async def main():
         hv = Helmet(ctx, node("left-badge"))
         await page.evaluate("document.getElementById('fxBadgeWifi').click()")
         gone = await wait_for(lambda: node("left-badge") is None, 3)
-        caps_gone = "visor" not in Helmet(ctx, node("mainboard")).caps
+        caps_gone = "visor" not in Helmet(ctx, node("turret")).caps
         await page.evaluate("document.getElementById('fxBadgeWifi').click()")
         back = await wait_for(lambda: node("left-badge") is not None and "visor" in node("left-badge").caps, 25)
         check("badge Wi-Fi down: its node and the visor leave Jarvis; back up, the firmware reconnects by itself",
@@ -323,6 +342,34 @@ async def main():
         check("visor blocked: the receiver still reports it closed (it cannot sense it), the visor stays open; "
               "freed, it closes", r.get("ok") and reported == "closed" and stuck > 0.9 and freed < 0.01,
               (r, reported, stuck, freed))
+        # the interlock from the badge's broadcast: the blocked visor's servos stall at full current
+        # while the receiver's pulse travels, so the turret waits (it used to go by the visor's
+        # physical travel, which a blocked visor does not have)
+        await wait_for(lambda: node("left-badge").state.get("visor") == "closed", 5)
+        await hv.call("visor_set", {"open": True})
+        await asyncio.sleep(3)
+        await page.evaluate("document.getElementById('fxBlock').click()")
+        await hv.call("turret_home", {})
+        v = asyncio.ensure_future(hv.call("visor_set", {"open": False}))
+        await asyncio.sleep(0.05)
+        a = asyncio.ensure_future(hv.call("turret_aim", {"yaw": 60, "pitch": 0}))
+        loop = asyncio.get_running_loop()
+        t0 = loop.time()
+        ys, holds = [], []
+        while loop.time() - t0 < 2.6:
+            await asyncio.sleep(0.05)
+            st = await page.evaluate("[window.__sim.turretPose.yaw, window.__sim.visorHold]")
+            ys.append((round(loop.time() - t0, 2), round(st[0], 1)))
+            holds.append(st[1])
+        await v
+        ra = await a
+        await page.evaluate("document.getElementById('fxBlock').click()")
+        moved = next((t for t, y in ys if y > 1), 99)
+        check("visor blocked while closing: the turret holds still for the servo pulse's travel (~1.4 s), then "
+              "arrives", any(holds[:4]) and 1.35 <= moved <= 2.4 and ra.get("ok")
+              and abs((ra.get("result") or {}).get("yaw", 0) - 60) < 0.2, (ys, holds, ra))
+        await asyncio.sleep(2)
+        await hv.call("turret_home", {})
         await page.evaluate("document.getElementById('fxCamera').click()")
         no_cam = await wait_for(lambda: "camera" not in Helmet(ctx, node("left-badge")).caps, 3)
         r = await Helmet(ctx, node("left-badge")).call("camera_snap", {})
@@ -330,10 +377,10 @@ async def main():
         cam = await wait_for(lambda: "camera" in Helmet(ctx, node("left-badge")).caps, 3)
         check("turret camera broken: the camera leaves the caps and a picture fails; fixed, it is back",
               no_cam and not r.get("ok") and cam, (no_cam, r, cam))
-        ids = {node("left-badge").id, node("mainboard").id}
+        ids = {node("left-badge").id, node("turret").id}
         await page.evaluate("document.getElementById('fxDrop').click()")
-        both = await wait_for(lambda: node("left-badge") and node("mainboard")
-                              and not ({node("left-badge").id, node("mainboard").id} & ids), 20)
+        both = await wait_for(lambda: node("left-badge") and node("turret")
+                              and not ({node("left-badge").id, node("turret").id} & ids), 20)
         check("Jarvis restarts (connections drop): both firmware nodes reconnect by themselves", both)
 
         # revoke on the admin page's API: the page is locked out and says so
@@ -372,8 +419,8 @@ async def main():
         await page.wait_for_function("document.getElementById('takenOver').classList.contains('show')", timeout=10000)
         await asyncio.sleep(3)
         sims = sorted(x.node for x in ctx["sessions"].values() if x.helmet == "sim")
-        check("a second tab takes over: the first shows it let go, one badge and one mainboard stay connected",
-              sims == ["left-badge", "mainboard"] and await page2.evaluate("window.__sim.link") == 3, sims)
+        check("a second tab takes over: the first shows it let go, one badge and one turret stay connected",
+              sims == ["left-badge", "turret"] and await page2.evaluate("window.__sim.link") == 3, sims)
         await browser.close()
 
     async with http.get(f"http://127.0.0.1:{JV}/sim/../gateway.py") as r:
