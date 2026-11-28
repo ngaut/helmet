@@ -24,6 +24,9 @@ def _sse(obj):
 
 async def chat(request):
     body = await request.json()
+    if not any(m.get("role") == "user" for m in body.get("messages", [])):     # as Splash does
+        return web.json_response({"error": {"message": "messages must include a user message",
+                                            "type": "invalid_request_error"}}, status=400)
     if not body.get("stream"):                 # Jarvis's prewarm: prefill only, one token
         request.app["prefill_requests"].append(body)
         return web.json_response({"choices": [{"message": {"role": "assistant", "content": "."}}],

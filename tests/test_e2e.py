@@ -344,6 +344,14 @@ async def e2e():
     await t3
     check("prewarm skips when nothing changed, runs again when the status changes",
           t1 and t2 is None and t3 and len(fake["prefill_requests"]) - p1 == 2, len(fake["prefill_requests"]) - p1)
+    s2 = SimpleNamespace(id=98, caps={"battery"}, state={"battery": 50}, history=[], prewarm_task=None, prewarmed=None)
+    p2 = len(fake["prefill_requests"])
+    await prewarm(s2, ctx)
+    got = fake["prefill_requests"][p2:]
+    check("a fresh conversation (no history) prefills too: a stand-in user message after the status note",
+          s2.prewarmed and len(got) == 1 and got[0]["messages"][-1] == {"role": "user", "content": "."}
+          and got[0]["messages"][-2]["content"].startswith("Live status"),
+          [m["role"] for m in got[0]["messages"]] if got else None)
 
     print("finished thought (Inkling answers without reasoning first)")
     llm_cfg = ctx["cfg"]["llm"]

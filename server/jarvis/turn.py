@@ -685,6 +685,11 @@ def prewarm(sess, ctx, frame=None, for_turn=False, delay=0.0):
     messages = [{"role": "system", "content": system_prompt(cfg, caps, "camera" in Helmet(ctx, sess).caps)}] + sess.history + [status]
     if frame is not None:
         messages.append(eyes_message(frame))
+    elif not any(m.get("role") == "user" for m in messages):
+        # Splash refuses a prompt without a user message (a fresh conversation: history empty).
+        # A stand-in keeps everything before it, the system prompt and the status note, cached:
+        # the turn's own user message starts at the same place.
+        messages.append({"role": "user", "content": "."})
     tool_list = [t for t in tools.schemas(caps) if t["function"]["name"] not in STATUS_TOOLS]
     before = sess.prewarm_task
 
