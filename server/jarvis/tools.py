@@ -46,6 +46,20 @@ SPECS = {
             "question": {"type": "string", "description": "what to find out from the picture, in the user's words"}},
             "required": ["question"]},
     },
+    "badge_program": {
+        "cap": "script",
+        "description": "Change how the ear badges behave by writing a small program for them: their face, "
+                       "their side lighting (style and brightness, animations), and how they react to you "
+                       "listening, thinking or speaking, to the visor opening or closing, or to time. Use it "
+                       "when the wearer asks for a new badge behaviour, e.g. 'make the side lights pulse "
+                       "while you think' or 'show a happy face whenever the visor opens'. reset = back to "
+                       "normal. It takes several seconds.",
+        "parameters": {"type": "object", "properties": {
+            "request": {"type": "string", "description": "the behaviour wanted, in the wearer's words, with "
+                                                         "any details they gave"},
+            "reset": {"type": "boolean", "description": "true = remove the program, back to normal"}},
+            "required": ["request"]},
+    },
     "status_get": {
         "cap": None, "local": True,
         "description": "Read the helmet status: battery, visor, which parts are online.",
@@ -114,4 +128,9 @@ async def execute(session, name, arguments):
         return {"ok": True, **session.state, "parts_online": sorted(session.caps)}
     if name == "time_now":
         return {"ok": True, "now": datetime.datetime.now().strftime("%Y-%m-%d %H:%M %A")}
+    if name == "badge_program":
+        if not hasattr(session, "ctx"):
+            return {"ok": False, "error": "not available here"}
+        from . import scripts                        # (scripts imports nothing of ours that imports tools)
+        return await scripts.program(session, str(args["request"]), bool(args.get("reset")))
     return await session.call(name, args)

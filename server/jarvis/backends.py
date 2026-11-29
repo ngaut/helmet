@@ -92,10 +92,11 @@ class LLM:
                 raise RuntimeError(f"LLM server returned {r.status}: {(await r.text())[:200]}")
             return (await r.json()).get("timings") or {}
 
-    async def stream(self, messages, tools, on_text, stats=None, thought=""):
+    async def stream(self, messages, tools, on_text, stats=None, thought="", overrides=None):
         """Streaming chat completion. Visible text is passed to on_text(str) as it arrives.
         Returns (full visible text, list of tool calls). stats, if given, gets reasoning_chars, the
-        reasoning text, and the server's timings (prompt_n, cache_n) when it sends them."""
+        reasoning text, and the server's timings (prompt_n, cache_n) when it sends them.
+        overrides: request fields that replace the configured ones (temperature, max_tokens)."""
         body = {
             "model": self.c["model"],
             "messages": messages,
@@ -108,6 +109,7 @@ class LLM:
         body.update(self.c.get("extra") or {})
         if self.c.get("priority"):
             body["priority"] = self.c["priority"]
+        body.update(overrides or {})
         if thought:                 # our template closes this thought before the model's reply
             body["chat_template_kwargs"] = {**(body.get("chat_template_kwargs") or {}), "jarvis_thought": thought}
         headers = self._headers()

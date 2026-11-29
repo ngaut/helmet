@@ -131,6 +131,51 @@ async def main():
               sess.script_hash == hashlib.sha256(demo.encode()).hexdigest() and sess.script_error is None
               and "thinking" in phases and phases[-1:] == ["idle"] and kept == [len(demo)], (sess.script_hash, phases, kept))
 
+        # the demo script in action: while Jarvis thinks, both ears' side lighting breathes (arcs);
+        # afterwards the visor's lighting (ring) is back
+        n_ai = await page.locator(".msg.ai").count()
+        await page.evaluate("""() => { window.__lightLog = []; window.__lt = setInterval(() => {
+            const l = window.__badges.light();
+            window.__lightLog.push([window.__sim.phase, l.left.style, l.left.glow, l.right.style, l.right.glow]); }, 25); }""")
+        await page.fill("#text", "ponder this please")
+        await page.press("#text", "Enter")
+        await page.wait_for_function(f"document.querySelectorAll('.msg.ai').length > {n_ai}", timeout=20000)
+        await page.wait_for_function("window.__sim.phase === 'idle'", timeout=20000)
+        await asyncio.sleep(1.2)
+        samples = await page.evaluate("clearInterval(window.__lt), window.__lightLog")
+        think = [s for s in samples if s[0] == "thinking"]
+        arcs = [s[4] for s in think if s[3] == 2]
+        check("demo script: while Jarvis thinks, the right ear's lighting breathes in the arcs style (from the left "
+              "badge's script, over the lighting radio); afterwards the visor's ring style is back",
+              len(think) > 15 and len(arcs) > 0.6 * len(think) and max(arcs) - min(arcs) > 80
+              and samples[-1][3] == 1 and samples[-1][1] == 1,
+              (len(think), len(arcs), arcs and (min(arcs), max(arcs)), samples[-1:]))
+        await page.screenshot(path=str(SHOTS / "1b_script_pulse.png"), full_page=True)
+
+        # asked in the chat, Jarvis has its LLM write a program for the badge, which runs in the page
+        async def chat_turn(text):
+            n = await page.locator(".msg.ai").count()
+            await page.fill("#text", text)
+            await page.press("#text", "Enter")
+            await page.wait_for_function(f"document.querySelectorAll('.msg.ai').length > {n}", timeout=30000)
+            await page.wait_for_function("window.__sim.phase === 'idle'", timeout=30000)
+            await asyncio.sleep(0.6)
+            return await page.locator(".msg.ai").last.text_content()
+        said = await chat_turn("make the badge show a happy face")
+        prog = await page.evaluate("[window.__badges.script(), window.__badges.light()]")
+        logtext = await page.locator("#log").text_content()
+        check("asked in the chat, Jarvis writes a Lua program for the badge with its LLM; the badge in the page "
+              "runs it (happy face, arcs on both ears)",
+              prog[0]["face"] == "happy" and prog[1]["right"] == {"style": 2, "glow": 99}
+              and "Done" in said and "L ← script left-badge" in logtext and "L script running" in logtext,
+              (said, prog))
+        await page.screenshot(path=str(SHOTS / "1c_programmed.png"), full_page=True)
+        said = await chat_turn("badge back to normal")
+        prog = await page.evaluate("window.__badges.script()")
+        check("'back to normal': the program is removed", prog == {"face": "", "light": None}
+              and not (tmp / "badge_scripts/sim/left-badge.lua").exists(), (said, prog))
+
+
         # hold to talk on the badge itself (fake microphone: a tone), through the firmware's pad
         n_asr = len(fake["asr_calls"])
         box = await page.locator("#left").bounding_box()
@@ -479,6 +524,50 @@ async def main():
         check("Space: ignored on a focused button; held on the page; released when the window loses focus",
               not on_button and on_page and not after_blur, (on_button, on_page, after_blur))
         await asyncio.sleep(1.5)
+
+        # a script pushed live from the admin API: its face, its light over script_msg, a refused
+        # script that leaves it running, and kept in the browser across a reload
+        api = f"http://127.0.0.1:{JV}/api"
+        live = ("on('start', function() face('love') end) "
+                "on('message', function(d) light(d.style, d.glow) send('lit', d) end)")
+        async with http.post(f"{api}/script", json={"helmet": "sim", "node": "left-badge", "code": live}) as r:
+            pushed = r.status
+        await asyncio.sleep(0.5)
+        st1 = await page.evaluate("window.__badges.script()")
+        async with http.post(f"{api}/script-msg", json={"helmet": "sim", "node": "left-badge",
+                                                         "data": {"style": "core", "glow": 77}}) as r:
+            msg = r.status
+        await asyncio.sleep(0.8)
+        lit = await page.evaluate("[window.__badges.script(), window.__badges.light()]")
+        check("a script pushed live: its face shows, and a script_msg sets the light on both ears",
+              pushed == 200 and msg == 200 and st1["face"] == "love" and lit[0]["light"] == {"style": 0, "glow": 77}
+              and lit[1]["right"] == {"style": 0, "glow": 77} and lit[1]["left"] == {"style": 0, "glow": 77},
+              (pushed, msg, st1, lit))
+        async with http.post(f"{api}/script", json={"helmet": "sim", "node": "left-badge", "code": "this is not lua"}) as r:
+            bad = (r.status, await r.json())
+        await asyncio.sleep(0.3)
+        st2 = await page.evaluate("window.__badges.script()")
+        check("a broken script is refused (422) and the badge goes on with the one it had; so does the file",
+              bad[0] == 422 and "syntax error" in bad[1].get("error", "") and st2["face"] == "love"
+              and (tmp / "badge_scripts/sim/left-badge.lua").read_text() == live, (bad, st2))
+        n_status = sum(e["name"] == "script_status" for e in ctx["script_events"])
+        await page.reload()
+        await page.wait_for_function("window.__sim && window.__sim.link === 3", timeout=20000)
+        await asyncio.sleep(1.0)
+        st3 = await page.evaluate("window.__badges.script()")
+        sess = node("left-badge")
+        check("reloaded: the badge runs its kept script at once and Jarvis sends nothing (the hashes match)",
+              st3["face"] == "love" and sum(e["name"] == "script_status" for e in ctx["script_events"]) == n_status
+              and sess.script_hash == hashlib.sha256(live.encode()).hexdigest(), (st3, sess and sess.script_hash))
+        await page.wait_for_function("window.__sim.link === 3", timeout=20000)
+        async with http.post(f"{api}/script", json={"helmet": "sim", "node": "left-badge", "code": demo}) as r:
+            assert r.status == 200
+        await asyncio.sleep(0.3)
+        for _ in range(170):                     # the receiver finds the badge again after the reload
+            sess = node("left-badge")
+            if sess and "visor" in sess.caps and sess.state.get("visor"):
+                break
+            await asyncio.sleep(0.1)
 
         # revoke on the admin page's API: the page is locked out and says so
         dev = next(d["device"] for d in ctx["devices"].listing() if d["node"] == "web-sim")

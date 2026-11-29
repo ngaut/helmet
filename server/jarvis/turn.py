@@ -26,7 +26,8 @@ SYSTEM_PROMPT = """You are {name}, the voice assistant built into a smart helmet
 
 # Tools that change something on the helmet. When all of them succeed and Jarvis already said
 # something with the call, the turn ends there: no second LLM call just to say "done".
-ACTION_TOOLS = {"visor_set", "badge_face", "turret_aim", "turret_home"}
+ACTION_TOOLS = {"visor_set", "badge_face", "turret_aim", "turret_home", "badge_program"}
+SPOKEN_RESULT = {"badge_program"}       # said early, and then the LLM says how it went
 
 _CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 MOOD_ZH = {"neutral": "平静", "happy": "开心", "sad": "难过", "angry": "生气", "surprised": "惊讶",
@@ -46,6 +47,10 @@ def _ack_one(name, args, zh):
         return "炮塔转向中。" if zh else "Aiming the turret."
     if name == "turret_home":
         return "炮塔回正中。" if zh else "Centering the turret."
+    if name == "badge_program":
+        if args.get("reset"):
+            return "正在恢复徽章。" if zh else "Resetting the badge."
+        return "好，我给徽章写个程序。" if zh else "Writing a program for the badge."
     return None
 
 
@@ -70,6 +75,7 @@ def quick_ack(text, calls):
 
 
 PART_NAMES = {"visor": "a visor that opens and closes", "face": "face displays on the ear badges",
+              "script": "ear badges that run small programs you can write for them (badge_program)",
               "battery": "a battery", "turret": "a crown turret (laser disabled)",
               "camera": "a camera (for now the home computer's webcam, so you only see what is in front of that computer)"}
 HELMET_CAMERA = ("a camera on the crown turret: it sees where the turret points, so turn the turret "
@@ -391,7 +397,8 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
                 m["fast_path"] = "look"                   # the vision answer was already spoken
                 new.append({"role": "assistant", "content": looked})
                 break
-            if all(c["name"] in ACTION_TOOLS for c in calls) and all(r.get("ok") for r in results):
+            if (all(c["name"] in ACTION_TOOLS - SPOKEN_RESULT for c in calls)
+                    and all(r.get("ok") for r in results)):
                 if early:
                     m["fast_path"] = "ack"                # acknowledged while it moved, and it worked
                     break

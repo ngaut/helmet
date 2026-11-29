@@ -104,10 +104,13 @@ const badges = await loadBadges(lb, rb, {
     if (Array.isArray(m?.caps)) sim.badgeCaps = m.caps;
     if (m?.type === 'hello') log(`L hello: node ${m.node}, fw ${m.fw}, device ${m.device}`);
     if (m?.type === 'ack') log(`L ack ${m.id}: ${m.ok ? 'ok' : m.error}`);
+    if (m?.type === 'script_status') log(`L script ${m.ok ? 'running' : 'refused: ' + m.error} (${(m.hash || 'none').slice(0, 12)})`);
+    if (m?.type === 'script_event') log(`L script → ${m.name} ${JSON.stringify(m.data).slice(0, 120)}`);
   },
   // The badge's visor status broadcast, heard by the turret on the same Wi-Fi channel (6).
   espnow: (frame) => turret?.espnow(frame, performance.now()),
 }, performance.now());
+window.__badges = badges;      // for tests: lighting and the Lua script's state
 badges.receiverPower(true);
 
 // ---------- the turret: its own Jarvis node (the XIAO in the stage) and its camera ----------
@@ -176,6 +179,8 @@ function onBadgeMessage(m) {
   if (m && typeof m === 'object') dispatchEvent(new CustomEvent('jarvis', { detail: m }));   // (eval.js listens)
   if (m?.type === 'error' && String(m.message).startsWith('replaced')) { replaced(); return; }
   if (m?.type === 'cmd') m.node = 'badge';
+  if (m?.type === 'script') log(`L ← script ${m.name} (${m.code.length} chars${m.code ? '' : ': remove'})`);
+  if (m?.type === 'script_msg') log(`L ← script_msg ${JSON.stringify(m.data).slice(0, 120)}`);
   onChat(m);
 }
 

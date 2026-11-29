@@ -22,6 +22,19 @@ the one it had, and `/api/script` answers 422 with the error and puts the previo
 If the badge restarts after a crash while a script ran, it removes the script and says so in its
 hello; Jarvis then does not send it by itself (send it again with `/api/script` once it is fixed).
 
+## Jarvis writes them
+
+Ask Jarvis for a badge behaviour ("make the side lights pulse while you think", "让徽章在你说话
+的时候显示爱心"). It calls its `badge_program` tool: the local LLM (the `[llm]` server, Splash on
+the Mac) gets the API below, the program the badge runs now and the request, and writes the Lua;
+the badge checks it by loading it and running it for a moment (a syntax error or an error in its
+first events comes back), and an error goes back to the LLM to fix, three tries at most. Only a
+program the badge took is saved here; the one before goes to `<helmet>/.history/` (the last 20).
+When none works, the badge keeps what it had. "Back to normal" removes the program. The prompt is
+`GEN_SYSTEM` in `server/jarvis/scripts.py`.
+
+## By hand
+
 Change a script while Jarvis runs (local admin API):
 
 ```

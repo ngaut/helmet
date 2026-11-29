@@ -274,3 +274,11 @@ __attribute__((export_name("right_glow"))) int right_glow(void)
     lighting_style_t st;
     return light_radio_glow(&st);
 }
+
+/* style << 8 | glow, as this badge shows it. */
+__attribute__((export_name("right_light"))) int right_light(void)
+{
+    lighting_style_t st;
+    int g = light_radio_glow(&st);
+    return (int)st << 8 | g;
+}

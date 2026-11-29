@@ -66,7 +66,9 @@ The badge runs one sandboxed Lua 5.4 script that can hold the face and the side 
 ears), react to Jarvis's phases, the visor and the replies, run timers and talk to Jarvis. Put it
 in `badge_scripts/<helmet>/<node>.lua` (e.g. `badge_scripts/main/left-badge.lua`): Jarvis sends it,
 signed with the badge's key, when the badge connects, and `POST /api/script` changes it live (a
-script the badge refuses is not kept, and the old one goes on). The badge keeps it across restarts. API, limits and examples: `badge_scripts/README.md`; the web
+script the badge refuses is not kept, and the old one goes on). The badge keeps it across restarts. Or just ask Jarvis ("make the side lights pulse while you
+think"): its `badge_program` tool has the local LLM write the program, which the badge checks before
+it is kept. API, limits and examples: `badge_scripts/README.md`; the web
 simulator's left badge runs `badge_scripts/sim/left-badge.lua` (the arcs breathe while Jarvis thinks).
 
 ## The helmet without the reactor controller

@@ -18,6 +18,11 @@ The admin API (local-only, like the rest of /api):
                           and the answer is 422 with the badge's error.
     POST /api/script-msg  {"helmet": "main", "node": "left-badge", "data": {...}}  to on("message")
     GET  /api/scripts     the files, what each online badge runs, and recent script events
+
+Jarvis writes scripts too (program(), the badge_program tool): the wearer asks for a behaviour,
+the local LLM writes the Lua with the API reference below, the badge checks it by loading it, and
+an error goes back to the LLM to fix (twice at most). Only a script the badge took is saved; the
+one before it is kept in <dir>/<helmet>/.history/.
 """
 import asyncio
 import collections
@@ -72,6 +77,44 @@ def check(code):
 
 def sha(code):
     return hashlib.sha256(code.encode()).hexdigest() if code else ""
+
+
+def _write(ctx, helmet, node, code, history=False):
+    p = path_for(ctx, helmet, node)
+    old = p.read_text(encoding="utf-8") if p.is_file() else None
+    if history and old and old != code:
+        h = p.parent / ".history"
+        h.mkdir(parents=True, exist_ok=True)
+        (h / f"{node}-{time.strftime('%Y%m%d-%H%M%S')}.lua").write_text(old, encoding="utf-8")
+        for stale in sorted(h.glob(f"{node}-*.lua"))[:-20]:             # the last 20
+            stale.unlink(missing_ok=True)
+    if code:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(code, encoding="utf-8")
+    else:
+        p.unlink(missing_ok=True)
+    return old
+
+
+async def try_on(sess, ctx, code, settle=0.0):
+    """Send `code` to this badge and wait for its answer: None when it runs it, else the error.
+    settle: then watch that long for a script_error (an error in its first events or timers)."""
+    loop = asyncio.get_running_loop()
+    sess.script_waiter = loop.create_future()
+    since = time.monotonic()
+    if not await push(sess, ctx, code):
+        return sess.script_error or "this badge does not run scripts"
+    try:
+        answer = await asyncio.wait_for(sess.script_waiter, STATUS_WAIT)
+    except asyncio.TimeoutError:
+        return "the badge did not answer"
+    if not answer.get("ok"):
+        return answer.get("error") or "refused"
+    if settle and code:
+        await asyncio.sleep(settle)                     # (an error may already be in: since, not None)
+        if sess.script_failed and sess.script_failed[0] >= since:
+            return sess.script_failed[1]
+    return None
 
 
 def _events(ctx):
@@ -133,6 +176,7 @@ def handle(sess, ctx, m):
         ev = {"name": str(m.get("name") or "?")[:47], "data": m.get("data")}
         if ev["name"] == "script_error":
             sess.script_error = str(ev["data"])[:500]
+            sess.script_failed = (time.monotonic(), sess.script_error)
             log.warning("%s/%s: script error: %s", sess.helmet, sess.node, sess.script_error)
         else:
             log.info("%s/%s: script event %s %s", sess.helmet, sess.node, ev["name"],
@@ -232,3 +276,129 @@ def setup(app, ctx_key):
     app.router.add_post("/api/script", api_script)
     app.router.add_post("/api/script-msg", api_script_msg)
     app.router.add_get("/api/scripts", api_scripts)
+
+
+# ---------------------------------------------------------------- written by Jarvis's LLM
+GEN_MARK = "You write Lua programs for an ear badge"        # (tests/fake_services.py knows this line)
+MOODS = "neutral, happy, sad, angry, surprised, sleepy, thinking, love"
+GEN_SYSTEM = GEN_MARK + """ on a helmet: an ESP32 with a round screen that shows a face, and side
+lighting (reactor art on both ears). Reply with one ```lua code block holding the whole program,
+and nothing else. Its first line is a comment saying in a few words what it does, in the language
+of the request.
+
+The program runs in a sandbox (Lua 5.4). These are the only things it can use:
+  print(...)                   to the badge's log
+  now()                        milliseconds since the badge started
+  after(ms, fn) -> id          call fn once, ms from now
+  every(ms, fn) -> id          call fn every ms (at least 20; use 40 or more for animation)
+  cancel(id)                   stop a timer
+  on(event, fn)                one handler per event (fn = nil removes it). Events and arguments:
+      "start"   ()                       once, when the program has loaded
+      "phase"   (p)                      Jarvis: "listening", "thinking", "speaking" or "idle"
+      "link"    (state, detail)          "finding", "pairing", "connecting", "online", "offline"
+      "text"    (kind, text)             kind "transcript" (what the wearer said) or "reply" (Jarvis)
+      "visor"   (v)                      v.online, v.open, v.moving (booleans)
+      "message" (data)                   data sent to the program by Jarvis
+  face(mood)                   hold a face: """ + MOODS + """; face(nil) gives it back
+  light(style, glow)           hold the side lighting on both ears: style "core", "ring" or "arcs",
+                               glow 0 (dark) .. 255 (bright); light(nil) gives it back to the visor
+  send(name, data)             tell Jarvis something (shows in its log)
+  string, table, math, utf8, coroutine and the safe base functions. There is no io, os,
+  require, load, dofile or debug, and no sound, motors or network.
+
+How the badge behaves: the face shows while Jarvis is idle and the side lighting is dark (the
+visor open); otherwise the screen shows the side lighting, which the visor drives (bright when it
+is closed) unless a program holds light(). After start, the program gets the current link, phase
+and visor events. Limits: 200000 instructions per call (no busy loops: use timers), 256 KB of
+memory, 16 timers. An error stops only that call.
+
+Rules: keep it short (under 60 lines). When an effect ends, give things back (light(nil),
+face(nil)) unless the request wants it to stay. Keep what the current program does unless the
+request changes it.
+
+Example, "pulse the side lights while you think":
+```lua
+-- side lights breathe while Jarvis thinks
+local t
+on("phase", function(p)
+  if p == "thinking" then
+    local t0 = now()
+    t = t or every(40, function()
+      local x = ((now() - t0) % 1600) / 1600
+      light("arcs", math.floor(40 + 215 * (0.5 - 0.5 * math.cos(2 * math.pi * x))))
+    end)
+  else
+    if t then cancel(t); t = nil end
+    light(nil)
+  end
+end)
+```
+"""
+_LUA = re.compile(r"```(?:lua)?\s*\n(.*?)```", re.S)
+# A request that is only "reset" (the LLM normally passes reset=true instead).
+RESET = re.compile(r"\s*(reset|back to normal|normal|default|恢复(默认|正常|原样)?|还原|默认)[\s.!。！]*", re.I)
+GEN_TRIES = 3
+
+
+def _code_of(text):
+    m = _LUA.search(text or "")
+    code = (m.group(1) if m else (text or "")).strip()
+    return code + "\n" if code else ""
+
+
+def _what(code):
+    first = (code.lstrip().splitlines() or [""])[0]
+    return first[2:].strip(" -") if first.startswith("--") else ""
+
+
+def _target(hv):
+    """The node that runs scripts: the speaking one if it does, else the newest that does."""
+    return next((s for s in hv.nodes() if getattr(s, "script_hash", None) is not None), None)
+
+
+async def program(hv, request, reset=False):
+    """badge_program: have the LLM write the badge's script for `request` and put it on the badge.
+    Returns the tool result for the LLM."""
+    ctx = hv.ctx
+    sess = _target(hv)
+    if sess is None:
+        return {"ok": False, "error": "no badge that runs programs is online"}
+    helmet, node = sess.helmet, sess.node
+    current = wanted(ctx, helmet, node)
+    if reset or RESET.fullmatch(request or ""):
+        err = await try_on(sess, ctx, "")
+        if err:
+            return {"ok": False, "error": err}
+        _write(ctx, helmet, node, "", history=True)
+        return {"ok": True, "done": "the badge is back to its normal behaviour"}
+    llm = ctx["llm"]
+    messages = [{"role": "system", "content": GEN_SYSTEM + "\nThe badge runs this program now:\n```lua\n"
+                 + (current.strip() or "-- (none)") + "\n```"},
+                {"role": "user", "content": str(request)[:1000]}]
+    t0 = time.monotonic()
+    last_err = None
+    for attempt in range(GEN_TRIES):
+        try:
+            text, _ = await llm.stream(messages, None, lambda s: None,
+                                       overrides={"temperature": 0.2, "max_tokens": 3000})
+        except Exception as e:                                        # noqa: BLE001
+            return {"ok": False, "error": f"could not write it: {e}"}
+        code = _code_of(text)
+        last_err = check(code) if code else "the answer had no program in it"
+        if not last_err:
+            last_err = await try_on(sess, ctx, code, settle=1.2)
+        log.info("%s/%s: program attempt %d for %r: %s", helmet, node, attempt + 1, request[:80], last_err or "running")
+        _events(ctx).appendleft({"name": "program", "data": {"request": request[:200], "attempt": attempt + 1,
+                                 "error": last_err, "bytes": len(code)},
+                                 "t": time.strftime("%H:%M:%S"), "helmet": helmet, "node": node})
+        if not last_err:
+            _write(ctx, helmet, node, code, history=True)
+            return {"ok": True, "done": _what(code) or "the badge runs the new program",
+                    "seconds": round(time.monotonic() - t0, 1)}
+        messages += [{"role": "assistant", "content": text},
+                     {"role": "user", "content": f"The badge could not run it: {last_err}\n"
+                                                 "Fix it and answer with the whole program again."}]
+    # Nothing worked: the badge goes back to what it ran before (it may run the last attempt).
+    if wanted(ctx, helmet, node) == current:
+        await try_on(sess, ctx, current)
+    return {"ok": False, "error": f"the program did not work: {last_err}"}

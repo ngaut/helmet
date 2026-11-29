@@ -370,6 +370,16 @@ export async function loadBadges(leftBytes, rightBytes, hooks, now) {
     receiverChannel() { return lx.receiver_channel(); },
     visorState() { return ['offline', 'closed', 'open', 'closing', 'opening'][lx.left_visor_state()]; },
     glow() { return { left: lx.left_glow(), right: rx.right_glow(), rightChannel: rx.right_channel() }; },
+    // The side lighting each ear shows ({style: 0 core / 1 ring / 2 arcs, glow 0..255}), and what
+    // the left badge's Lua script holds (face "" / light null when it holds none).
+    light() {
+      const s = (v) => ({ style: v >> 8, glow: v & 255 });
+      return { left: s(lx.left_light()), right: s(rx.right_light()) };
+    },
+    script() {
+      const l = lx.left_script_light();
+      return { face: left.str(lx.left_script_face()), light: l < 0 ? null : { style: l >> 8, glow: l & 255 } };
+    },
     imuIdeal(on) { rx.right_imu_ideal(on ? 1 : 0); },
     pose(yaw, pitch, roll, streaming) { rx.right_pose(yaw, pitch, roll, streaming ? 1 : 0); },
     // The right badge's own reading (its fusion of the simulated IMU) and its gestures.

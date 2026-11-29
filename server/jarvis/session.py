@@ -50,7 +50,8 @@ class Session:
         self.script_hash = None     # SHA-256 of the badge's Lua script, "" none, None: it runs no scripts (scripts.py)
         self.script_error = None
         self.script_note = None     # hello: why the badge runs none (e.g. stopped after a crash)
-        self.script_waiter = None   # a future for the next script_status (scripts.api_script)
+        self.script_waiter = None   # a future for the next script_status (scripts.try_on, api_script)
+        self.script_failed = None   # (monotonic time, text) of the last script_error
 
     @property
     def history_key(self):

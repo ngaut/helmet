@@ -302,3 +302,24 @@ __attribute__((export_name("left_glow"))) int left_glow(void)
     lighting_style_t st;
     return visor_light(&st);
 }
+
+/* The side lighting as the screen draws it: style << 8 | glow. */
+__attribute__((export_name("left_light"))) int left_light(void)
+{
+    lighting_style_t st;
+    int g = visor_light(&st);
+    return (int)st << 8 | g;
+}
+
+/* What the Lua script holds (script.c): its face ("" = none) and its light (-1 = none). */
+__attribute__((export_name("left_script_face"))) const char *left_script_face(void)
+{
+    static char f[16];
+    if (!script_face(f)) f[0] = 0;
+    return f;
+}
+__attribute__((export_name("left_script_light"))) int left_script_light(void)
+{
+    int st, g;
+    return script_light(&st, &g) ? st << 8 | g : -1;
+}

@@ -266,8 +266,49 @@ async def main():
     check("a script the badge could not take (over 32 KB, or over its 64 KB frame once escaped) is refused up front",
           [x[0] for x in sizes] == [400, 400] and "at most 32768" in sizes[0][1] and "escaped" in sizes[1][1]
           and not (sdir / "main" / "left-badge.lua").exists(), sizes)
+    # Jarvis writes the program itself (badge_program): the LLM's tool call, the programmer prompt,
+    # the badge's check, a fix after an error, giving up and keeping the old one, and reset
+    async def programmed(sess):
+        await asyncio.sleep(0.5)
+        out = {}
+        for key, text in [("happy", "make the badge show a happy face"),
+                          ("broken", "badge: broken first, then love while speaking"),
+                          ("fails", "a badge program that fails"),
+                          ("reset", "badge back to normal")]:
+            n0, t0 = len(fake["program_requests"]), len(ctx["turns"])
+            async with http.post(f"http://127.0.0.1:{JV}/api/say", json={"session": sess.id, "text": text}) as r:
+                assert r.status == 200
+            for _ in range(600):
+                if len(ctx["turns"]) > t0:
+                    break
+                await asyncio.sleep(0.05)
+            f = sdir / "main" / "left-badge.lua"
+            out[key] = {"tools": ctx["turns"][0].get("tools") if len(ctx["turns"]) > t0 else None,
+                        "reply": ctx["turns"][0].get("reply") if len(ctx["turns"]) > t0 else None,
+                        "attempts": len(fake["program_requests"]) - n0,
+                        "file": f.read_text() if f.exists() else None, "hash": sess.script_hash}
+        return out
+    fake["program_requests"].clear()
+    pg, soutp, serrp = await script_run(60, programmed)
+    hp, br, fl, rs = (pg.get(k, {}) for k in ("happy", "broken", "fails", "reset"))
+    check("'make the badge show a happy face': Jarvis calls badge_program, its LLM writes the Lua, the badge runs it",
+          hp.get("tools") and hp["tools"][0]["name"] == "badge_program" and hp["tools"][0]["ok"]
+          and hp["attempts"] == 1 and "happy face and arcs" in (hp.get("file") or "")
+          and "SCRIPT_FACE happy" in soutp and "SCRIPT_LIGHT 2 99" in soutp
+          and hp["hash"] == hashlib.sha256(hp["file"].encode()).hexdigest(), (hp, soutp[-6:]))
+    check("a program the badge refuses goes back to the LLM with the error, and the fixed one runs; the "
+          "programmer sees the current program", br.get("attempts") == 2 and "love while speaking" in (br.get("file") or "")
+          and "syntax error" in fake["program_requests"][2]["last"]
+          and "happy face and arcs" in fake["program_requests"][1]["system"], (br, [r["attempt"] for r in fake["program_requests"]]))
+    check("a program that keeps failing: three tries, then the old one stays (file and badge) and Jarvis says so",
+          fl.get("attempts") == 3 and fl.get("file") == br.get("file") and fl.get("hash") == br.get("hash")
+          and fl["tools"][0]["ok"] is False and "did not work" in (fl.get("reply") or ""), fl)
+    hist = sorted((sdir / "main" / ".history").glob("left-badge-*.lua")) if (sdir / "main" / ".history").exists() else []
+    check("'back to normal': the program is removed; the ones before are kept in .history",
+          rs.get("tools") and rs["tools"][0]["ok"] and rs.get("file") is None and rs.get("hash") == ""
+          and len(hist) >= 1, (rs, [h.name for h in hist]))
     check("no memory errors with scripts", all("ERROR: AddressSanitizer" not in e and "runtime error" not in e
-                                               for e in (serr1, serr2, serr3, serrc)), (serr1 + serr2 + serr3 + serrc)[-600:])
+                                               for e in (serr1, serr2, serr3, serrc, serrp)), (serr1 + serr2 + serr3 + serrc + serrp)[-600:])
 
     # revoked on the admin page: the badge says so, keeps its key and does not pair by itself
     async with http.post(f"http://127.0.0.1:{JV}/api/device", json={"device": dev, "revoke": True}) as r:

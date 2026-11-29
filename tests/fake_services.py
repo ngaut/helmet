@@ -49,7 +49,32 @@ async def chat(request):
             await asyncio.sleep(0.005)
 
     seen = next((m for m in reversed(msgs[-2:]) if isinstance(m.get("content"), list)), None)
-    if seen is not None:                                     # vision request: a picture just before the words
+    called = [tc["function"]["name"] for m in msgs[-3:] if m.get("role") == "assistant"
+              for tc in m.get("tool_calls") or []]
+    if str(msgs[0].get("content", "")).startswith("You write Lua programs for an ear badge"):
+        # Jarvis's badge programmer (scripts.program): a ```lua block for the request
+        ask = next(m["content"] for m in msgs if m["role"] == "user")
+        tries = sum(m["role"] == "assistant" for m in msgs)
+        request.app["program_requests"].append({"request": ask, "attempt": tries + 1, "system": msgs[0]["content"],
+                                                "last": msgs[-1]["content"]})
+        if "broken" in ask and tries == 0:
+            code = "-- a first try with a mistake\nthis is not lua\n"
+        elif "broken" in ask:
+            code = ("-- love while speaking\non('phase', function(p)\n  if p == 'speaking' then face('love') "
+                    "else face(nil) end\nend)\n")
+        elif "fails" in ask:
+            code = "-- fails at start\non('start', function() error('nope') end)\n"
+        else:
+            code = "-- happy face and arcs at 99\non('start', function() face('happy') light('arcs', 99) end)\n"
+        await say("Here it is:\n```lua\n" + code + "```\n", step=40)
+    elif last["role"] == "tool" and "badge_program" in called:
+        res = json.loads(last["content"])
+        await say(f"Done: {res.get('done')}." if res.get("ok") else f"It did not work: {res.get('error')}.")
+    elif "badge_program" in tools and "badge" in last["content"].lower() and last["role"] == "user":
+        args = json.dumps({"request": last["content"], "reset": "normal" in last["content"].lower()})
+        await r.write(_sse({"choices": [{"delta": {"tool_calls": [
+            {"index": 0, "id": "call_p", "type": "function", "function": {"name": "badge_program", "arguments": args}}]}}]}))
+    elif seen is not None:                                     # vision request: a picture just before the words
         url = next(p["image_url"]["url"] for p in seen["content"] if p.get("type") == "image_url")
         img = Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1]))).convert("RGB")
         request.app["vision_requests"].append({"body": body, "size": img.size})
@@ -86,6 +111,9 @@ async def chat(request):
             {"index": 0, "id": "call_l", "type": "function", "function": {"name": "look", "arguments": args}}]}}]}))
     elif "bike" in last["content"].lower():         # a model that promises to look and does not
         await say("Let me take a look outside.")
+    elif "ponder" in last["content"].lower():      # a model that thinks a while before it answers
+        await asyncio.sleep(2.5)
+        await say("Done pondering.")
     elif "慢" in last["content"]:
         await say("这是一个很长很长的回答，" * 3, step=1)
         await asyncio.sleep(3)
@@ -138,6 +166,7 @@ async def speech(request):
 def make_app():
     app = web.Application()
     app["llm_requests"], app["tts_requests"], app["vision_requests"], app["asr_calls"] = [], [], [], []
+    app["program_requests"] = []
     app["prefill_requests"] = []
     app.router.add_post("/v1/chat/completions", chat)
     app.router.add_post("/v1/audio/transcriptions", transcribe)

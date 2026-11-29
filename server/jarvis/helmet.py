@@ -34,6 +34,8 @@ class Helmet:
         out = set()
         for s in self.nodes():
             out |= s.caps
+            if getattr(s, "script_hash", None) is not None:
+                out.add("script")                  # it runs Lua programs (scripts.program)
         return out
 
     @property
