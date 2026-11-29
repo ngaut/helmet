@@ -72,6 +72,19 @@ it is kept. API, limits and examples: `badge_scripts/README.md`; the web
 simulator's left badge runs `badge_scripts/sim/left-badge.lua` if there is one (copy
 `badge_scripts/examples/thinking-pulse.lua` there: the arcs breathe while Jarvis thinks).
 
+## Standing instructions: everyday agents without code
+
+Tell Jarvis what to do later or again, and it keeps a standing instruction (`server/jarvis/standing.py`):
+"remind me in 20 minutes to stretch", "every morning at 8 tell me the weather", "when I close the
+visor, say the battery". Each is a trigger (once, daily with weekdays, every N minutes, or an event:
+the helmet coming online, the visor opening or closing, a nod or a head shake, or the badge's
+program sending a named message) and one sentence. When it is due, the sentence goes to Jarvis as a
+turn of its own, so it can use every tool; nothing new runs on the Mac. Jarvis manages them with its
+tools `standing_add` / `standing_list` / `standing_remove` and sees them in its status note;
+`GET /api/standing` lists them. They live in `standing.json` (local data). A timed one waits while the
+wearer or Jarvis talks, or while the helmet is offline or in `[standing] quiet` hours, and is skipped
+if that lasts over 30 minutes; event ones run at most once a minute (the online one once an hour).
+
 ## The helmet without the reactor controller
 
 The two ear badges are enough. The left badge also drives the visor: it talks to the visor's
@@ -260,7 +273,8 @@ Covers:
 - barge-in while generating and while the reply is still playing; interrupted exchanges kept in history;
 - wrong device key; junk messages; history across reconnects;
 - reasoning / Markdown removal; sentence splitting; TTS sample-rate probing; continuous chunked resampling;
-- admin guards (cross-site POST, bad JSON, DNS rebinding).
+- admin guards (cross-site POST, bad JSON, DNS rebinding);
+- standing instructions (`tests/test_standing.py`): triggers, the tools, runs after a turn, quiet hours, events, restarts.
 
 ## Layout
 

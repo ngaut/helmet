@@ -4,6 +4,9 @@ import tomllib
 from pathlib import Path
 
 DEFAULTS = {
+    "standing": {
+        "quiet": "",                # "23:00-07:00": timed standing instructions wait (or are skipped) then
+    },
     "scripts": {
         "fetch": True,              # badge scripts may GET public web pages and APIs (never the Mac or the LAN)
     },
@@ -14,6 +17,7 @@ DEFAULTS = {
         "device_key": "change-me",  # the shared key (simulator, mainboard); badges get their own
         "devices_file": "devices.json",   # paired badges and their keys (private; relative to the repo)
         "log_dir": "logs",
+        "standing_file": "standing.json",  # standing instructions (standing.py; local data, relative to the repo)
         "scripts_dir": "badge_scripts",   # Lua for the badges: <dir>/<helmet>/<node>.lua (scripts.py; relative to the repo)
         "admin_from_lan": False,    # admin page / API: localhost only by default
     },

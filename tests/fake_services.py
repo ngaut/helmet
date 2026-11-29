@@ -67,6 +67,18 @@ async def chat(request):
         else:
             code = "-- happy face and arcs at 99\non('start', function() face('happy') light('arcs', 99) end)\n"
         await say("Here it is:\n```lua\n" + code + "```\n", step=40)
+    elif last["role"] == "user" and str(last["content"]).startswith("(A standing instruction"):
+        await say("Standing: " + last["content"].split(") ", 1)[1])
+    elif last["role"] == "tool" and "standing_add" in called:
+        res = json.loads(last["content"])
+        await say(f"Okay: {res['added']['when']}." if res.get("ok") else f"I could not: {res.get('error')}.")
+    elif last["role"] == "user" and "standing_add" in tools and ("remind me" in last["content"]
+                                                                  or "when I close the visor" in last["content"]):
+        args = ({"instruction": "Tell the wearer to stretch.", "in_minutes": 0.03} if "remind me" in last["content"]
+                else {"instruction": "Say the battery level.", "on": "visor_closed"})
+        await r.write(_sse({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_s", "type": "function",
+                                                                   "function": {"name": "standing_add",
+                                                                                "arguments": json.dumps(args)}}]}}]}))
     elif last["role"] == "tool" and any(n.startswith("cmd_") for n in called):
         res = json.loads(last["content"])
         await say(f"The badge says: {res.get('result') if res.get('ok') else res.get('error')}.")

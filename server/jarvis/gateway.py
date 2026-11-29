@@ -9,7 +9,7 @@ from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
-from . import auth, pairing, scripts, sim
+from . import auth, pairing, scripts, sim, standing
 from . import protocol as P
 from . import tools
 from .session import Session
@@ -81,6 +81,7 @@ def make_app(ctx):
     app.router.add_post("/api/device", api_device)
     sim.setup(app, CTX)
     scripts.setup(app, CTX)
+    standing.setup(app, CTX)
     return app
 
 
@@ -232,7 +233,10 @@ async def ws_helmet(request):
         await old.ws.close(message=b"replaced")
         ctx["sessions"].pop(old.id, None)
     sess.history = list(ctx.setdefault("histories", {}).get(sess.history_key, []))
+    first_voice = standing._voice_node(ctx, sess.helmet) is None
     ctx["sessions"][sess.id] = sess
+    if first_voice and standing._voice_node(ctx, sess.helmet) is sess:
+        standing.event(ctx, sess.helmet, "online")         # the helmet (its talking node) came online
     log.info("helmet online #%d %s fw=%s caps=%s from %s", sess.id, sess.node, sess.fw, sorted(sess.caps),
              request.remote)
     await sess.send(P.WELCOME, session=sess.id,
@@ -271,7 +275,10 @@ async def handle(sess, ctx, m):
     if t == P.ACK:
         sess.on_ack(m)
     elif t == P.STATE:
+        was = sess.state.get("visor")
         sess.state.update({k: v for k, v in m.items() if k not in ("v", "type", "caps")})
+        if m.get("visor") in ("open", "closed") and m["visor"] != was and was is not None:
+            standing.event(ctx, sess.helmet, "visor_" + m["visor"])
         if "caps" in m:
             sess.set_caps(m["caps"])
     elif t == P.TURN:
@@ -303,3 +310,5 @@ async def handle(sess, ctx, m):
         await start_turn(sess, ctx, text=str(m.get("text") or ""))
     elif t == P.GESTURE:
         log.info("gesture #%d %s", sess.id, m.get("name"))
+        if m.get("name") in ("nod", "shake"):
+            standing.event(ctx, sess.helmet, m["name"])

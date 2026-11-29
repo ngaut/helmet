@@ -190,6 +190,8 @@ def handle(sess, ctx, m):
         else:
             log.info("%s/%s: script event %s %s", sess.helmet, sess.node, ev["name"],
                      json.dumps(ev["data"], ensure_ascii=False)[:200])
+            from . import standing                          # (standing imports nothing of ours at the top)
+            standing.event(ctx, sess.helmet, "badge:" + ev["name"])
     ev.update(t=time.strftime("%H:%M:%S"), helmet=sess.helmet, node=sess.node)
     _events(ctx).appendleft(ev)
 

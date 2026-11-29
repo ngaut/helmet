@@ -66,5 +66,8 @@ name = "Jarvis"
 system_prompt = ""        # empty = built-in prompt
 error_phrase = "Sorry, something went wrong on my end."   # spoken to the wearer when a turn fails
 
+[standing]                # standing instructions (README: everyday agents without code)
+quiet = ""                # e.g. "23:00-07:00": timed ones wait (skipped after 30 minutes)
+
 [scripts]                 # Lua programs on the badges (badge_scripts/README.md)
 fetch = true              # their fetch(url): public web pages and APIs only, never this Mac or the LAN

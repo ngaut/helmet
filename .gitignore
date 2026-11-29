@@ -2,6 +2,8 @@
 config.toml
 config.toml.old
 devices.json
+standing.json
+standing.tmp
 devices.tmp
 helmet_model.bin
 helmet_model.tmp

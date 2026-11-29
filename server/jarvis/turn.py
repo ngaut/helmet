@@ -8,7 +8,7 @@ import time
 
 from . import protocol as P
 from .helmet import Helmet
-from . import scripts, tools
+from . import scripts, standing, tools
 
 log = logging.getLogger("jarvis.turn")
 
@@ -531,6 +531,10 @@ def live_status(hv, caps):
     for s in hv.nodes():                       # what the badges' programs report (status())
         if getattr(s, "script_status", None):
             bits.append(f"badge program: {s.script_status}")
+    if hasattr(hv, "ctx") and hasattr(hv.sess, "helmet"):
+        line = standing.status_line(hv)
+        if line:
+            bits.append(line)
     return "Live status (mention it only when asked): " + "; ".join(bits) + "."
 
 

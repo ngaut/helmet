@@ -5,6 +5,8 @@ import datetime
 import json
 import math
 
+from . import standing
+
 MOODS = ["neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", "love"]
 
 SPECS = {
@@ -58,8 +60,9 @@ SPECS = {
                        "then call as tools. Use it whenever the wearer asks the badge (or the helmet, or "
                        "you) to do something new, automatic or repeated, e.g. 'pulse the side lights while "
                        "you think', 'show a clock on the badge', 'when I double-tap, open the visor', 'a "
-                       "focus timer I can start by voice', 'show the weather every morning'. reset = back to "
-                       "normal. It takes several seconds.",
+                       "focus timer I can start by voice', 'a game on the badge'. For things Jarvis should do "
+                       "at a time or when something happens (reminders, briefings), use standing_add "
+                       "instead. reset = back to normal. It takes several seconds.",
         "parameters": {"type": "object", "properties": {
             "request": {"type": "string", "description": "the behaviour wanted, with every detail the wearer "
                                                          "gave; say 'Jarvis' for yourself and 'the wearer' "
@@ -77,6 +80,7 @@ SPECS = {
         "description": "Read the current date and time.",
         "parameters": {"type": "object", "properties": {}},
     },
+    **standing.SPECS,               # standing_add / standing_list / standing_remove (standing.py)
 }
 
 
@@ -142,6 +146,10 @@ async def execute(session, name, arguments):
         return {"ok": True, **session.state, "parts_online": sorted(session.caps)}
     if name == "time_now":
         return {"ok": True, "now": datetime.datetime.now().strftime("%Y-%m-%d %H:%M %A")}
+    if name in standing.SPECS:
+        if not hasattr(session, "ctx"):
+            return {"ok": False, "error": "not available here"}
+        return standing.tool(session, name, args)
     if name == "badge_program":
         if not hasattr(session, "ctx"):
             return {"ok": False, "error": "not available here"}
