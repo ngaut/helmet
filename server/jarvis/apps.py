@@ -42,11 +42,11 @@ from . import protocol as P
 
 log = logging.getLogger("jarvis.apps")
 
-NAME = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
-PATH = re.compile(r"^(?!/)(?!.*//)(?!.*/$)(?!\.)(?!.*/\.)[A-Za-z0-9_.\-/]{1,63}$")    # apps.c path_ok
+NAME = re.compile(r"^[a-z][a-z0-9_]{0,23}$")                   # badge_script_name_ok
+PATH = re.compile(r"^(?!/)(?!.*//)(?!.*/$)(?!\.)(?!.*/\.)[A-Za-z0-9_.\-/]{1,63}$")    # badge_script_path_ok
 APP_IN_CODE = re.compile(r"""\bapp\s*\(?\s*["']([a-z][a-z0-9_]{0,23})["']""")
 PICTURES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}
-MAX_FILES, MAX_FILE, MAX_APP = 256, 12 * 1024 * 1024, 14 * 1024 * 1024
+MAX_FILES, MAX_FILE, MAX_APP, MAX_MANIFEST = 256, 12 * 1024 * 1024, 14 * 1024 * 1024, 48 * 1024   # apps.c
 MAX_MEMORY_KB, MAX_SIDE, MAX_PIXELS = 2048, 1024, 256 * 1024     # badge_script.h, media_image.h
 CHUNK = 32 * 1024               # raw bytes per app_data (44 KB once in base64: the badge's frames are 64 KB)
 ANSWER_WAIT = 30.0              # for each answer (a piece written to flash, the manifest checked)
@@ -81,19 +81,16 @@ class Built:
 
 
 def _sprite(im):
-    """RGBA picture -> the badge's sprite format (media_image.h)."""
+    """An RGBA picture -> the badge's sprite format (media_image.h): a header, RGB565 (little
+    endian; black where nothing shows), then the alpha bytes."""
+    import numpy as np
     w, h = im.size
-    px = im.tobytes()                       # RGBA
-    out = bytearray(b"SPR1" + w.to_bytes(2, "little") + h.to_bytes(2, "little") + bytes([1, 0, 0, 0]))
-    color = bytearray(w * h * 2)
-    alpha = bytearray(w * h)
-    for i in range(w * h):
-        r, g, b, a = px[4 * i], px[4 * i + 1], px[4 * i + 2], px[4 * i + 3]
-        v = ((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3) if a else 0
-        color[2 * i] = v & 0xff
-        color[2 * i + 1] = v >> 8
-        alpha[i] = a
-    return bytes(out + color + alpha)
+    px = np.asarray(im, dtype=np.uint16).reshape(-1, 4)
+    r, g, b, a = px[:, 0], px[:, 1], px[:, 2], px[:, 3]
+    color = ((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3)
+    color[a == 0] = 0
+    head = b"SPR1" + w.to_bytes(2, "little") + h.to_bytes(2, "little") + bytes([1, 0, 0, 0])
+    return head + color.astype("<u2").tobytes() + a.astype(np.uint8).tobytes()
 
 
 def _picture(data, max_side):
@@ -133,22 +130,58 @@ def _picture(data, max_side):
 
 
 def _settings(folder):
+    """app.json: (settings, memory_kb, max_side). Raises ValueError."""
     p = folder / "app.json"
-    if not p.is_file():
-        return {}
+    s = {}
+    if p.is_file():
+        try:
+            s = json.loads(p.read_text(encoding="utf-8"))
+        except (ValueError, UnicodeDecodeError) as e:
+            raise ValueError(f"app.json: {e}") from None
+        if not isinstance(s, dict):
+            raise ValueError("app.json is not an object")
     try:
-        s = json.loads(p.read_text(encoding="utf-8"))
-    except (ValueError, UnicodeDecodeError) as e:
-        raise ValueError(f"app.json: {e}") from None
-    if not isinstance(s, dict):
-        raise ValueError("app.json is not an object")
-    return s
+        memory_kb, max_side = int(s.get("memory_kb", 0)), int(s.get("max_side", 240))
+    except (ValueError, TypeError):
+        raise ValueError("app.json: memory_kb and max_side are numbers") from None
+    if not 0 <= memory_kb <= MAX_MEMORY_KB:
+        raise ValueError(f"app.json: memory_kb is 0 to {MAX_MEMORY_KB}")
+    if not 16 <= max_side <= MAX_SIDE:
+        raise ValueError(f"app.json: max_side is 16 to {MAX_SIDE}")
+    return s, memory_kb, max_side
+
+
+def _files(folder):
+    """(path in the app, file) for every file it sends: not app.json, not hidden ones (.DS_Store, .git)."""
+    for p in sorted(folder.rglob("*")):
+        rel = p.relative_to(folder).as_posix()
+        if p.is_file() and rel != "app.json" and not any(part.startswith(".") for part in rel.split("/")):
+            yield rel, p
+
+
+def _converted(ctx, rel, p, max_side):
+    """The bytes the badge gets for one file, and a note on what was converted (cached by the
+    file's time and size). Raises ValueError."""
+    cache = ctx.setdefault("app_build_cache", {})
+    st = p.stat()
+    key = (str(p), st.st_mtime_ns, st.st_size, max_side)
+    if key not in cache:
+        data, note = p.read_bytes(), None
+        if p.suffix.lower() in PICTURES:
+            data, note = _picture(data, max_side)
+        elif p.suffix == ".lua":
+            try:
+                data.decode("utf-8")
+            except UnicodeDecodeError:
+                raise ValueError("Lua source is UTF-8 text") from None
+        cache[key] = (data, note)
+    return cache[key]
 
 
 def build(ctx, name):
     """The app `name` from its folder, ready to send (Built; .error when it cannot be)."""
     b = Built(name)
-    folder = apps_dir(ctx) / name
+    folder = apps_dir(ctx) / str(name)
     if not NAME.match(name or ""):
         b.error = "an app name is a-z, 0-9 and _ (24 at most), starting with a letter"
         return b
@@ -156,65 +189,33 @@ def build(ctx, name):
         b.error = f"no app {name} (no {folder}/main.lua)"
         return b
     try:
-        settings = _settings(folder)
-        memory_kb = int(settings.get("memory_kb", 0))
-        max_side = int(settings.get("max_side", 240))
-        if not 0 <= memory_kb <= MAX_MEMORY_KB:
-            raise ValueError(f"app.json: memory_kb is 0 to {MAX_MEMORY_KB}")
-        if not 16 <= max_side <= MAX_SIDE:
-            raise ValueError(f"app.json: max_side is 16 to {MAX_SIDE}")
-    except (ValueError, TypeError) as e:
+        settings, memory_kb, max_side = _settings(folder)
+        for rel, p in _files(folder):
+            if not PATH.match(rel):
+                raise ValueError(f"{rel}: a path in an app is letters, digits, _ - . and / (63 at most)")
+            try:
+                data, note = _converted(ctx, rel, p, max_side)
+            except ValueError as e:
+                raise ValueError(f"{rel}: {e}") from None
+            if len(data) > MAX_FILE:
+                raise ValueError(f"{rel}: {len(data) // 1024} KB, a file is at most {MAX_FILE // 1024 // 1024} MB")
+            sha = hashlib.sha256(data).hexdigest()
+            b.blobs[sha] = data
+            b.files[rel] = {"size": len(data), "sha256": sha}
+            if note:
+                b.notes.append(f"{rel}: {note}")
+        total = sum(f["size"] for f in b.files.values())
+        if len(b.files) > MAX_FILES:
+            raise ValueError(f"{len(b.files)} files, an app has at most {MAX_FILES}")
+        if total > MAX_APP:
+            raise ValueError(f"{total // 1024} KB, an app is at most {MAX_APP // 1024 // 1024} MB")
+        m = {"name": name, "version": str(settings.get("version", "")), "memory_kb": memory_kb, "files": b.files}
+        b.manifest = json.dumps(m, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        if len(b.manifest.encode()) > MAX_MANIFEST:
+            raise ValueError("the manifest is over 48 KB (fewer or shorter file names)")
+    except ValueError as e:
         b.error = str(e)
         return b
-    cache = ctx.setdefault("app_build_cache", {})
-    total = 0
-    for p in sorted(folder.rglob("*")):
-        if not p.is_file() or p.name == "app.json" and p.parent == folder:
-            continue
-        rel = p.relative_to(folder).as_posix()
-        if any(part.startswith(".") for part in rel.split("/")):
-            continue                                        # hidden files (.DS_Store, .git)
-        if not PATH.match(rel):
-            b.error = f"{rel}: a path in an app is letters, digits, _ - . and / (63 at most)"
-            return b
-        st = p.stat()
-        key = (str(p), st.st_mtime_ns, st.st_size, max_side)
-        if key in cache:
-            data, note = cache[key]
-        else:
-            data, note = p.read_bytes(), None
-            if p.suffix.lower() in PICTURES:
-                try:
-                    data, note = _picture(data, max_side)
-                except ValueError as e:
-                    b.error = f"{rel}: {e}"
-                    return b
-            elif p.suffix == ".lua":
-                try:
-                    data.decode("utf-8")
-                except UnicodeDecodeError:
-                    b.error = f"{rel}: Lua source is UTF-8 text"
-                    return b
-            cache[key] = (data, note)
-        if len(data) > MAX_FILE:
-            b.error = f"{rel}: {len(data) // 1024} KB, a file is at most {MAX_FILE // 1024 // 1024} MB"
-            return b
-        sha = hashlib.sha256(data).hexdigest()
-        b.blobs[sha] = data
-        b.files[rel] = {"size": len(data), "sha256": sha}
-        total += len(data)
-        if note:
-            b.notes.append(f"{rel}: {note}")
-    if len(b.files) > MAX_FILES:
-        b.error = f"{len(b.files)} files, an app has at most {MAX_FILES}"
-    elif total > MAX_APP:
-        b.error = f"{total // 1024} KB, an app is at most {MAX_APP // 1024 // 1024} MB"
-    if b.error:
-        return b
-    m = {"name": name, "version": str(settings.get("version", "")), "memory_kb": memory_kb, "files": b.files}
-    b.manifest = json.dumps(m, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    if len(b.manifest.encode()) > 48 * 1024:
-        b.error = "the manifest is over 48 KB (fewer or shorter file names)"
     b.hash = hashlib.sha256(b.manifest.encode()).hexdigest()
     return b
 
@@ -242,22 +243,32 @@ async def _answer(sess, name):
             return m
 
 
-def _progress(sess, name, done, total):
-    sess.app_progress = {"name": name, "done": done, "total": total, "t": time.time()}
-
-
 async def _send(sess, ctx, name, manifest):
     key = ctx["devices"].key_for(sess.device)
     cnonce, snonce = sess.nonces
     await sess.send(P.APP, name=name, manifest=manifest, sig=auth.app_sig(key, snonce, cnonce, name, manifest))
 
 
+async def _send_file(sess, name, sha, data, at, progress):
+    """app_data from `at` until the file is in. The last answer: app_ack, or app_status (the
+    install ended: the last file, or a refusal)."""
+    m = {"type": P.APP_ACK}
+    while at < len(data):
+        await sess.send(P.APP_DATA, name=name, sha=sha, offset=at, b64=base64.b64encode(data[at:at + CHUNK]).decode())
+        m = await _answer(sess, name)
+        if m.get("type") != P.APP_ACK:
+            break
+        if m.get("sha") == sha:                 # (out of step: it says where to go on)
+            have = int(m.get("have") or 0)
+            progress(max(0, have - at))
+            at = have
+    return m
+
+
 async def install(sess, ctx, name, built=None):
     """Make the badge keep the app `name` as its folder has it. None when it does, else why not."""
     if sess.apps is None:
         return "this badge takes no apps"
-    if sess.apps_lock is None:
-        sess.apps_lock = asyncio.Lock()
     async with sess.apps_lock:
         b = built or await build_async(ctx, name)
         if b.error:
@@ -265,29 +276,22 @@ async def install(sess, ctx, name, built=None):
         if sess.apps.get(name) == b.hash:
             return None
         sess.app_inbox = asyncio.Queue()
-        t0 = time.monotonic()
+        t0, sent = time.monotonic(), 0
         try:
             await _send(sess, ctx, name, b.manifest)
             m = await _answer(sess, name)
-            sent = 0
             if m.get("type") == P.APP_NEED:
                 need = [f for f in m.get("files") or [] if isinstance(f, dict) and f.get("sha") in b.blobs]
                 total = sum(len(b.blobs[f["sha"]]) - int(f.get("have") or 0) for f in need)
                 log.info("%s/%s: installing %s: %d of %d files, %d KB", sess.helmet, sess.node, name, len(need),
                          len(b.files), total // 1024)
+
+                def progress(n):
+                    nonlocal sent
+                    sent += n
+                    sess.app_progress = {"name": name, "done": sent, "total": total, "t": time.time()}
                 for f in need:
-                    data, at = b.blobs[f["sha"]], int(f.get("have") or 0)
-                    while at < len(data):
-                        piece = data[at:at + CHUNK]
-                        await sess.send(P.APP_DATA, name=name, sha=f["sha"], offset=at,
-                                        b64=base64.b64encode(piece).decode())
-                        m = await _answer(sess, name)
-                        if m.get("type") != P.APP_ACK:
-                            break
-                        if m.get("sha") == f["sha"]:
-                            sent += max(0, int(m.get("have") or 0) - at)
-                            at = int(m.get("have") or 0)
-                        _progress(sess, name, sent, total)
+                    m = await _send_file(sess, name, f["sha"], b.blobs[f["sha"]], int(f.get("have") or 0), progress)
                     if m.get("type") != P.APP_ACK:
                         break
             if m.get("type") != P.APP_STATUS:
@@ -308,8 +312,6 @@ async def install(sess, ctx, name, built=None):
 async def remove(sess, ctx, name):
     if sess.apps is None:
         return "this badge takes no apps"
-    if sess.apps_lock is None:
-        sess.apps_lock = asyncio.Lock()
     async with sess.apps_lock:
         if name not in sess.apps:
             return None

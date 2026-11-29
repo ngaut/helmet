@@ -159,6 +159,12 @@ typedef struct {
 
 typedef struct badge_script badge_script_t;
 
+/* The names and paths the badge takes (Jarvis checks the same, apps.py): a library's or an app's
+   name is a-z, 0-9 and _, starting with a letter, 24 at most; a path in an app is letters, digits
+   and _ - . with '/' between parts, no part starting with '.', 63 at most. */
+bool badge_script_name_ok(const char *name);
+bool badge_script_path_ok(const char *path);
+
 badge_script_t *badge_script_new(const badge_script_host_t *host);
 
 /* Replace the running script with `code` (NULL or "" = no script) and run its top level and the

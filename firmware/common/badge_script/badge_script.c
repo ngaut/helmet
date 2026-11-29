@@ -793,18 +793,26 @@ static int kept(lua_State *L, const char *key)
     return 0;
 }
 
-/* A path in an app: letters, digits, _ - . and '/' between parts; no empty part, no "." or "..". */
-static bool app_path_ok(const char *p)
+bool badge_script_name_ok(const char *name)
 {
-    size_t n = strlen(p);
-    if (n < 1 || n > BADGE_SCRIPT_MAX_PATH || *p == '/' || p[n - 1] == '/') return false;
-    for (const char *q = p; *q; q++) {
+    size_t n = strlen(name);
+    if (n < 1 || n > 24 || name[0] < 'a' || name[0] > 'z') return false;
+    for (const char *p = name; *p; p++)
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_')) return false;
+    return true;
+}
+
+bool badge_script_path_ok(const char *path)
+{
+    size_t n = strlen(path);
+    if (n < 1 || n > BADGE_SCRIPT_MAX_PATH || *path == '/' || path[n - 1] == '/') return false;
+    for (const char *q = path; *q; q++) {
         char c = *q;
         if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' ||
               c == '.' || c == '/'))
             return false;
         if (c == '/' && q[1] == '/') return false;
-        if ((q == p || q[-1] == '/') && c == '.') return false;     /* no ".", "..", hidden files */
+        if ((q == path || q[-1] == '/') && c == '.') return false;     /* no ".", "..", hidden files */
     }
     return true;
 }
@@ -814,11 +822,10 @@ static int l_use(lua_State *L)
     badge_script_t *s = self(L);
     const char *name = luaL_checkstring(L, 1);
     size_t n = strlen(name);
-    bool lib = n >= 1 && n <= 24 && name[0] >= 'a' && name[0] <= 'z';
-    for (const char *p = name; lib && *p; p++) lib = (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_';
+    bool lib = badge_script_name_ok(name);
     char path[BADGE_SCRIPT_MAX_PATH + 8];
     bool in_app = s->app[0] && n + 4 <= BADGE_SCRIPT_MAX_PATH && snprintf(path, sizeof path, "%s.lua", name) > 0 &&
-                  app_path_ok(path);
+                  badge_script_path_ok(path);
     luaL_argcheck(L, lib || in_app, 1, s->app[0] ? "a module of the app or a library name" : "a library name: a-z, 0-9 and _");
     lua_settop(L, 1);
     lua_getfield(L, LUA_REGISTRYINDEX, LIBS);                       /* 2: the libraries */
@@ -851,10 +858,7 @@ static int l_app(lua_State *L)
 {
     badge_script_t *s = self(L);
     const char *name = luaL_checkstring(L, 1);
-    size_t n = strlen(name);
-    bool ok = n >= 1 && n < sizeof s->app && name[0] >= 'a' && name[0] <= 'z';
-    for (const char *p = name; ok && *p; p++) ok = (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_';
-    luaL_argcheck(L, ok, 1, "an app name: a-z, 0-9 and _");
+    luaL_argcheck(L, badge_script_name_ok(name), 1, "an app name: a-z, 0-9 and _");
     if (s->app[0] && strcmp(s->app, name)) return luaL_error(L, "this program is the app %s already", s->app);
     lua_settop(L, 1);
     lua_getfield(L, LUA_REGISTRYINDEX, LIBS);
@@ -878,7 +882,7 @@ static int l_readfile(lua_State *L)
 {
     badge_script_t *s = self(L);
     const char *path = luaL_checkstring(L, 1);
-    luaL_argcheck(L, app_path_ok(path), 1, "a path in the app (letters, digits, _ - . and /)");
+    luaL_argcheck(L, badge_script_path_ok(path), 1, "a path in the app (letters, digits, _ - . and /)");
     if (!s->app[0]) return luaL_error(L, "readfile: only in an app (app(name))");
     size_t len = 0;
     char *text = s->h.app_file ? s->h.app_file(s->app, path, &len, s->h.user) : NULL;
@@ -1074,7 +1078,7 @@ static const char *image_path(lua_State *L, int idx)
 {
     badge_script_t *s = self(L);
     const char *path = luaL_checkstring(L, idx);
-    luaL_argcheck(L, app_path_ok(path), idx, "a path in the app (letters, digits, _ - . and /)");
+    luaL_argcheck(L, badge_script_path_ok(path), idx, "a path in the app (letters, digits, _ - . and /)");
     if (!s->app[0]) luaL_error(L, "pictures come from an app (app(name))");
     return path;
 }

@@ -551,21 +551,49 @@ static int on_cmd(jv_client_t *c, const cJSON *j)
 
 static const char *str_of(const cJSON *j, const char *name);
 
-/* A script from Jarvis: signed with this badge's key over this connection's nonces and the code's
-   hash (PROTOCOL.md "script"), so only the Jarvis that proved itself in the handshake can send one,
-   and an old message cannot be replayed on a later connection. */
+/* What Jarvis sends the badge to keep (PROTOCOL.md "script", "file", "app") is signed with this
+   badge's key over this connection's nonces, what it is ("<node>", "file:<name>", "app:<name>")
+   and the SHA-256 of its content: only the Jarvis that proved itself in the handshake can send it,
+   one kind cannot stand for another (a node name has no ':'), and an old message cannot be
+   replayed on a later connection. hash: the content's SHA-256 (hex). */
+static bool signed_by_jarvis(jv_client_t *c, const char *what, const char *hash, const char *sig)
+{
+    char msg[256], mac[65];
+    snprintf(msg, sizeof msg, "jarvis-script:%s:%s:%s:%s", c->snonce, c->cnonce, what, hash);
+    jv_hmac_hex(c->key, msg, mac);
+    return jv_equal(mac, sig);
+}
+
+/* a-z, 0-9 and _, starting with a letter, 24 at most: a file's or an app's name */
+static bool valid_file_name(const char *s)
+{
+    size_t n = strlen(s);
+    if (!n || n > 24 || s[0] < 'a' || s[0] > 'z') return false;
+    for (; *s; s++)
+        if (!((*s >= 'a' && *s <= 'z') || (*s >= '0' && *s <= '9') || *s == '_')) return false;
+    return true;
+}
+
+/* A base64 field decoded into PSRAM (a NUL after the bytes): NULL when there is no memory. */
+static uint8_t *decode_b64(const char *b64, size_t *len)
+{
+    size_t max = strlen(b64) / 4 * 3 + 3;
+    uint8_t *out = jv_alloc_big(max + 1);
+    if (!out) return NULL;
+    *len = jv_base64_decode(b64, out, max);
+    out[*len] = 0;
+    return out;
+}
+
+/* A script from Jarvis: {name, code, sig}; code "" removes it. */
 static int on_script(jv_client_t *c, const cJSON *j)
 {
     const char *name = str_of(j, "name"), *code = str_of(j, "code"), *sig = str_of(j, "sig");
-    uint8_t h[32];
-    char hash[65], msg[256], mac[65];
-    jv_sha256((const uint8_t *)code, strlen(code), h);
-    for (int i = 0; i < 32; i++) snprintf(hash + 2 * i, 3, "%02x", h[i]);
-    snprintf(msg, sizeof msg, "jarvis-script:%s:%s:%s:%s", c->snonce, c->cnonce, name, hash);
-    jv_hmac_hex(c->key, msg, mac);
+    char hash[65];
+    jv_sha256_text(code, strlen(code), hash);
     const char *err = NULL;
-    if (!*name || strlen(name) > 31) err = "bad script name";
-    else if (!jv_equal(mac, sig)) err = "bad signature";
+    if (!*name || strlen(name) > 31 || strchr(name, ':')) err = "bad script name";
+    else if (!signed_by_jarvis(c, name, hash, sig)) err = "bad signature";
     else if (!c->c.on_script) err = "this badge runs no scripts";
     else err = c->c.on_script(name, code, c->c.user);
     if (!err) jv_client_script_note(c, NULL);
@@ -580,63 +608,27 @@ static int on_script(jv_client_t *c, const cJSON *j)
     return send_json(c, a);
 }
 
-static bool valid_file_name(const char *s)
-{
-    size_t n = strlen(s);
-    if (!n || n > 24 || s[0] < 'a' || s[0] > 'z') return false;
-    for (; *s; s++)
-        if (!((*s >= 'a' && *s <= 'z') || (*s >= '0' && *s <= '9') || *s == '_')) return false;
-    return true;
-}
-
-static int b64v(int ch)
-{
-    return ch >= 'A' && ch <= 'Z' ? ch - 'A' : ch >= 'a' && ch <= 'z' ? ch - 'a' + 26 : ch >= '0' && ch <= '9' ? ch - '0' + 52
-           : ch == '+' ? 62 : ch == '/' ? 63 : -1;
-}
-
-/* A file from Jarvis (PROTOCOL.md "file"): {name, data (text) or b64 (bytes), sig}, signed like a
-   script over "file:<name>" and the bytes' SHA-256, with this connection's nonces. */
+/* A file from Jarvis (the scripts' libraries): {name, data (text) or b64 (bytes), sig}. */
 static int on_file(jv_client_t *c, const cJSON *j)
 {
     const char *name = str_of(j, "name"), *sig = str_of(j, "sig");
     const cJSON *d = cJSON_GetObjectItem(j, "data"), *b = cJSON_GetObjectItem(j, "b64");
-    char *bytes = NULL;
+    uint8_t *bytes = NULL;
     size_t len = 0;
     const char *err = NULL;
-    if (cJSON_IsString(b)) {                       /* binary: decode into PSRAM */
-        size_t n = strlen(b->valuestring);
-        bytes = jv_alloc_big(n / 4 * 3 + 4);
-        if (bytes) {
-            uint32_t acc = 0;
-            int bits = 0;
-            for (const char *p = b->valuestring; *p; p++) {
-                int v = b64v((unsigned char)*p);
-                if (v < 0) continue;
-                acc = acc << 6 | (uint32_t)v;
-                bits += 6;
-                if (bits >= 8) {
-                    bits -= 8;
-                    bytes[len++] = (char)(acc >> bits);
-                }
-            }
-            bytes[len] = 0;
-        } else {
-            err = "no memory for the file";
-        }
+    if (cJSON_IsString(b)) {
+        bytes = decode_b64(b->valuestring, &len);
+        if (!bytes) err = "no memory for the file";
     } else if (cJSON_IsString(d)) {
         len = strlen(d->valuestring);
     }
-    const char *data = bytes ? bytes : cJSON_IsString(d) ? d->valuestring : "";
-    uint8_t h[32];
-    char hash[65], msg[256], mac[65];
-    jv_sha256((const uint8_t *)data, len, h);
-    for (int i = 0; i < 32; i++) snprintf(hash + 2 * i, 3, "%02x", h[i]);
-    snprintf(msg, sizeof msg, "jarvis-script:%s:%s:file:%s:%s", c->snonce, c->cnonce, name, hash);
-    jv_hmac_hex(c->key, msg, mac);
+    const char *data = bytes ? (const char *)bytes : cJSON_IsString(d) ? d->valuestring : "";
+    char hash[65], what[40];
+    jv_sha256_text(data, len, hash);
+    snprintf(what, sizeof what, "file:%s", name);
     if (err) {
     } else if (!valid_file_name(name)) err = "bad file name";
-    else if (!jv_equal(mac, sig)) err = "bad signature";
+    else if (!signed_by_jarvis(c, what, hash, sig)) err = "bad signature";
     else if (!c->c.on_file) err = "this badge keeps no files";
     else err = c->c.on_file(name, data, len, c->c.user);
     free(bytes);
@@ -649,9 +641,8 @@ static int on_file(jv_client_t *c, const cJSON *j)
     return send_json(c, a);
 }
 
-/* An app (PROTOCOL.md "app"): {name, manifest, sig}, signed like a script over "app:<name>" and the
-   manifest's SHA-256. Its files then come as app_data {name, sha, offset, b64}: each file is checked
-   against its SHA-256 in the signed manifest before the app uses it, so the pieces need no signature. */
+/* Apps: the answers are whole messages the app store makes (on_app / on_app_data), sent as they
+   are; a refusal before it is asked is made here. */
 static int send_text(jv_client_t *c, char *reply)
 {
     if (!reply) return 0;
@@ -660,55 +651,40 @@ static int send_text(jv_client_t *c, char *reply)
     return r;
 }
 
-static char *app_refusal(const char *name, const char *error)
+static int app_refused(jv_client_t *c, const char *name, const char *error)
 {
     cJSON *a = msg_new("app_status");
     cJSON_AddStringToObject(a, "name", name);
     cJSON_AddBoolToObject(a, "ok", false);
     cJSON_AddStringToObject(a, "error", error);
-    char *s = cJSON_PrintUnformatted(a);
-    cJSON_Delete(a);
-    return s;
+    return send_json(c, a);
 }
 
+/* An app's manifest: {name, manifest, sig}; "" removes the app. Its files then come as app_data
+   {name, sha, offset, b64}: each file is checked against its SHA-256 in the signed manifest before
+   the app uses it, so the pieces need no signature. */
 static int on_app(jv_client_t *c, const cJSON *j)
 {
     const char *name = str_of(j, "name"), *manifest = str_of(j, "manifest"), *sig = str_of(j, "sig");
-    uint8_t h[32];
-    char hash[65], msg[256], mac[65];
-    jv_sha256((const uint8_t *)manifest, strlen(manifest), h);
-    jv_sha256_hex(h, hash);
-    snprintf(msg, sizeof msg, "jarvis-script:%s:%s:app:%s:%s", c->snonce, c->cnonce, name, hash);
-    jv_hmac_hex(c->key, msg, mac);
+    char hash[65], what[40];
+    jv_sha256_text(manifest, strlen(manifest), hash);
+    snprintf(what, sizeof what, "app:%s", name);
     jv_log("jarvis: app %s (%u bytes of manifest)", name, (unsigned)strlen(manifest));
-    if (!valid_file_name(name)) return send_text(c, app_refusal(name, "bad app name"));
-    if (!jv_equal(mac, sig)) return send_text(c, app_refusal(name, "bad signature"));
-    if (!c->c.on_app) return send_text(c, app_refusal(name, "this badge takes no apps"));
+    if (!valid_file_name(name)) return app_refused(c, name, "bad app name");
+    if (!signed_by_jarvis(c, what, hash, sig)) return app_refused(c, name, "bad signature");
+    if (!c->c.on_app) return app_refused(c, name, "this badge takes no apps");
     return send_text(c, c->c.on_app(name, manifest, c->c.user));
 }
 
 static int on_app_data(jv_client_t *c, const cJSON *j)
 {
-    const char *name = str_of(j, "name"), *sha = str_of(j, "sha"), *b = str_of(j, "b64");
+    const char *name = str_of(j, "name");
     const cJSON *off = cJSON_GetObjectItem(j, "offset");
-    if (!c->c.on_app_data || !cJSON_IsNumber(off) || off->valuedouble < 0)
-        return send_text(c, app_refusal(name, "bad app_data"));
-    size_t n = strlen(b), len = 0;
-    uint8_t *bytes = jv_alloc_big(n / 4 * 3 + 4);
-    if (!bytes) return send_text(c, app_refusal(name, "no memory for app_data"));
-    uint32_t acc = 0;
-    int bits = 0;
-    for (const char *p = b; *p; p++) {
-        int v = b64v((unsigned char)*p);
-        if (v < 0) continue;
-        acc = acc << 6 | (uint32_t)v;
-        bits += 6;
-        if (bits >= 8) {
-            bits -= 8;
-            bytes[len++] = (uint8_t)(acc >> bits);
-        }
-    }
-    char *reply = c->c.on_app_data(name, sha, (size_t)off->valuedouble, bytes, len, c->c.user);
+    if (!c->c.on_app_data || !cJSON_IsNumber(off) || off->valuedouble < 0) return app_refused(c, name, "bad app_data");
+    size_t len = 0;
+    uint8_t *bytes = decode_b64(str_of(j, "b64"), &len);
+    if (!bytes) return app_refused(c, name, "no memory for app_data");
+    char *reply = c->c.on_app_data(name, str_of(j, "sha"), (size_t)off->valuedouble, bytes, len, c->c.user);
     free(bytes);
     return send_text(c, reply);
 }

@@ -27,10 +27,13 @@ static bool full(const char *path, char out[PATH_MAX_])
     return n > 0 && n < PATH_MAX_;
 }
 
-/* The folders above `p` (a full path), made if missing. */
-static void make_parents(char *p)
+/* The root and the folders between it and `p` (a full path under it), made if missing. */
+static void make_folders(char *p)
 {
     size_t root = strlen(jv_app_fs_root());
+    p[root] = 0;
+    mkdir(p, 0755);
+    p[root] = '/';
     for (char *q = p + root + 1; *q; q++) {
         if (*q != '/') continue;
         *q = 0;
@@ -56,11 +59,7 @@ bool jv_app_write(const char *path, size_t offset, const void *data, size_t n)
     char p[PATH_MAX_];
     if (!full(path, p)) return false;
     jv_app_fs_writing(true);
-    {
-        const char *root = jv_app_fs_root();
-        mkdir(root, 0755);
-    }
-    make_parents(p);
+    make_folders(p);
     int fd = open(p, offset ? O_WRONLY : O_WRONLY | O_CREAT | O_TRUNC, 0644);
     bool ok = fd >= 0 && (!offset || lseek(fd, (off_t)offset, SEEK_SET) == (off_t)offset) && write_all(fd, data, n);
     if (fd >= 0) ok = fsync(fd) == 0 && ok;

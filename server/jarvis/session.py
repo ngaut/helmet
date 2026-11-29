@@ -57,9 +57,9 @@ class Session:
         self.script_status = None   # a line the script put in Jarvis's status note (status())
         self.files = None           # {name: SHA-256} the badge keeps (hello "files"); None: it keeps none
         self.file_waiters = {}      # name -> future for its file_status
-        self.files_lock = None      # one file sync at a time (scripts.sync_files)
+        self.files_lock = asyncio.Lock()   # one file sync at a time (scripts.sync_files)
         self.apps = None            # {name: manifest SHA-256} the badge keeps (hello "apps"); None: it takes none
-        self.apps_lock = None       # one install at a time (apps.install)
+        self.apps_lock = asyncio.Lock()    # one install or removal at a time (apps.py)
         self.app_inbox = None       # the install's answers (apps.handle)
         self.app_progress = None    # {name, done, total, t} while installing
         self.script_home = False    # the badge's program runs on the home library (badge_show works)

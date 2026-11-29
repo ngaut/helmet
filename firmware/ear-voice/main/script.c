@@ -158,30 +158,13 @@ static void h_draw(const char *json, void *u)
     jv_unlock(s_qmu);
 }
 
-static int b64val(int ch)
-{
-    return ch >= 'A' && ch <= 'Z' ? ch - 'A' : ch >= 'a' && ch <= 'z' ? ch - 'a' + 26 : ch >= '0' && ch <= '9' ? ch - '0' + 52
-           : ch == '+' ? 62 : ch == '/' ? 63 : -1;
-}
-
 void script_on_picture(int w, int h, const char *b64, void *user)
 {
     if (w < 1 || h < 1 || w > 240 || h > 240) return;
-    size_t want = (size_t)w * h * 2, n = 0;
+    size_t want = (size_t)w * h * 2;
     uint8_t *px = jv_alloc_big(want);
     if (!px) return;
-    uint32_t acc = 0;
-    int bits = 0;
-    for (const char *p = b64; *p && n < want; p++) {
-        int v = b64val((unsigned char)*p);
-        if (v < 0) continue;
-        acc = acc << 6 | (uint32_t)v;
-        bits += 6;
-        if (bits >= 8) {
-            bits -= 8;
-            px[n++] = (uint8_t)(acc >> bits);
-        }
-    }
+    size_t n = jv_base64_decode(b64, px, want);
     if (n != want) {
         free(px);
         return;
@@ -235,13 +218,6 @@ static struct {
     char hash[65];
 } s_files[MAX_FILES];
 
-static void bytes_hash(const char *data, size_t len, char hex[65])
-{
-    uint8_t h[32];
-    jv_sha256((const uint8_t *)data, len, h);
-    for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", h[i]);
-}
-
 /* hello's "files": {name: hash} */
 static void tell_files(void)
 {
@@ -285,7 +261,7 @@ static bool hold_file(const char *name, const char *data, size_t len)
         s_files[at].data = copy;
         s_files[at].len = len;
         snprintf(s_files[at].name, sizeof s_files[at].name, "%s", name);
-        if (len) bytes_hash(data, len, s_files[at].hash);
+        if (len) jv_sha256_text(data, len, s_files[at].hash);
         copy = NULL;
     }
     jv_unlock(s_qmu);
@@ -325,11 +301,7 @@ const char *script_on_file(const char *name, const char *data, size_t len, void 
 static void hash_of(const char *code, char hex[65])
 {
     hex[0] = 0;
-    if (code && *code) {
-        uint8_t h[32];
-        jv_sha256((const uint8_t *)code, strlen(code), h);
-        for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", h[i]);
-    }
+    if (code && *code) jv_sha256_text(code, strlen(code), hex);
 }
 
 static void set_hash(const char *code)

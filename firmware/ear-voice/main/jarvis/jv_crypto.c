@@ -87,16 +87,6 @@ void jv_sha256_init(jv_sha256_t *s) { init(s); }
 void jv_sha256_update(jv_sha256_t *s, const void *data, size_t len) { update(s, data, len); }
 void jv_sha256_final(jv_sha256_t *s, uint8_t out[32]) { final(s, out); }
 
-void jv_sha256_hex(const uint8_t h[32], char out[65])
-{
-    static const char D[] = "0123456789abcdef";
-    for (int i = 0; i < 32; i++) {
-        out[2 * i] = D[h[i] >> 4];
-        out[2 * i + 1] = D[h[i] & 15];
-    }
-    out[64] = 0;
-}
-
 void jv_sha256(const uint8_t *data, size_t len, uint8_t out[32])
 {
     sha256_t s;
@@ -105,7 +95,7 @@ void jv_sha256(const uint8_t *data, size_t len, uint8_t out[32])
     final(&s, out);
 }
 
-static void to_hex(const uint8_t *in, size_t n, char *out)
+void jv_hex(const uint8_t *in, size_t n, char *out)
 {
     static const char D[] = "0123456789abcdef";
     for (size_t i = 0; i < n; i++) {
@@ -113,6 +103,13 @@ static void to_hex(const uint8_t *in, size_t n, char *out)
         out[2 * i + 1] = D[in[i] & 15];
     }
     out[2 * n] = 0;
+}
+
+void jv_sha256_text(const void *data, size_t len, char out[65])
+{
+    uint8_t h[32];
+    jv_sha256(data, len, h);
+    jv_hex(h, 32, out);
 }
 
 void jv_hmac_hex(const char *key, const char *msg, char out[65])
@@ -137,7 +134,7 @@ void jv_hmac_hex(const char *key, const char *msg, char out[65])
     update(&s, opad, 64);
     update(&s, inner, 32);
     final(&s, mac);
-    to_hex(mac, 32, out);
+    jv_hex(mac, 32, out);
 }
 
 bool jv_equal(const char *a, const char *b)
@@ -155,5 +152,29 @@ void jv_random_hex(char *out, size_t n)
         uint32_t r = jv_random();
         memcpy(b + i, &r, n - i < 4 ? n - i : 4);
     }
-    to_hex(b, n < sizeof b ? n : sizeof b, out);
+    jv_hex(b, n < sizeof b ? n : sizeof b, out);
+}
+
+static int b64_value(int ch)
+{
+    return ch >= 'A' && ch <= 'Z' ? ch - 'A' : ch >= 'a' && ch <= 'z' ? ch - 'a' + 26 : ch >= '0' && ch <= '9' ? ch - '0' + 52
+           : ch == '+' ? 62 : ch == '/' ? 63 : -1;
+}
+
+size_t jv_base64_decode(const char *in, uint8_t *out, size_t max)
+{
+    uint32_t acc = 0;
+    int bits = 0;
+    size_t n = 0;
+    for (const char *p = in; *p && n < max; p++) {
+        int v = b64_value((unsigned char)*p);
+        if (v < 0) continue;                       /* padding, line breaks */
+        acc = acc << 6 | (uint32_t)v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out[n++] = (uint8_t)(acc >> bits);
+        }
+    }
+    return n;
 }

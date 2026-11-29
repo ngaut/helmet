@@ -61,7 +61,7 @@ def path_for(ctx, helmet, node):
 # The Lua libraries (badge_scripts/lib/<name>.lua, in git): the badge keeps them in flash and a
 # program loads one with use("<name>"). hello names what it keeps ({name: SHA-256}); sync_files
 # sends what differs and removes what is gone, each signed like a script (auth.file_sig).
-_FILE = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
+_FILE = apps.NAME                # a file is named like an app (badge_script_name_ok)
 MAX_FILES = 16
 HOME = 'use "home"; '           # put before a program's first line (same line: its line numbers stay)
 
@@ -82,8 +82,6 @@ async def sync_files(sess, ctx):
     """Make the badge keep exactly libs(ctx). None when it does, else what went wrong."""
     if sess.files is None:
         return "this badge keeps no files"
-    if sess.files_lock is None:
-        sess.files_lock = asyncio.Lock()
     async with sess.files_lock:
         want = libs(ctx)
         todo = [(n, d) for n, d in want.items() if sess.files.get(n) != hashlib.sha256(d).hexdigest()]
@@ -475,7 +473,7 @@ async def app_tool(hv, args):
         here = apps.names(ctx)
         on = sorted(sess.apps) if sess is not None and sess.apps is not None else []
         return {"ok": True, "apps": here, "on_the_badge": on,
-                "running": [n for n in apps.uses(wanted(ctx, sess.helmet, sess.node))] if sess else []}
+                "running": apps.uses(wanted(ctx, sess.helmet, sess.node)) if sess else []}
     if sess is None or sess.apps is None:
         return {"ok": False, "error": "no badge that takes apps is online"}
     if name not in apps.names(ctx):
