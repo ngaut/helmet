@@ -86,7 +86,7 @@ asyncify() {  # <in.wasm> <out.wasm> <entry export>
 left() {
   STRIP= EXTRA_I="-I$BS/include -I$LUA -DLUAI_MAXCCALLS=40 -DLUA_BADGE -Dl_signalT=int -mcpu=generic+exception_handling" build left ear-voice stub_left left_badge.c "$WORK/left.wasm" "$FW/ear-voice/main/voice.c" "$WORK/jv_client.o" \
     "$VJ/jv_crypto.c" "$VJ/jv_visor.c" "$VJ/jv_visor_link.c" "$VJ/jv_visor_status.c" "$HERE/sim_jv_port.c" "$HERE/sim_ws.c" "$HERE/sim_net.c" \
-    "$HERE/sim_receiver.c" "$CJSON/cJSON.c" "$FW/ear-voice/main/script.c" "$BS/badge_script.c" "${LUA_O[@]}"
+    "$HERE/sim_receiver.c" "$CJSON/cJSON.c" "$FW/ear-voice/components/sugarat_wifi_ui/sugarat_wifi_font_16.c" "$FW/ear-voice/main/script.c" "$BS/badge_script.c" "${LUA_O[@]}"
   [ -n "$KEEP_RAW" ] && cp "$WORK/left.wasm" "$KEEP_RAW"
   asyncify "$WORK/left.wasm" "$OUT/left.wasm" left_net_start
 }

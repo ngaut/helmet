@@ -589,6 +589,13 @@ async def main():
               (home_push, sess and sess.files, said, stored))
         await asyncio.sleep(3.0)
         check("the countdown ends: the badge tells Jarvis", sess.widget and sess.widget.get("done"), sess.widget)
+        from jarvis.helmet import Helmet as _Helmet
+        from jarvis.tools import execute as _execute
+        zh = await _execute(_Helmet(ctx, sess), "badge_show", json.dumps({"kind": "card", "title": "专注时间到了",
+                                                                       "text": "站起来走走"}))
+        await asyncio.sleep(0.8)
+        check("a card in common Chinese is taken (the badge's fonts have it)",
+              zh.get("ok") is True, zh)
         shutil.rmtree(tmp / "badge_scripts" / "lib")
         async with http.post(f"{api}/script", json={"helmet": "sim", "node": "left-badge", "code": demo}) as r:
             assert r.status == 200

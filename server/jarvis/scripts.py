@@ -480,8 +480,9 @@ phase "thinking". "The wearer" is the person wearing the helmet; the wearer talk
 
 The program runs on the badge's home screen, which shows what Jarvis puts there itself (a card, a
 countdown...): once the program calls draw(shapes) it holds the screen, until draw(nil) gives it
-back. The screen's fonts draw Latin letters, digits and punctuation only: words on the screen
-(show, draw text) are short English.
+back. The screen draws English and about 1000 common Chinese characters (16 px; large text, size 32,
+is English and digits only); rarer characters show as boxes, so keep words on the screen short
+and common.
 
 How the badge behaves: the face shows while Jarvis is idle and the side lighting is dark (the
 visor open); otherwise the screen shows the side lighting, which the visor drives (bright when it
@@ -1033,10 +1034,11 @@ async def picture(sess, ctx, source):
 # Jarvis puts something on the badge at once, without writing a program: home.lua draws it (ui.lua).
 WIDGETS = ("card", "countdown", "counter", "list", "progress", "clear")
 COLORS = ("white", "red", "green", "blue", "yellow", "orange", "cyan", "magenta", "purple", "pink", "gray")
-# What the badge's fonts draw: printable ASCII and these Chinese characters (si_yuan_black_icon_16).
-# Anything else would show as boxes, so it is refused and the model writes it again.
-BADGE_ZH = ("个中亮仓他仪件信关其击分动压取可后回声备始子小屏幕应度开录徽息戏扫按描播放数机束池游点牙玩用电硬空章结"
-            "自蓝螺设读谷近返重键间陀附音鸟，：！？、（）—…·“”‘’。《》【】；第过升级最")
+# What the badge's fonts draw besides printable ASCII: the platform font's ~180 characters and the
+# Wi-Fi setup font's 1052 common Chinese characters (data/badge_builtin16.txt, from the firmware's
+# font sources; tests check it). Anything else would show as boxes, so it is refused and the model
+# writes it again with other words.
+BADGE_ZH = frozenset((Path(__file__).with_name("data") / "badge_builtin16.txt").read_text(encoding="utf-8").strip())
 _widget_ids = __import__("itertools").count(1)
 
 
@@ -1073,8 +1075,8 @@ def widget_of(args):
     items = [str(i).strip()[:40] for i in items][:8]
     bad = undrawable(title + text + "".join(items))
     if bad:
-        raise ValueError(f"the badge's screen cannot draw {''.join(bad[:12])}: write the title and text with Latin "
-                         "letters and digits (English or pinyin), short")
+        raise ValueError(f"the badge's screen cannot draw {''.join(bad[:12])} (it has about 1000 common Chinese "
+                         "characters): say it with other words, or in English")
     for k, v in (("title", title), ("text", text)):
         if v:
             w[k] = v

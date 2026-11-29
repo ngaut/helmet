@@ -113,9 +113,11 @@ home = false` turns that off), so "show a 25-minute countdown" needs no program 
 `badge_show` tool sends the widget and it shows at once. A program written for the badge only
 needs to do what the widgets cannot.
 
-The badge's fonts draw ASCII and about 180 Chinese characters, so words on its screen are short
-English (or pinyin) for now; `badge_show` refuses text it cannot draw, and the model writes it
-again.
+The badge's 16 px text draws ASCII and 1074 more characters: the platform font's and the Wi-Fi
+setup font's 1052 common Chinese characters, chained (`server/jarvis/data/badge_builtin16.txt`
+lists them). Large text (size 32) is ASCII only. Rarer characters are not drawn (boxes), and there
+is no plan to send fonts: `badge_show` refuses text it cannot draw, and the model says it with
+other words.
 
 Which badges run scripts: the left badge (ear-voice firmware) and the web simulator's left badge.
 The right badge (ear-motion) does not yet; it follows the left badge's side lighting, so `light()`

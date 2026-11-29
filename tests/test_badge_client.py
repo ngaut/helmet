@@ -445,6 +445,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         out["events"] = {e["name"]: e["data"] for e in list(ctx["script_events"])[:30][::-1]}
         hv = Helmet(ctx, sess)
         out["zh"] = await execute(hv, "badge_show", json.dumps({"kind": "card", "title": "泡茶"}))
+        out["zh_ok"] = await execute(hv, "badge_show", json.dumps({"kind": "card", "title": "专注时间到了", "text": "OK"}))
         out["bad"] = await execute(hv, "badge_show", json.dumps({"kind": "countdown"}))
         async with http.post(f"http://127.0.0.1:{JV}/api/script-msg",
                              json={"helmet": "main", "node": "left-badge", "data": {"mine": True}}) as r:
@@ -479,9 +480,18 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
           (tc.get("tools"), draws[:3], [l for l in south if l.startswith("SOUND")], hr.get("events", {}).get("widget_done")))
     check("Jarvis's status note says what the badge shows", "the badge shows a finished countdown 'Tea'" in hr.get("note", ""),
           hr.get("note"))
-    check("badge_show refuses what the badge cannot draw (Chinese) and a countdown without seconds",
-          not hr.get("zh", {}).get("ok") and "cannot draw 泡茶" in hr.get("zh", {}).get("error", "")
-          and "needs seconds" in str(hr.get("bad")), (hr.get("zh"), hr.get("bad")))
+    import re as _re
+    def font_cps(p):
+        return {int(x, 16) for x in _re.findall(r"/\* U\+([0-9A-F]{4,5}) ", (ROOT / p).read_text())}
+    have = font_cps("firmware/ear-voice/components/sdgoods_board/fonts/si_yuan_black_icon_16.c") | \
+        font_cps("firmware/ear-voice/components/sugarat_wifi_ui/sugarat_wifi_font_16.c")
+    check("the list of characters the badge draws matches its fonts (platform + Wi-Fi font, 1074)",
+          {ord(c) for c in js.BADGE_ZH} == {c for c in have if c > 0x7e} and len(js.BADGE_ZH) == 1074, len(js.BADGE_ZH))
+    check("badge_show takes common Chinese and refuses what the badge cannot draw (泡茶), and a countdown "
+          "without seconds",
+          hr.get("zh_ok", {}).get("ok") and not hr.get("zh", {}).get("ok")
+          and "cannot draw 泡茶" in hr.get("zh", {}).get("error", "")
+          and "needs seconds" in str(hr.get("bad")), (hr.get("zh_ok"), hr.get("zh"), hr.get("bad")))
     check("while the program holds the screen a widget is a line of text; when it lets go, the card is drawn",
           hr.get("card", {}).get("ok") and "SCRIPT_SHOW Hello ffffff" in south
           and any('"Hello"' in l and '"under the program"' in l for l in draws), (hr.get("card"), draws[-3:]))

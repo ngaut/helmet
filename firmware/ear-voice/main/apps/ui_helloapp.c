@@ -50,6 +50,23 @@
 #include "voice.h"
 
 LV_FONT_DECLARE(si_yuan_black_icon_16);
+LV_FONT_DECLARE(sugarat_wifi_font_16);
+
+/* The 16 px font for text that may be Chinese: the platform's UI font (ASCII and ~180 characters)
+   with the Wi-Fi setup font's 1052 common Chinese characters behind it (an LVGL fallback). The
+   fonts are const, so these are copies with the chain set. server/jarvis/data/badge_builtin16.txt
+   lists what they draw. */
+static lv_font_t s_zh16, s_wifi16;
+static const lv_font_t *zh16(void)
+{
+    if (!s_zh16.get_glyph_dsc) {
+        s_wifi16 = sugarat_wifi_font_16;
+        s_wifi16.fallback = NULL;
+        s_zh16 = si_yuan_black_icon_16;
+        s_zh16.fallback = &s_wifi16;
+    }
+    return &s_zh16;
+}
 
 static const char *TAG = "ui_voice";
 
@@ -239,8 +256,7 @@ static void render_drawing(const char *json)
             d.color = rgb_of(cJSON_GetArrayItem(sh, 4));
             /* [5] size: 32 = the large font when it has every letter, else 16; [6] align */
             bool big = n > 5 && num(sh, 5) >= 24 && cJSON_IsString(t) && font_has(&lv_font_montserrat_32, t->valuestring);
-            d.font = big || !(cJSON_IsString(t) && font_has(&si_yuan_black_icon_16, t->valuestring))
-                         ? &lv_font_montserrat_32 : &si_yuan_black_icon_16;
+            d.font = big ? &lv_font_montserrat_32 : zh16();
             const cJSON *al = cJSON_GetArrayItem(sh, 6);
             int x = num(sh, 1), w = SDG_UI_SAFE_W;
             if (cJSON_IsString(al) && !strcmp(al->valuestring, "center")) {
@@ -269,7 +285,7 @@ static void script_screen(bool busy)
         s_text_seq = seq;
         lv_label_set_text(s_script_text, on ? text : "");
         lv_obj_set_style_text_color(s_script_text, lv_color_hex(rgb), 0);
-        const lv_font_t *f = font_has(&lv_font_montserrat_32, text) ? &lv_font_montserrat_32 : &si_yuan_black_icon_16;
+        const lv_font_t *f = font_has(&lv_font_montserrat_32, text) ? &lv_font_montserrat_32 : zh16();
         lv_obj_set_style_text_font(s_script_text, f, 0);
     }
     lv_obj_add_flag(s_script_text, on ? 0 : LV_OBJ_FLAG_HIDDEN);
@@ -360,7 +376,7 @@ static void open_face(void)
 
     s_code = label(66, &lv_font_montserrat_32);         /* the pairing code sits above the eyes */
     lv_obj_set_style_text_color(s_code, lv_color_white(), 0);
-    s_caption = label(252, &si_yuan_black_icon_16);
+    s_caption = label(252, zh16());
     lv_obj_add_flag(s_caption, LV_OBJ_FLAG_HIDDEN);
     s_script_text = label(196, &lv_font_montserrat_32);    /* a Lua script's show() */
     lv_obj_add_flag(s_script_text, LV_OBJ_FLAG_HIDDEN);
@@ -491,7 +507,7 @@ static void show_state(const voice_snapshot_t *v)
         } else if (v->phase == VOICE_THINKING && v->heard[0]) {
             /* What Jarvis understood, if this font can draw it (it has ASCII and a few Chinese
                characters only); otherwise a plain "Thinking" instead of empty boxes. */
-            caption(font_has(&si_yuan_black_icon_16, v->heard) ? v->heard : "Thinking", dim, 6000);
+            caption(font_has(zh16(), v->heard) ? v->heard : "Thinking", dim, 6000);
         } else if (v->phase == VOICE_IDLE) {
             s_caption_until_us = esp_timer_get_time() + 1500000;
         }
