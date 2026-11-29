@@ -55,6 +55,10 @@ typedef struct {
     void (*on_script_invoke)(int id, const char *name, const char *args_json, void *user);
     /* script_picture: w x h RGB565 (little endian), base64, for the script's screen. */
     void (*on_script_picture)(int w, int h, const char *rgb565_base64, void *user);
+    /* file: a file Jarvis keeps on this badge (the scripts' libraries), signed like a script (the
+       name signed is "file:<name>"); len 0 = remove it. Return NULL when it is taken, else the
+       error. Then set the new list with jv_client_files(). NULL: this badge takes no files. */
+    const char *(*on_file)(const char *name, const char *data, size_t len, void *user);
     void *user;
 } jv_config_t;
 
@@ -95,6 +99,10 @@ void jv_client_forget(jv_client_t *c);
 /* SHA-256 (hex) of the script this badge runs, "" for none: sent in hello so Jarvis knows whether
    to send its own. Any thread. */
 void jv_client_script_hash(jv_client_t *c, const char *hex);
+
+/* The files this badge keeps, for hello ("files"): a JSON object {name: SHA-256 hex}, so Jarvis
+   sends only what differs. Any thread. */
+void jv_client_files(jv_client_t *c, const char *manifest_json);
 
 /* Why no script runs (e.g. it was stopped after a crash), for Jarvis in hello ("script_note"): it
    then does not send its script by itself. Cleared when a script is accepted. Any thread. */

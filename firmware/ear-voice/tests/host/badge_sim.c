@@ -98,7 +98,16 @@ static int sim_mic(void) { return 42; }
 static void *screen(void *arg)
 {
     char last_face[20] = "-", last_light[32] = "-";
+    /* JV_TAPS="1500,4000": a tap on the face at these ms after start (tests) */
+    const char *taps = getenv("JV_TAPS");
+    uint32_t t0 = jv_now_ms();
     for (;;) {
+        while (taps && *taps && jv_now_ms() - t0 >= (uint32_t)atoi(taps)) {
+            printf("TAP\n");
+            script_touch("tap");
+            taps = strchr(taps, ',');
+            if (taps) taps++;
+        }
         script_tick();
         char f[16], face[20], light[32];
         int st, gl;
@@ -186,7 +195,7 @@ int main(int argc, char **argv)
         .discovery_addr = argv[1], .discovery_port = (uint16_t)atoi(argv[2]), .preroll_ms = 300,
         .on_link = on_link, .on_phase = on_phase, .on_audio = on_audio, .on_flush = on_flush,
         .on_face = on_face, .on_text = on_text, .on_command = on_command,
-        .on_script = script_on_script, .on_script_msg = script_on_message, .on_script_reply = script_on_reply, .on_script_invoke = script_on_invoke, .on_script_picture = script_on_picture,
+        .on_script = script_on_script, .on_script_msg = script_on_message, .on_script_reply = script_on_reply, .on_script_invoke = script_on_invoke, .on_script_picture = script_on_picture, .on_file = script_on_file,
     };
     client = jv_client_new(&cfg);
     script_hooks_t hooks = {.sound = sim_sound, .battery = sim_battery, .brightness = sim_brightness, .mic_level = sim_mic};

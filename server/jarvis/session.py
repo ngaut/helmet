@@ -55,6 +55,11 @@ class Session:
         self.script_commands = []   # [{name, description}]: tools the script gave Jarvis (scripts.command_schemas)
         self.script_invokes = {}    # id -> future: commands Jarvis is running on the badge
         self.script_status = None   # a line the script put in Jarvis's status note (status())
+        self.files = None           # {name: SHA-256} the badge keeps (hello "files"); None: it keeps none
+        self.file_waiters = {}      # name -> future for its file_status
+        self.files_lock = None      # one file sync at a time (scripts.sync_files)
+        self.script_home = False    # the badge's program runs on the home library (badge_show works)
+        self.widget = None          # what badge_show put on the screen, for the status note
 
     @property
     def history_key(self):

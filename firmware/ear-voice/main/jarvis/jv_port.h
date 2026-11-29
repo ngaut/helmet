@@ -40,6 +40,16 @@ bool jv_net_up(void);
 bool jv_script_store_load(char **code);
 bool jv_script_store_save(const char *code);
 
+/* Named files Jarvis keeps on the badge (script.c: the Lua libraries), kept across restarts.
+   name: a-z, 0-9 and _ (24 at most). load: a heap copy (PSRAM, a NUL after the bytes) in *data
+   and its length; false if there is none. save: len 0 removes it; false when it could not be kept
+   (no appdata: the badge then holds it until the next restart). list: the names kept, written into
+   names[max][25]; returns how many. Like the script store: not from a PSRAM-stack task. */
+#define JV_FILE_NAME_MAX 24
+bool jv_file_load(const char *name, char **data, size_t *len);
+bool jv_file_save(const char *name, const void *data, size_t len);
+int jv_file_list(char names[][JV_FILE_NAME_MAX + 1], int max);
+
 /* A task with a `stack`-byte stack that may be in slow memory (PSRAM on the badge: such a task
    must not touch flash). false when the platform has none (the web simulator). */
 bool jv_thread_start(const char *name, void (*fn)(void *arg), void *arg, size_t stack);

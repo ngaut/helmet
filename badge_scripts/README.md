@@ -7,8 +7,9 @@ badge_scripts/<helmet>/<node>.lua      the script that badge runs
 badge_scripts/main/left-badge.lua      the wearer's left badge (none yet)
 badge_scripts/sim/left-badge.lua       the web simulator's left badge
 badge_scripts/examples/                scripts to copy (not sent anywhere)
+badge_scripts/lib/<name>.lua           libraries every badge keeps: a program loads one with use("<name>")
 
-Only examples/ is in git: the rest is this Mac's own data (Jarvis writes and removes those files),
+Only examples/ and lib/ are in git: the rest is this Mac's own data (Jarvis writes and removes those files),
 like devices.json. To give the simulator the demo:
     cp badge_scripts/examples/thinking-pulse.lua badge_scripts/sim/left-badge.lua
 ```
@@ -77,6 +78,8 @@ The whole list is in `firmware/common/badge_script/include/badge_script.h`:
 | `clock(fn)`, `remember(key, value)`, `recall(key, fn)` | the local time; values kept on the Mac |
 | `send(name, data)` | a `script_event` to Jarvis (shows in its log and `/api/scripts`); 16 KB of JSON, 20 at once then 10 a second; false when not sent |
 
+| `use(name)` | a library kept on the badge (below), run once; returns what it returns |
+
 The requests through Jarvis are rate-limited per badge (`RATES` in `server/jarvis/scripts.py`).
 
 Plus `string`, `table`, `math`, `utf8`, `coroutine` and the safe base functions. No `io`, `os`,
@@ -89,6 +92,30 @@ Limits on the badge: 32 KB of source, 256 KB of memory, 200 000 VM instructions 
 matching counts too), 40 nested C calls (`pcall`, callbacks from `gsub` or `table.sort`,
 metamethods), 16 timers. Over a limit the call gets a Lua error; errors are reported to Jarvis as
 `script_error` and the badge carries on. The script runs on its own task (96 KB stack in PSRAM).
+
+## Libraries and the home screen
+
+`lib/` holds Lua libraries Jarvis keeps on every badge that takes files (PROTOCOL.md "Files"): it
+sends the ones the badge does not have or has in another version, before the program, and the
+program loads one with `use "<name>"` (once; later calls return the same value). They run with the
+program's globals and count against its limits. Change one here and every badge gets it at its
+next connection, without new firmware.
+
+| | |
+|---|---|
+| `core` | `on(event, fn)` stays one handler per event for the program, while libraries add their own with `core.listen(event, fn)`; the program holds the screen from `draw(shapes)` until `draw(nil)` |
+| `ui` | shape lists for `draw()`: `ui.countdown{title, left, total, color}`, `ui.card{title, text}`, `ui.counter{title, value}`, `ui.list{title, items}`, `ui.progress{title, value, max}`; `ui.clock(ms)` |
+| `sfx` | `sfx.play(name)`: beep, tick, ok, error, chime, alarm, win, lose |
+| `home` | the badge's own screen under every program: shows Jarvis's `badge_show` widgets (a tap closes one; a countdown rings, can have Jarvis say something, and tells Jarvis `widget_done`); while the program holds the screen, a widget is one line of text |
+
+Every program runs on `home` (Jarvis puts `use "home"; ` in front of its first line; `[scripts]
+home = false` turns that off), so "show a 25-minute countdown" needs no program at all: Jarvis's
+`badge_show` tool sends the widget and it shows at once. A program written for the badge only
+needs to do what the widgets cannot.
+
+The badge's fonts draw ASCII and about 180 Chinese characters, so words on its screen are short
+English (or pinyin) for now; `badge_show` refuses text it cannot draw, and the model writes it
+again.
 
 Which badges run scripts: the left badge (ear-voice firmware) and the web simulator's left badge.
 The right badge (ear-motion) does not yet; it follows the left badge's side lighting, so `light()`

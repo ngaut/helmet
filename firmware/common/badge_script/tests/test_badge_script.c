@@ -45,6 +45,30 @@ static bool ca(int id, const char *op, const char *a, void *u)
     last_call_id = id;
     return true;
 }
+/* Libraries for use(): name -> source */
+static int lib_loads;
+static char *lb(const char *name, size_t *len, void *u)
+{
+    (void)u;
+    static const struct { const char *name, *src; } L[] = {
+        {"greet", "local M = {} function M.hi(x) return 'hi ' .. x end counter = (counter or 0) + 1 return M"},
+        {"plain", "plain_ran = true"},
+        {"loopa", "use 'loopb' return 1"},
+        {"loopb", "use 'loopa' return 2"},
+        {"broken", "this is not lua"},
+        {"fails", "error('lib failed')"},
+        {"spin", "while true do end"},
+        {"two", "local g = use 'greet' return {g = g}"},
+    };
+    for (size_t i = 0; i < sizeof L / sizeof L[0]; i++)
+        if (!strcmp(L[i].name, name)) {
+            lib_loads++;
+            *len = strlen(L[i].src);
+            return strdup(L[i].src);
+        }
+    return NULL;
+}
+
 static void reset(void) { logbuf[0] = face[0] = sent[0] = errors[0] = shown[0] = drawn[0] = sounded[0] = called[0] = 0; n_errors = 0; light_style = -9; }
 
 static void run(badge_script_t *s, uint32_t ms)
@@ -59,7 +83,7 @@ int main(void)
 {
     badge_script_host_t h = {.now_ms = now, .log = lg, .face = fc, .light = lt, .send = sd, .error = er,
                              .show = sh, .draw = dr, .sound = so, .battery = bt, .call = ca,
-                             .brightness = br, .mic_level = ml,
+                             .brightness = br, .mic_level = ml, .lib = lb,
                              .mem_limit = 256 * 1024, .step_limit = 2000000};
     badge_script_t *s = badge_script_new(&h);
 
@@ -68,7 +92,7 @@ int main(void)
     const char *e = badge_script_load(s, "hello", "print('hi', 1+1) on('start', function() send('started', {ok=true}) end)");
     CHECK(!e, "load: %s", e ? e : "");
     run(s, 20);
-    CHECK(strstr(logbuf, "[hello] hi\t2"), "print: %s", logbuf);
+    CHECK(strstr(logbuf, "[hello] hi\t2\n"), "print: %s", logbuf);
     CHECK(strstr(sent, "started={\"ok\":true}"), "start event: %s", sent);
 
     /* syntax error: nothing runs */
@@ -352,6 +376,36 @@ int main(void)
           bright == 100 && strstr(logbuf, "mic\t42"), "fetch/tell/brightness/mic: %s %d %s", called, bright, logbuf);
     badge_script_load(s, NULL, "");
     CHECK(bright == -1, "brightness given back: %d", bright);
+
+    /* draw text: a size and an alignment */
+    reset();
+    e = badge_script_load(s, "text", "draw({{'text', 120, 98, '1:05', 'orange', 32, 'center'}, {'text', 10, 10, 'a', 'white', 16, 'sideways'}})");
+    CHECK(!e && strstr(drawn, "[\"text\",120,98,\"1:05\",16752394,32,\"center\"]") && strstr(drawn, "[\"text\",10,10,\"a\",16777215,16]"),
+          "text size and align (an unknown align is left out): %s %s", e ? e : "", drawn);
+
+    /* use(): libraries kept on the badge */
+    reset();
+    lib_loads = 0;
+    e = badge_script_load(s, "uses", "local g = use 'greet' local again = use 'greet' local t = use 'two' "
+                                     "print(g.hi('you'), again == g, t.g == g, counter, use 'plain', plain_ran)");
+    CHECK(!e && strstr(logbuf, "hi you\ttrue\ttrue\t1\ttrue\ttrue\n") && lib_loads == 3,
+          "use: runs a library once, returns its value (true if none), libraries use libraries: %s %s %d", e ? e : "",
+          logbuf, lib_loads);
+    e = badge_script_load(s, "nolib", "use 'nothing'");
+    CHECK(e && strstr(e, "no library nothing"), "a missing library: %s", e ? e : "");
+    e = badge_script_load(s, "badname", "use '../x'");
+    CHECK(e && strstr(e, "library name"), "a bad name: %s", e ? e : "");
+    e = badge_script_load(s, "cycle", "use 'loopa'");
+    CHECK(e && strstr(e, "uses itself"), "a cycle is an error, not a loop: %s", e ? e : "");
+    e = badge_script_load(s, "broken", "use 'broken'");
+    CHECK(e && strstr(e, "lib:broken:1"), "a library's syntax error names it: %s", e ? e : "");
+    e = badge_script_load(s, "fails", "local ok, err = pcall(use, 'fails') print(ok, err) use 'fails'");
+    CHECK(e && strstr(e, "lib:fails:1: lib failed") && strstr(logbuf, "false"), "a library's error, caught or not: %s", e ? e : "");
+    e = badge_script_load(s, "spin", "pcall(use, 'spin')");
+    CHECK(e && strstr(e, "too long"), "a library that loops cannot be caught and resumed: %s", e ? e : "");
+    reset();
+    e = badge_script_load(s, "fresh", "print(counter, use('greet') ~= nil, counter)");
+    CHECK(!e && strstr(logbuf, "nil\ttrue\t1"), "a new program starts with no library loaded: %s", logbuf);
 
     badge_script_free(s);
     printf("badge_script: %d/%d checks passed\n", checks - fails, checks);

@@ -18,6 +18,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 
 #include "jv_client.h"
 
@@ -35,6 +36,7 @@ void script_on_message(const char *data_json, void *user);
 void script_on_reply(int id, bool ok, const char *data_json, void *user);
 void script_on_invoke(int id, const char *name, const char *args_json, void *user);
 void script_on_picture(int w, int h, const char *rgb565_base64, void *user);
+const char *script_on_file(const char *name, const char *data, size_t len, void *user);   /* the libraries */
 
 /* What only the platform has: the speaker (notes JSON [[freq, ms, volume], ...], false = not now)
    and the battery (percent, -1 unknown). Either may be NULL. */

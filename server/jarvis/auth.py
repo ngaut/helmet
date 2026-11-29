@@ -147,6 +147,12 @@ async def handshake(ws, hello, store, timeout=10.0):
     return device, cnonce, snonce
 
 
+def file_sig(key, snonce, cnonce, name, data: bytes):
+    """A file for the badge (jv_client.c on_file): like a script, over "file:<name>" and the bytes'
+    SHA-256 (a node name cannot contain ":", so a file's signature is never a script's)."""
+    return _mac(key, f"jarvis-script:{snonce}:{cnonce}:file:{name}:{hashlib.sha256(data).hexdigest()}")
+
+
 def script_sig(key, snonce, cnonce, name, code):
     """A script for the badge (scripts.py, jv_client.c on_script): signed with the badge's key over
     this connection's nonces and the code's SHA-256, so only this server can send it, only on this

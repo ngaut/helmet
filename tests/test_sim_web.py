@@ -569,6 +569,30 @@ async def main():
                 break
             await asyncio.sleep(0.1)
 
+        # the libraries and the home screen in the page: Jarvis sends the files (kept in the browser's
+        # storage), runs the program on home, and badge_show puts a countdown on the badge
+        import shutil
+        shutil.copytree(ROOT / "badge_scripts" / "lib", tmp / "badge_scripts" / "lib")
+        from jarvis import scripts as js
+        async with http.post(f"{api}/script", json={"helmet": "sim", "node": "left-badge", "code": demo}) as r:
+            home_push = (r.status, await r.json())
+        sess = node("left-badge")
+        said = await chat_turn("show a countdown")
+        await asyncio.sleep(0.5)
+        await page.screenshot(path=str(SHOTS / "1d_badge_show.png"), full_page=True)
+        stored = await page.evaluate("Object.keys(localStorage).filter(k => k.startsWith('helmet-sim.file.')).sort()")
+        check("in the page: the badge keeps the libraries in the browser's storage, runs the program on home, "
+              "and badge_show puts a countdown on it",
+              home_push[0] == 200 and sess.script_home and sorted(sess.files) == ["core", "home", "sfx", "ui"]
+              and sess.script_hash == js.sha(js.HOME + demo) and "On the badge: countdown" in said
+              and stored == [f"helmet-sim.file.L.{n}" for n in ("core", "home", "sfx", "ui")],
+              (home_push, sess and sess.files, said, stored))
+        await asyncio.sleep(3.0)
+        check("the countdown ends: the badge tells Jarvis", sess.widget and sess.widget.get("done"), sess.widget)
+        shutil.rmtree(tmp / "badge_scripts" / "lib")
+        async with http.post(f"{api}/script", json={"helmet": "sim", "node": "left-badge", "code": demo}) as r:
+            assert r.status == 200
+
         # revoke on the admin page's API: the page is locked out and says so
         dev = next(d["device"] for d in ctx["devices"].listing() if d["node"] == "web-sim")
         async with http.post(f"http://127.0.0.1:{JV}/api/device", json={"device": dev, "revoke": True}) as r:

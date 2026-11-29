@@ -62,13 +62,37 @@ SPECS = {
                        "you think', 'show a clock on the badge', 'when I double-tap, open the visor', 'a "
                        "focus timer I can start by voice', 'a game on the badge'. For things Jarvis should do "
                        "at a time or when something happens (reminders, briefings), use standing_add "
-                       "instead. reset = back to normal. It takes several seconds.",
+                       "instead; to just show a timer, a number, a note or a list, badge_show (at once). reset = back to normal. It takes several seconds.",
         "parameters": {"type": "object", "properties": {
             "request": {"type": "string", "description": "the behaviour wanted, with every detail the wearer "
                                                          "gave; say 'Jarvis' for yourself and 'the wearer' "
                                                          "for the user, never 'you' or 'I'"},
             "reset": {"type": "boolean", "description": "true = remove the program, back to normal"}},
             "required": ["request"]},
+    },
+    "badge_show": {
+        "cap": "script",
+        "description": "Put something on the ear badge's round screen at once (no program needed): a card "
+                       "(title and text), a countdown (it rings at the end, and can have Jarvis say something "
+                       "then), a counter, a list, or a progress bar; kind clear takes it away. One at a time; a "
+                       "tap on the screen closes it. Use it to show a timer, a number, a short note or a "
+                       "checklist the wearer asks to see. The screen draws only Latin letters, digits and "
+                       "punctuation: write title, text and items in short English (or pinyin), even when "
+                       "talking Chinese.",
+        "parameters": {"type": "object", "properties": {
+            "kind": {"type": "string", "enum": ["card", "countdown", "counter", "list", "progress", "clear"]},
+            "title": {"type": "string", "description": "a few words"},
+            "text": {"type": "string", "description": "card: the text (short)"},
+            "items": {"type": "array", "items": {"type": "string"}, "description": "list: up to 6 short lines"},
+            "seconds": {"type": "number", "description": "countdown: how long"},
+            "say_at_end": {"type": "string", "description": "countdown: what Jarvis says when it ends, in the "
+                                                            "wearer's language (optional)"},
+            "value": {"type": "number", "description": "counter / progress: the number"},
+            "max": {"type": "number", "description": "progress: the whole (100 if not given)"},
+            "color": {"type": "string", "enum": ["white", "red", "green", "blue", "yellow", "orange", "cyan",
+                                                 "magenta", "purple", "pink", "gray"]},
+            "for_seconds": {"type": "number", "description": "close it by itself after this long (optional)"}},
+            "required": ["kind"]},
     },
     "status_get": {
         "cap": None, "local": True,
@@ -150,6 +174,11 @@ async def execute(session, name, arguments):
         if not hasattr(session, "ctx"):
             return {"ok": False, "error": "not available here"}
         return standing.tool(session, name, args)
+    if name == "badge_show":
+        if not hasattr(session, "ctx"):
+            return {"ok": False, "error": "not available here"}
+        from . import scripts
+        return await scripts.show(session, args)
     if name == "badge_program":
         if not hasattr(session, "ctx"):
             return {"ok": False, "error": "not available here"}

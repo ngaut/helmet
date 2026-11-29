@@ -293,9 +293,9 @@ static cJSON *to_json(lua_State *L, int idx, int depth, long *budget)
 static int l_print(lua_State *L)
 {
     badge_script_t *s = self(L);
+    int n = lua_gettop(L);           /* (before buffinit: in 5.4 it pushes a placeholder) */
     luaL_Buffer b;
     luaL_buffinit(L, &b);
-    int n = lua_gettop(L);
     for (int i = 1; i <= n; i++) {
         if (i > 1) luaL_addchar(&b, '\t');
         luaL_tolstring(L, i, NULL);
@@ -548,10 +548,19 @@ static int l_draw(lua_State *L)
                 snprintf(err, sizeof err, "shape %d (%s): %s", (int)i, kind, "colour: a name or \"#rrggbb\"");
             lua_pop(L, 1);
             cJSON_AddItemToArray(sh, cJSON_CreateNumber(rgb));
-            lua_rawgeti(L, t, at);                                  /* filled / width */
+            lua_rawgeti(L, t, at);                                  /* filled / width / text size */
+            bool more = true;
             if (lua_isboolean(L, -1)) cJSON_AddItemToArray(sh, cJSON_CreateNumber(lua_toboolean(L, -1)));
             else if (lua_isnumber(L, -1)) cJSON_AddItemToArray(sh, cJSON_CreateNumber(lua_tonumber(L, -1)));
+            else more = false;
             lua_pop(L, 1);
+            if (more && !strcmp(kind, "text")) {                    /* text's align */
+                lua_rawgeti(L, t, at + 1);
+                const char *al = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : NULL;
+                if (al && (!strcmp(al, "center") || !strcmp(al, "right") || !strcmp(al, "left")))
+                    cJSON_AddItemToArray(sh, cJSON_CreateString(al));
+                lua_pop(L, 1);
+            }
         }
         cJSON_AddItemToArray(out, sh);
         lua_settop(L, t - 1);
@@ -708,6 +717,56 @@ static int l_mic_level(lua_State *L)
     return 1;
 }
 
+/* use(name): the library `name` (host->lib), run once with the program's globals; its value is
+   kept in the registry, so a second use() returns the same one. A library that uses itself, even
+   through another, is an error rather than a loop. */
+static const char LIBS[] = "badge.libs";
+static int l_use(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    const char *name = luaL_checkstring(L, 1);
+    size_t n = strlen(name);
+    bool ok = n >= 1 && n <= 24 && name[0] >= 'a' && name[0] <= 'z';
+    for (const char *p = name; ok && *p; p++) ok = (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_';
+    luaL_argcheck(L, ok, 1, "a library name: a-z, 0-9 and _");
+    lua_settop(L, 1);
+    lua_getfield(L, LUA_REGISTRYINDEX, LIBS);                       /* 2: the libraries */
+    lua_getfield(L, 2, name);
+    if (lua_islightuserdata(L, -1)) return luaL_error(L, "library %s uses itself", name);
+    if (!lua_isnil(L, -1)) return 1;
+    lua_pop(L, 1);
+    lua_pushlightuserdata(L, (void *)LIBS);                         /* loading: a marker */
+    lua_setfield(L, 2, name);
+    char chunk[40];
+    snprintf(chunk, sizeof chunk, "=lib:%s", name);
+    luaL_checkstack(L, 4, NULL);
+    /* Nothing that can raise between getting the text and freeing it: it would leak. */
+    size_t len = 0;
+    char *text = s->h.lib ? s->h.lib(name, &len, s->h.user) : NULL;
+    int r = text ? luaL_loadbufferx(L, text, len, chunk, "t") : LUA_ERRFILE;
+    free(text);
+    if (r != LUA_OK) {
+        if (!text) lua_pushfstring(L, "no library %s on this badge (Jarvis sends them)", name);
+        lua_pushnil(L);
+        lua_setfield(L, 2, name);
+        return lua_error(L);
+    }
+    lua_pushvalue(L, 1);
+    r = lua_pcall(L, 1, 1, 0);
+    if (r != LUA_OK || s->over_steps) {                             /* (ran too long: passed on as is) */
+        lua_pushnil(L);
+        lua_setfield(L, 2, name);
+        return lua_error(L);
+    }
+    if (lua_isnil(L, -1)) {
+        lua_pop(L, 1);
+        lua_pushboolean(L, 1);
+    }
+    lua_pushvalue(L, -1);
+    lua_setfield(L, 2, name);
+    return 1;
+}
+
 static int l_hooks(lua_State *L)               /* the prelude hands over its internals, once */
 {
     badge_script_t *s = self(L);
@@ -834,7 +893,7 @@ static int open_sandbox(lua_State *L)
         {"print", l_print}, {"now", l_now},   {"after", l_after}, {"every", l_every}, {"cancel", l_cancel},
         {"on", l_on},       {"face", l_face}, {"light", l_light}, {"send", l_send},   {"show", l_show},
         {"draw", l_draw},   {"tone", l_tone}, {"melody", l_melody}, {"battery", l_battery}, {"_call", l_call},
-        {"brightness", l_brightness}, {"mic_level", l_mic_level}, {"_hooks", l_hooks},
+        {"brightness", l_brightness}, {"mic_level", l_mic_level}, {"_hooks", l_hooks}, {"use", l_use},
         {NULL, NULL},
     };
     lua_pushglobaltable(L);
@@ -851,6 +910,8 @@ static int open_sandbox(lua_State *L)
     lua_pop(L, 1);
     lua_newtable(L);
     s->handlers = luaL_ref(L, LUA_REGISTRYINDEX);
+    lua_newtable(L);
+    lua_setfield(L, LUA_REGISTRYINDEX, LIBS);
     if (luaL_loadbufferx(L, PRELUDE, sizeof PRELUDE - 1, "=prelude", "t") != LUA_OK) return lua_error(L);
     lua_call(L, 0, 0);
     return 0;

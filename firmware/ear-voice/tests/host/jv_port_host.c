@@ -114,6 +114,61 @@ bool jv_script_store_save(const char *code)
     return fclose(f) == 0 && ok;
 }
 
+/* Files: <JV_FILES_DIR or /tmp/jv_files>/<name> */
+#include <dirent.h>
+#include <sys/stat.h>
+static const char *files_dir(void) { const char *p = getenv("JV_FILES_DIR"); return p ? p : "/tmp/jv_files"; }
+
+bool jv_file_load(const char *name, char **data, size_t *len)
+{
+    char p[400];
+    snprintf(p, sizeof p, "%s/%s", files_dir(), name);
+    *data = NULL;
+    FILE *f = fopen(p, "rb");
+    if (!f) return false;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *b = malloc((size_t)(n > 0 ? n : 0) + 1);
+    bool ok = b && n > 0 && fread(b, 1, (size_t)n, f) == (size_t)n;
+    fclose(f);
+    if (!ok) {
+        free(b);
+        return false;
+    }
+    b[n] = 0;
+    *data = b;
+    *len = (size_t)n;
+    return true;
+}
+
+bool jv_file_save(const char *name, const void *data, size_t len)
+{
+    char p[400];
+    mkdir(files_dir(), 0755);
+    snprintf(p, sizeof p, "%s/%s", files_dir(), name);
+    if (!len) {
+        remove(p);
+        return true;
+    }
+    FILE *f = fopen(p, "wb");
+    if (!f) return false;
+    bool ok = fwrite(data, 1, len, f) == len;
+    return fclose(f) == 0 && ok;
+}
+
+int jv_file_list(char names[][JV_FILE_NAME_MAX + 1], int max)
+{
+    DIR *d = opendir(files_dir());
+    if (!d) return 0;
+    int n = 0;
+    for (struct dirent *e; n < max && (e = readdir(d));)
+        if (e->d_name[0] != '.' && strlen(e->d_name) <= JV_FILE_NAME_MAX)
+            snprintf(names[n++], JV_FILE_NAME_MAX + 1, "%.24s", e->d_name);
+    closedir(d);
+    return n;
+}
+
 static void *thread_main(void *a)
 {
     void **p = a;

@@ -45,6 +45,7 @@ struct jv_client {
     /* script_event (call 0) or script_call (call = its id, name = the op); heap data; name "" = free */
     struct { char name[48]; char *data; int call; } events[EVENTS];
     char script_hash[65];            /* of the running script, "" = none (hello) */
+    char *files;                     /* {name: hash} of the files kept (hello), heap; NULL = none yet */
     char script_note[96];            /* why none runs, for Jarvis (hello "script_note"), "" = nothing */
     char cnonce[33], snonce[33];     /* this connection's handshake: script signatures name them */
     /* Commands taken by on_command and not yet answered, with the connection they came on: an
@@ -179,6 +180,15 @@ void jv_client_script_hash(jv_client_t *c, const char *hex)
 {
     jv_lock(c->mu);
     snprintf(c->script_hash, sizeof c->script_hash, "%s", hex ? hex : "");
+    jv_unlock(c->mu);
+}
+
+void jv_client_files(jv_client_t *c, const char *manifest_json)
+{
+    char *copy = manifest_json ? strdup(manifest_json) : NULL;
+    jv_lock(c->mu);
+    free(c->files);
+    c->files = copy;
     jv_unlock(c->mu);
 }
 
@@ -545,6 +555,75 @@ static int on_script(jv_client_t *c, const cJSON *j)
     return send_json(c, a);
 }
 
+static bool valid_file_name(const char *s)
+{
+    size_t n = strlen(s);
+    if (!n || n > 24 || s[0] < 'a' || s[0] > 'z') return false;
+    for (; *s; s++)
+        if (!((*s >= 'a' && *s <= 'z') || (*s >= '0' && *s <= '9') || *s == '_')) return false;
+    return true;
+}
+
+static int b64v(int ch)
+{
+    return ch >= 'A' && ch <= 'Z' ? ch - 'A' : ch >= 'a' && ch <= 'z' ? ch - 'a' + 26 : ch >= '0' && ch <= '9' ? ch - '0' + 52
+           : ch == '+' ? 62 : ch == '/' ? 63 : -1;
+}
+
+/* A file from Jarvis (PROTOCOL.md "file"): {name, data (text) or b64 (bytes), sig}, signed like a
+   script over "file:<name>" and the bytes' SHA-256, with this connection's nonces. */
+static int on_file(jv_client_t *c, const cJSON *j)
+{
+    const char *name = str_of(j, "name"), *sig = str_of(j, "sig");
+    const cJSON *d = cJSON_GetObjectItem(j, "data"), *b = cJSON_GetObjectItem(j, "b64");
+    char *bytes = NULL;
+    size_t len = 0;
+    const char *err = NULL;
+    if (cJSON_IsString(b)) {                       /* binary: decode into PSRAM */
+        size_t n = strlen(b->valuestring);
+        bytes = jv_alloc_big(n / 4 * 3 + 4);
+        if (bytes) {
+            uint32_t acc = 0;
+            int bits = 0;
+            for (const char *p = b->valuestring; *p; p++) {
+                int v = b64v((unsigned char)*p);
+                if (v < 0) continue;
+                acc = acc << 6 | (uint32_t)v;
+                bits += 6;
+                if (bits >= 8) {
+                    bits -= 8;
+                    bytes[len++] = (char)(acc >> bits);
+                }
+            }
+            bytes[len] = 0;
+        } else {
+            err = "no memory for the file";
+        }
+    } else if (cJSON_IsString(d)) {
+        len = strlen(d->valuestring);
+    }
+    const char *data = bytes ? bytes : cJSON_IsString(d) ? d->valuestring : "";
+    uint8_t h[32];
+    char hash[65], msg[256], mac[65];
+    jv_sha256((const uint8_t *)data, len, h);
+    for (int i = 0; i < 32; i++) snprintf(hash + 2 * i, 3, "%02x", h[i]);
+    snprintf(msg, sizeof msg, "jarvis-script:%s:%s:file:%s:%s", c->snonce, c->cnonce, name, hash);
+    jv_hmac_hex(c->key, msg, mac);
+    if (err) {
+    } else if (!valid_file_name(name)) err = "bad file name";
+    else if (!jv_equal(mac, sig)) err = "bad signature";
+    else if (!c->c.on_file) err = "this badge keeps no files";
+    else err = c->c.on_file(name, data, len, c->c.user);
+    free(bytes);
+    jv_log("jarvis: file %s (%u bytes) %s", name, (unsigned)len, err ? err : "kept");
+    cJSON *a = msg_new("file_status");
+    cJSON_AddStringToObject(a, "name", name);
+    cJSON_AddBoolToObject(a, "ok", err == NULL);
+    if (err) cJSON_AddStringToObject(a, "error", err);
+    else cJSON_AddStringToObject(a, "hash", len ? hash : "");
+    return send_json(c, a);
+}
+
 static int handle_text(jv_client_t *c, const char *text)
 {
     cJSON *j = cJSON_Parse(text);
@@ -562,6 +641,8 @@ static int handle_text(jv_client_t *c, const char *text)
             r = on_cmd(c, j);
         } else if (strcmp(type, "script") == 0) {
             r = on_script(c, j) < 0 ? -1 : 0;
+        } else if (strcmp(type, "file") == 0) {
+            r = on_file(c, j) < 0 ? -1 : 0;
         } else if (strcmp(type, "script_reply") == 0) {
             const cJSON *id = cJSON_GetObjectItem(j, "id"), *ok = cJSON_GetObjectItem(j, "ok");
             const cJSON *d = cJSON_IsTrue(ok) ? cJSON_GetObjectItem(j, "result") : cJSON_GetObjectItem(j, "error");
@@ -704,6 +785,12 @@ static session_end_t handshake(jv_client_t *c)
         cJSON_AddStringToObject(h, "script", c->script_hash);
         if (c->script_note[0]) cJSON_AddStringToObject(h, "script_note", c->script_note);
         jv_unlock(c->mu);
+    }
+    if (c->c.on_file) {                            /* the files it keeps, so Jarvis sends only what differs */
+        jv_lock(c->mu);
+        cJSON *f = c->files ? cJSON_Parse(c->files) : NULL;
+        jv_unlock(c->mu);
+        cJSON_AddItemToObject(h, "files", f ? f : cJSON_CreateObject());
     }
     if (send_json(c, h) < 0) return S_UNREACHABLE;
 

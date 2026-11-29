@@ -1,4 +1,5 @@
 /* jv_port.h on the badge: FreeRTOS, NVS, esp_random, PSRAM. SPDX-License-Identifier: Apache-2.0 */
+#include <dirent.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -158,6 +159,41 @@ bool jv_script_store_save(const char *code)
         return true;
     }
     return nvs_script_save(code);
+}
+
+/* The files: "lib-<name>" in the app's appdata directory (app_data_store: header, CRC, atomic
+   replace). Without appdata nothing is kept. */
+static void file_path(const char *name, char out[40]) { snprintf(out, 40, "lib-%s", name); }
+
+bool jv_file_load(const char *name, char **data, size_t *len)
+{
+    char p[40];
+    file_path(name, p);
+    *data = NULL;
+    return app_data_store_open() && app_data_store_load(p, data, len);
+}
+
+bool jv_file_save(const char *name, const void *data, size_t len)
+{
+    char p[40];
+    file_path(name, p);
+    return app_data_store_open() && app_data_store_save(p, data, len);
+}
+
+int jv_file_list(char names[][JV_FILE_NAME_MAX + 1], int max)
+{
+    if (!app_data_store_open() || !app_data_store_dir()[0]) return 0;
+    DIR *d = opendir(app_data_store_dir());
+    if (!d) return 0;
+    int n = 0;
+    for (struct dirent *e; n < max && (e = readdir(d));) {
+        const char *s = e->d_name;
+        size_t k = strlen(s);
+        if (strncmp(s, "lib-", 4) || k <= 4 || k - 4 > JV_FILE_NAME_MAX || strchr(s, '.')) continue;   /* (not "*.new") */
+        snprintf(names[n++], JV_FILE_NAME_MAX + 1, "%s", s + 4);
+    }
+    closedir(d);
+    return n;
 }
 
 void jv_key_erase(void)

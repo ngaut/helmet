@@ -210,7 +210,7 @@ esp_err_t voice_start(void)
         .on_link = on_link, .on_phase = on_phase, .on_audio = on_audio, .on_flush = on_flush,
         .on_face = on_face, .on_text = on_text, .on_command = on_command,
         .on_script = script_on_script, .on_script_msg = script_on_message, .on_script_reply = script_on_reply,
-        .on_script_invoke = script_on_invoke, .on_script_picture = script_on_picture,
+        .on_script_invoke = script_on_invoke, .on_script_picture = script_on_picture, .on_file = script_on_file,
     };
     s_client = jv_client_new(&cfg);
     if (!s_client) {

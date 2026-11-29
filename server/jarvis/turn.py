@@ -26,7 +26,7 @@ SYSTEM_PROMPT = """You are {name}, the voice assistant built into a smart helmet
 
 # Tools that change something on the helmet. When all of them succeed and Jarvis already said
 # something with the call, the turn ends there: no second LLM call just to say "done".
-ACTION_TOOLS = {"visor_set", "badge_face", "turret_aim", "turret_home", "badge_program"}
+ACTION_TOOLS = {"visor_set", "badge_face", "turret_aim", "turret_home", "badge_program", "badge_show"}
 SPOKEN_RESULT = {"badge_program"}       # said early, and then the LLM says how it went
 
 _CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
@@ -531,6 +531,10 @@ def live_status(hv, caps):
     for s in hv.nodes():                       # what the badges' programs report (status())
         if getattr(s, "script_status", None):
             bits.append(f"badge program: {s.script_status}")
+    for s in hv.nodes():                       # what badge_show put on the screen
+        line = scripts.widget_status(s) if getattr(s, "widget", None) else ""
+        if line:
+            bits.append(line)
     if hasattr(hv, "ctx") and hasattr(hv.sess, "helmet"):
         line = standing.status_line(hv)
         if line:

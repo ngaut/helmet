@@ -54,7 +54,8 @@ WebSocket: `ws://<Mac address>:8765/helmet`. Defined in `server/jarvis/protocol.
    - A badge that runs Lua scripts adds `"script": "<sha256 hex of the script it keeps, or \"\">"`
      (see Badge scripts). Without the field Jarvis sends it no scripts. `"script_note": "<text>"`
      says why it runs none (it removed its script after a crash): Jarvis then does not send one
-     by itself.
+     by itself. `"files": {"<name>": "<sha256 hex>", ...}` names the files it keeps (the scripts'
+     libraries, below); without the field Jarvis sends it no files.
 2. The server proves it knows the key: `challenge {snonce, proof}` with a fresh `snonce` (32 hex) and
    `proof = HMAC-SHA256(key, "jarvis-server:" + cnonce + ":" + snonce)` as lowercase hex. An unknown
    device gets `error {message: "unknown device"}` instead. The client checks `proof` (constant
@@ -142,8 +143,30 @@ again whenever the file changes through `POST /api/script`:
   keeps the script across restarts and runs it at once.
 - The whole `script` message must fit the badge's 64 KB frame limit; Jarvis checks before sending.
 - `script_msg {data}` (Jarvis → badge): any JSON value for the script's `on("message")`.
-- `script_event {name, data}` (badge → Jarvis): the script's `send(name, data)` (at most 4 KB of
+- `script_event {name, data}` (badge → Jarvis): the script's `send(name, data)` (at most 16 KB of
   JSON). `name` `script_error` carries a run-time error as text; the badge carries on.
+
+### Files: the scripts' libraries
+
+A badge whose hello has `files` keeps named files Jarvis sends: the Lua libraries a script loads
+with `use("<name>")` (`badge_scripts/lib/<name>.lua`). After `welcome` Jarvis sends each file whose
+hash differs from the hello's, and an empty one for each the badge keeps but Jarvis no longer has:
+
+```json
+{"v":1,"type":"file","name":"ui","data":"-- ui: ...","sig":"<64 hex>"}
+```
+
+- `name`: a-z, 0-9 and `_`, starting with a letter, at most 24. `data` is text; bytes that are not
+  UTF-8 go as `b64` (base64) instead. Empty removes the file. At most 32 KB, 16 files.
+- `sig = HMAC-SHA256(key, "jarvis-script:" + snonce + ":" + cnonce + ":file:" + name + ":" + sha256hex(bytes))`:
+  like a script's, over `"file:" + name` (a node name has no `:`, so neither can stand for the other).
+- The badge answers `file_status {name, ok, error?, hash}` (`hash` `""`: removed). It keeps the
+  files in flash (appdata) and in PSRAM; without appdata it holds them until it restarts.
+- Jarvis sends the files before the script that uses them, and sends the script again when a
+  library changed (a running script keeps the library it loaded).
+- With `[scripts] home = true` (the default) and a `home` library, the script Jarvis sends is the
+  program with `use "home"; ` in front of its first line (line numbers stay): the badge's home
+  screen, which shows what Jarvis's `badge_show` tool sends as `script_msg {widget: {...}}`.
 
 ## Helmet camera
 

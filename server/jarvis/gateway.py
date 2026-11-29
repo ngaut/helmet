@@ -223,6 +223,8 @@ async def ws_helmet(request):
     sess.nonces = (cnonce, snonce)
     sess.script_hash = hello.get("script") if isinstance(hello.get("script"), str) else None   # None: no scripts
     sess.script_note = str(hello["script_note"])[:200] if hello.get("script_note") else None
+    if isinstance(hello.get("files"), dict):        # the files it keeps: {name: hash}
+        sess.files = {k: v for k, v in hello["files"].items() if isinstance(k, str) and isinstance(v, str)}
     sess.helmet = ctx["devices"].helmet_for(device)
     if device == auth.SHARED and isinstance(hello.get("helmet"), str) and HELMET_ID.match(hello["helmet"]):
         sess.helmet = hello["helmet"]          # clients on the shared key may name their helmet
@@ -242,7 +244,7 @@ async def ws_helmet(request):
     await sess.send(P.WELCOME, session=sess.id,
                     tools=[t["function"]["name"] for t in tools.schemas(Helmet(ctx, sess).caps)])
     prewarm(sess, ctx, delay=1.5)
-    await scripts.sync(sess, ctx)
+    sess.sync_task = asyncio.create_task(scripts.sync(sess, ctx))   # (it waits for answers: not in this loop)
     try:
         async for msg in ws:
             if msg.type == WSMsgType.BINARY:
@@ -260,6 +262,7 @@ async def ws_helmet(request):
             elif msg.type == WSMsgType.ERROR:
                 break
     finally:
+        sess.sync_task.cancel()
         await sess.cancel_turn()
         drop_eyes(sess)
         ctx["sessions"].pop(sess.id, None)
@@ -269,7 +272,7 @@ async def ws_helmet(request):
 
 async def handle(sess, ctx, m):
     t = m.get("type")
-    if t in (P.SCRIPT_STATUS, P.SCRIPT_EVENT, P.SCRIPT_CALL):
+    if t in (P.SCRIPT_STATUS, P.SCRIPT_EVENT, P.SCRIPT_CALL, P.FILE_STATUS):
         scripts.handle(sess, ctx, m)
         return
     if t == P.ACK:

@@ -171,6 +171,101 @@ static void h_error(const char *message, void *u)
 
 static char s_kept_hash[65];    /* of the script in the store: an unchanged one is not written again */
 
+/* The libraries Jarvis keeps on the badge (use()): read from flash at start and when one comes,
+   both on tasks with internal-RAM stacks; the script task only reads these copies (s_qmu). */
+#define MAX_FILES 16
+#define MAX_FILE (32 * 1024)
+static struct {
+    char name[JV_FILE_NAME_MAX + 1];
+    char *data;                     /* PSRAM, NUL after it */
+    size_t len;
+    char hash[65];
+} s_files[MAX_FILES];
+
+static void bytes_hash(const char *data, size_t len, char hex[65])
+{
+    uint8_t h[32];
+    jv_sha256((const uint8_t *)data, len, h);
+    for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", h[i]);
+}
+
+/* hello's "files": {name: hash} */
+static void tell_files(void)
+{
+    char *m = malloc(MAX_FILES * (JV_FILE_NAME_MAX + 72) + 4);
+    if (!m || !s_client) {
+        free(m);
+        return;
+    }
+    size_t n = 0;
+    m[n++] = '{';
+    jv_lock(s_qmu);
+    for (int i = 0; i < MAX_FILES; i++)
+        if (s_files[i].data) n += (size_t)sprintf(m + n, "%s\"%s\":\"%s\"", n > 1 ? "," : "", s_files[i].name, s_files[i].hash);
+    jv_unlock(s_qmu);
+    m[n++] = '}';
+    m[n] = 0;
+    jv_client_files(s_client, m);
+    free(m);
+}
+
+/* Hold `data` as the file `name` (len 0: drop it). The bytes are copied. false: no room. */
+static bool hold_file(const char *name, const char *data, size_t len)
+{
+    char *copy = NULL;
+    if (len) {
+        copy = jv_alloc_big(len + 1);
+        if (!copy) return false;
+        memcpy(copy, data, len);
+        copy[len] = 0;
+    }
+    jv_lock(s_qmu);
+    int at = -1, free_at = -1;
+    for (int i = 0; i < MAX_FILES; i++) {
+        if (s_files[i].data && !strcmp(s_files[i].name, name)) at = i;
+        if (!s_files[i].data && free_at < 0) free_at = i;
+    }
+    if (at < 0) at = len ? free_at : -1;
+    bool ok = at >= 0 || !len;
+    if (at >= 0) {
+        free(s_files[at].data);
+        s_files[at].data = copy;
+        s_files[at].len = len;
+        snprintf(s_files[at].name, sizeof s_files[at].name, "%s", name);
+        if (len) bytes_hash(data, len, s_files[at].hash);
+        copy = NULL;
+    }
+    jv_unlock(s_qmu);
+    free(copy);
+    return ok;
+}
+
+static char *h_lib(const char *name, size_t *len, void *u)
+{
+    char *out = NULL;
+    jv_lock(s_qmu);
+    for (int i = 0; i < MAX_FILES && !out; i++) {
+        if (!s_files[i].data || strcmp(s_files[i].name, name)) continue;
+        out = jv_alloc_big(s_files[i].len + 1);
+        if (out) {
+            memcpy(out, s_files[i].data, s_files[i].len + 1);
+            *len = s_files[i].len;
+        }
+    }
+    jv_unlock(s_qmu);
+    return out;
+}
+
+const char *script_on_file(const char *name, const char *data, size_t len, void *user)
+{
+    if (len > MAX_FILE) return "a file is at most 32 KB";
+    if (!hold_file(name, data, len)) return "no room for another file (16 at most)";
+    if (!jv_file_save(name, data, len))           /* held anyway: the badge has it until it restarts */
+        jv_log("script: could not keep file %s in flash", name);
+    tell_files();
+    return NULL;
+}
+
 static void hash_of(const char *code, char hex[65])
 {
     hex[0] = 0;
@@ -282,11 +377,22 @@ void script_init(jv_client_t *client)
     badge_script_host_t h = {.now_ms = h_now, .log = h_log, .lock = h_lock, .unlock = h_unlock, .face = h_face,
                              .light = h_light, .send = h_send, .error = h_error, .realloc = jv_realloc_slow,
                              .show = h_show, .draw = h_draw, .sound = h_sound, .battery = h_battery, .call = h_call,
-                             .brightness = h_brightness, .mic_level = h_mic_level,
+                             .brightness = h_brightness, .mic_level = h_mic_level, .lib = h_lib,
                              .mem_limit = 256 * 1024, .step_limit = 200000};
     s_bs = badge_script_new(&h);
     if (!s_bs) return;
     s_threaded = jv_thread_start("script", script_task, NULL, TASK_STACK);
+
+    /* The libraries first: the kept script may use them. */
+    static char names[MAX_FILES][JV_FILE_NAME_MAX + 1];
+    int nf = jv_file_list(names, MAX_FILES);
+    for (int i = 0; i < nf; i++) {
+        char *d = NULL;
+        size_t n = 0;
+        if (jv_file_load(names[i], &d, &n) && n <= MAX_FILE) hold_file(names[i], d, n);
+        free(d);
+    }
+    tell_files();
 
     char *kept = NULL;
     if (!jv_script_store_load(&kept)) return;

@@ -412,6 +412,107 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     check("brightness() and mic_level() reach the badge's backlight and microphone",
           "BRIGHTNESS 30" in soutw and ev.get("mic") == 42, (ev.get("mic"), [l for l in soutw if "BRIGHT" in l]))
 
+    # The libraries kept on the badge (badge_scripts/lib) and the home screen: Jarvis sends the
+    # files the badge does not have, runs the program on home, and badge_show puts widgets there
+    import shutil
+    from jarvis import scripts as js
+    from jarvis.helmet import Helmet
+    from jarvis.tools import execute
+    shutil.copytree(ROOT / "badge_scripts" / "lib", sdir / "lib")
+    files_dir = tmp / "badge_files"
+    fenv = {"JV_FILES_DIR": str(files_dir)}
+    prog = ("on('message', function(d) if d.mine then draw({{'fill', 'red'}}) elseif d.release then draw(nil) end end)\n")
+    (sdir / "main" / "left-badge.lua").write_text(prog)
+
+    async def home_run(sess):
+        for _ in range(100):
+            if sess.script_hash == js.sha(js.HOME + prog):
+                break
+            await asyncio.sleep(0.05)
+        out = {"files": sorted(sess.files or {}), "hash_ok": sess.script_hash == js.sha(js.HOME + prog),
+               "home": sess.script_home}
+        seq = ctx["turn_seq"]
+        async with http.post(f"http://127.0.0.1:{JV}/api/say", json={"session": sess.id, "text": "show a countdown"}) as r:
+            pass
+        for _ in range(100):
+            if ctx["turn_seq"] > seq:
+                break
+            await asyncio.sleep(0.05)
+        out["turn"] = ctx["turns"][0] if ctx["turn_seq"] > seq else {}
+        await asyncio.sleep(3.0)                                    # 2 s, then it rings and Jarvis speaks
+        from jarvis.turn import live_status
+        out["note"] = live_status(Helmet(ctx, sess), sess.caps)
+        out["events"] = {e["name"]: e["data"] for e in list(ctx["script_events"])[:30][::-1]}
+        hv = Helmet(ctx, sess)
+        out["zh"] = await execute(hv, "badge_show", json.dumps({"kind": "card", "title": "泡茶"}))
+        out["bad"] = await execute(hv, "badge_show", json.dumps({"kind": "countdown"}))
+        async with http.post(f"http://127.0.0.1:{JV}/api/script-msg",
+                             json={"helmet": "main", "node": "left-badge", "data": {"mine": True}}) as r:
+            pass
+        await asyncio.sleep(0.3)
+        out["card"] = await execute(hv, "badge_show", json.dumps({"kind": "card", "title": "Hello", "text": "under the program"}))
+        await asyncio.sleep(0.3)
+        async with http.post(f"http://127.0.0.1:{JV}/api/script-msg",
+                             json={"helmet": "main", "node": "left-badge", "data": {"release": True}}) as r:
+            pass
+        for _ in range(100):                                        # the tap comes at 9 s
+            if sess.widget is None:
+                break
+            await asyncio.sleep(0.05)
+        out["after_tap"] = sess.widget
+        out["closed"] = [e["data"] for e in list(ctx["script_events"])[:10] if e["name"] == "widget_closed"]
+        return out
+    hr, south, serrh = await script_run(12, home_run, env=dict(fenv, JV_TAPS="9000"))
+    tc = hr.get("turn", {})
+    draws = [l for l in south if l.startswith("SCRIPT_DRAW")]
+    check("the badge gets the libraries (core, home, sfx, ui) and runs the program on home",
+          hr.get("files") == ["core", "home", "sfx", "ui"] and hr.get("hash_ok") and hr.get("home")
+          and sorted(p.name for p in files_dir.iterdir()) == ["core", "home", "sfx", "ui"],
+          (hr.get("files"), hr.get("hash_ok"), sorted(p.name for p in files_dir.iterdir()) if files_dir.exists() else None))
+    check("badge_show: Jarvis's LLM puts a countdown on the screen (large digits in a ring); it rings, "
+          "Jarvis says what it was given, and the badge tells Jarvis",
+          any(t["name"] == "badge_show" and t["ok"] for t in tc.get("tools") or [])
+          and any('"0:02",16752394,32,"center"' in l for l in draws) and any('"Done"' in l for l in draws)
+          and any(l.startswith("SOUND [[784,160") for l in south)
+          and (hr.get("events", {}).get("call:say") or {}).get("args", {}).get("text") == "Tea is ready"
+          and (hr.get("events", {}).get("widget_done") or {}).get("title") == "Tea",
+          (tc.get("tools"), draws[:3], [l for l in south if l.startswith("SOUND")], hr.get("events", {}).get("widget_done")))
+    check("Jarvis's status note says what the badge shows", "the badge shows a finished countdown 'Tea'" in hr.get("note", ""),
+          hr.get("note"))
+    check("badge_show refuses what the badge cannot draw (Chinese) and a countdown without seconds",
+          not hr.get("zh", {}).get("ok") and "cannot draw 泡茶" in hr.get("zh", {}).get("error", "")
+          and "needs seconds" in str(hr.get("bad")), (hr.get("zh"), hr.get("bad")))
+    check("while the program holds the screen a widget is a line of text; when it lets go, the card is drawn",
+          hr.get("card", {}).get("ok") and "SCRIPT_SHOW Hello ffffff" in south
+          and any('"Hello"' in l and '"under the program"' in l for l in draws), (hr.get("card"), draws[-3:]))
+    check("a tap closes the widget, and Jarvis knows", hr.get("after_tap") is None and "TAP" in south
+          and any(c.get("why") == "tap" for c in hr.get("closed") or []), (hr.get("after_tap"), hr.get("closed")))
+
+    # again: nothing is sent (the badge names what it keeps); a changed library is sent, and the
+    # program loads again; a library gone from the Mac goes from the badge
+    def sent_files(err):
+        return [l.split("jarvis: file ")[1].split(" (")[0] for l in err.splitlines() if "jarvis: file " in l]
+
+    async def settle(sess):
+        await asyncio.sleep(2.0)
+        return {"files": dict(sess.files or {})}
+    r2, out2, err2 = await script_run(4, settle, env=fenv)
+    (sdir / "lib" / "sfx.lua").write_text((sdir / "lib" / "sfx.lua").read_text().replace("beep = {{880, 120}}", "beep = {{900, 120}}"))
+    (sdir / "lib" / "extra.lua").write_text("return {x = 1}\n")
+    r3, out3, err3 = await script_run(4, settle, env=fenv)
+    (sdir / "lib" / "extra.lua").unlink()
+    r4, out4, err4 = await script_run(4, settle, env=fenv)
+    check("a badge that has the libraries gets none again; a changed or new one is sent and the program "
+          "reloads; one removed on the Mac is removed from the badge",
+          sent_files(err2) == [] and sorted(sent_files(err3)) == ["extra", "sfx"] and sent_files(err4) == ["extra"]
+          and sum("script left-badge running" in l for l in err3.splitlines()) == 1
+          and "extra" in r3.get("files", {}) and "extra" not in r4.get("files", {})
+          and sorted(p.name for p in files_dir.iterdir()) == ["core", "home", "sfx", "ui"],
+          (sent_files(err2), sent_files(err3), sent_files(err4),
+           [l for l in err3.splitlines() if "running" in l]))
+    shutil.rmtree(sdir / "lib")
+    (sdir / "main" / "left-badge.lua").unlink()
+
     # Jarvis writes the program itself (badge_program): the LLM's tool call, the programmer prompt,
     # the badge's check, a fix after an error, giving up and keeping the old one, and reset
     async def programmed(sess):

@@ -86,6 +86,13 @@ async def chat(request):
         name = next(t for t in tools if t.startswith("cmd_"))
         await r.write(_sse({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_c", "type": "function",
                                                                    "function": {"name": name, "arguments": '{"details": "until lunch"}'}}]}}]}))
+    elif last["role"] == "tool" and "badge_show" in called:
+        res = json.loads(last["content"])
+        await say(f"On the badge: {res.get('shown')}." if res.get("ok") else f"It did not work: {res.get('error')}.")
+    elif last["role"] == "user" and "badge_show" in tools and "show a countdown" in last["content"]:
+        args = json.dumps({"kind": "countdown", "seconds": 2, "title": "Tea", "say_at_end": "Tea is ready"})
+        await r.write(_sse({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_w", "type": "function",
+                                                                   "function": {"name": "badge_show", "arguments": args}}]}}]}))
     elif last["role"] == "tool" and "badge_program" in called:
         res = json.loads(last["content"])
         await say(f"Done: {res.get('done')}." if res.get("ok") else f"It did not work: {res.get('error')}.")

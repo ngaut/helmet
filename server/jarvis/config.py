@@ -9,6 +9,7 @@ DEFAULTS = {
     },
     "scripts": {
         "fetch": True,              # badge scripts may GET public web pages and APIs (never the Mac or the LAN)
+        "home": True,               # programs run on the home library (badge_scripts/lib/home.lua): badge_show
     },
     "server": {
         "host": "0.0.0.0",          # the helmet connects over the LAN

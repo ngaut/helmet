@@ -51,9 +51,75 @@ def _dir(ctx):
 
 
 def path_for(ctx, helmet, node):
-    if not (_NAME.match(str(helmet)) and _NAME.match(str(node))):
+    if not (_NAME.match(str(helmet)) and _NAME.match(str(node))) or helmet in ("lib", "examples"):
         raise ValueError("helmet and node are letters, digits, - and _ (at most 31)")
     return _dir(ctx) / helmet / f"{node}.lua"
+
+
+# ---------------------------------------------------------------- files kept on the badge
+# The Lua libraries (badge_scripts/lib/<name>.lua, in git): the badge keeps them in flash and a
+# program loads one with use("<name>"). hello names what it keeps ({name: SHA-256}); sync_files
+# sends what differs and removes what is gone, each signed like a script (auth.file_sig).
+_FILE = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
+MAX_FILES = 16
+HOME = 'use "home"; '           # put before a program's first line (same line: its line numbers stay)
+
+
+def libs(ctx):
+    """{name: bytes} of the libraries to keep on the badges."""
+    d = _dir(ctx) / "lib"
+    out = {}
+    for p in sorted(d.glob("*.lua")) if d.is_dir() else []:
+        if _FILE.match(p.stem) and len(out) < MAX_FILES:
+            data = p.read_bytes()
+            if len(data) <= MAX_CODE:
+                out[p.stem] = data
+    return out
+
+
+async def sync_files(sess, ctx):
+    """Make the badge keep exactly libs(ctx). None when it does, else what went wrong."""
+    if sess.files is None:
+        return "this badge keeps no files"
+    if sess.files_lock is None:
+        sess.files_lock = asyncio.Lock()
+    async with sess.files_lock:
+        want = libs(ctx)
+        todo = [(n, d) for n, d in want.items() if sess.files.get(n) != hashlib.sha256(d).hexdigest()]
+        todo += [(n, b"") for n in list(sess.files) if n not in want]
+        if not todo:
+            return None
+        key = ctx["devices"].key_for(sess.device)
+        cnonce, snonce = sess.nonces
+        loop = asyncio.get_running_loop()
+        for name, data in todo:
+            fut = sess.file_waiters[name] = loop.create_future()
+            try:
+                text = data.decode("utf-8")
+                body = {"data": text}
+            except UnicodeDecodeError:
+                import base64
+                body = {"b64": base64.b64encode(data).decode()}
+            await sess.send(P.FILE, name=name, sig=auth.file_sig(key, snonce, cnonce, name, data), **body)
+            try:
+                answer = await asyncio.wait_for(fut, STATUS_WAIT)
+            except asyncio.TimeoutError:
+                return f"the badge did not answer for the file {name}"
+            finally:
+                sess.file_waiters.pop(name, None)
+            if not answer.get("ok"):
+                log.warning("%s/%s: file %s refused: %s", sess.helmet, sess.node, name, answer.get("error"))
+                return f"the badge refused the file {name}: {answer.get('error')}"
+        log.info("%s/%s: files kept: %s", sess.helmet, sess.node, ", ".join(sorted(sess.files)) or "none")
+        return None
+
+
+def compose(ctx, sess, code):
+    """What the badge runs for the program `code`: on the home library, when the badge keeps the
+    libraries and home is on; else the program as it is."""
+    if sess.files is not None and ctx["cfg"].get("scripts", {}).get("home", True) and "home" in libs(ctx):
+        return HOME + code
+    return code
 
 
 def wanted(ctx, helmet, node):
@@ -124,9 +190,17 @@ def _events(ctx):
 
 
 async def push(sess, ctx, code):
-    """Send `code` to this badge (it answers script_status). False if it cannot take scripts."""
+    """Send the program `code` to this badge, on home (compose; the libraries first), and it answers
+    script_status. False if it cannot take scripts."""
     if getattr(sess, "script_hash", None) is None:
         return False
+    code = compose(ctx, sess, code)
+    if code.startswith(HOME):
+        why = await sync_files(sess, ctx)
+        if why:
+            sess.script_error = why
+            return False
+    sess.script_home = code.startswith(HOME)
     why = check(code)
     if why:
         sess.script_error = why
@@ -149,6 +223,11 @@ async def sync(sess, ctx):
     have = getattr(sess, "script_hash", None)
     if have is None:
         return
+    before = dict(sess.files) if sess.files is not None else None
+    if sess.files is not None:
+        why = await sync_files(sess, ctx)
+        if why:
+            log.warning("%s/%s: %s", sess.helmet, sess.node, why)
     note = getattr(sess, "script_note", None)
     if note:            # e.g. it stopped its script after a crash: only an explicit /api/script sends one
         sess.script_error = note
@@ -157,12 +236,26 @@ async def sync(sess, ctx):
                                  "helmet": sess.helmet, "node": sess.node})
         return
     code = wanted(ctx, sess.helmet, sess.node)
-    if sha(code) != have:
+    runs = compose(ctx, sess, code)
+    if sha(runs) != have or (runs.startswith(HOME) and sess.files != before):   # (new libraries: load again)
         await push(sess, ctx, code)
+    else:
+        sess.script_home = runs.startswith(HOME)            # it runs it already
 
 
 def handle(sess, ctx, m):
     t = m.get("type")
+    if t == P.FILE_STATUS:
+        name = str(m.get("name") or "")
+        if m.get("ok") and sess.files is not None and _FILE.match(name):
+            if m.get("hash"):
+                sess.files[name] = str(m["hash"])
+            else:
+                sess.files.pop(name, None)
+        w = sess.file_waiters.get(name)
+        if w is not None and not w.done():
+            w.set_result({"ok": bool(m.get("ok")), "error": m.get("error")})
+        return
     if t == P.SCRIPT_CALL:
         task = asyncio.create_task(answer_call(sess, ctx, m))
         ctx.setdefault("script_tasks", set()).add(task)
@@ -178,6 +271,8 @@ def handle(sess, ctx, m):
             log.info("%s/%s: script running (%s)", sess.helmet, sess.node, sess.script_hash[:12] or "none")
         ev = {"name": "script_status", "data": {"ok": bool(m.get("ok")), "error": sess.script_error}}
         sess.script_note = None
+        if m.get("ok") and m.get("hash"):
+            reshow(sess)
         w = getattr(sess, "script_waiter", None)
         if w is not None and not w.done():
             w.set_result(ev["data"])
@@ -190,6 +285,12 @@ def handle(sess, ctx, m):
         else:
             log.info("%s/%s: script event %s %s", sess.helmet, sess.node, ev["name"],
                      json.dumps(ev["data"], ensure_ascii=False)[:200])
+            d = ev["data"] if isinstance(ev["data"], dict) else {}
+            if sess.widget and d.get("id") == sess.widget.get("id"):     # home: the widget's end
+                if ev["name"] == "widget_closed":
+                    sess.widget = None
+                elif ev["name"] == "widget_done":
+                    sess.widget["done"] = True
             from . import standing                          # (standing imports nothing of ours at the top)
             standing.event(ctx, sess.helmet, "badge:" + ev["name"])
     ev.update(t=time.strftime("%H:%M:%S"), helmet=sess.helmet, node=sess.node)
@@ -281,7 +382,8 @@ def setup(app, ctx_key):
             files.append({"helmet": p.parent.name, "node": p.stem, "bytes": len(code.encode()), "hash": sha(code)})
         online = [{"session": s.id, "helmet": s.helmet, "node": s.node,
                    "runs": getattr(s, "script_hash", None), "error": getattr(s, "script_error", None),
-                   "current": getattr(s, "script_hash", None) == sha(wanted(ctx, s.helmet, s.node))}
+                   "current": getattr(s, "script_hash", None) == sha(compose(ctx, s, wanted(ctx, s.helmet, s.node))),
+                   "files": getattr(s, "files", None), "home": getattr(s, "script_home", False)}
                   for s in ctx["sessions"].values() if getattr(s, "script_hash", None) is not None]
         return web.json_response({"dir": str(root), "files": files, "online": online, "events": list(_events(ctx))})
 
@@ -361,6 +463,13 @@ The program runs in a sandbox (Lua 5.4). These are the only things it can use:
                                a-z, 0-9, _; description: what it does and when to use it.
                                command(name) removes it; 8 at most
   send(name, data)             tell Jarvis something (shows in its log); 16 KB of JSON at most
+  use(name)                    a library kept on the badge (loaded once); prefer them, they keep
+                               programs short:
+    local ui = use 'ui'        shape lists for draw(): ui.countdown{title=, left=ms, total=ms, color=},
+                               ui.card{title=, text=, color=}, ui.counter{title=, value=},
+                               ui.list{title=, items={...}}, ui.progress{title=, value=, max=};
+                               ui.clock(ms) -> "m:ss"
+    local sfx = use 'sfx'      sfx.play(name): beep, tick, ok, error, chime, alarm, win, lose
   string, table, math, utf8, coroutine and the safe base functions. There is no io, os,
   require, load, dofile or debug.
 
@@ -369,30 +478,36 @@ phase "thinking". "The wearer" is the person wearing the helmet; the wearer talk
 "listening" (and their words then arrive as text "transcript"). In a request written by the wearer,
 "you" means Jarvis and "I" / "me" means the wearer.
 
+The program runs on the badge's home screen, which shows what Jarvis puts there itself (a card, a
+countdown...): once the program calls draw(shapes) it holds the screen, until draw(nil) gives it
+back. The screen's fonts draw Latin letters, digits and punctuation only: words on the screen
+(show, draw text) are short English.
+
 How the badge behaves: the face shows while Jarvis is idle and the side lighting is dark (the
 visor open); otherwise the screen shows the side lighting, which the visor drives (bright when it
 is closed) unless a program holds light(). After start, the program gets the current link, phase
 and visor events. Limits: 200000 instructions per call (no busy loops: use timers), 256 KB of
 memory, 16 timers. An error stops only that call.
 
-Rules: keep it short (under 60 lines). To restart a timer, cancel(t) first, then t = after(...). When an effect ends, give things back (light(nil),
+Rules: keep it short (under 60 lines). Never use 'home' (it runs already). To restart a timer, cancel(t) first, then t = after(...). When an effect ends, give things back (light(nil),
 face(nil)) unless the request wants it to stay. Keep what the current program does unless the
 request changes it.
 
 Example, "a 25-minute focus timer I can start by voice":
 ```lua
 -- a focus timer Jarvis can start and ask about
-local ends, t
-local function stop() if t then cancel(t); t = nil end ends = nil show(nil) end
+local ui, sfx = use 'ui', use 'sfx'
+local ends, total, t
+local function stop() if t then cancel(t); t = nil end ends = nil draw(nil) end
 command("focus_start", "Start a focus timer; details: the minutes (25 if not said)", function(d)
   local m = tonumber(d and d:match("%d+")) or 25
   stop()
-  ends = now() + m * 60000
-  show(m .. " min", 0, "orange")
+  total = m * 60000
+  ends = now() + total
   t = every(1000, function()
     local left = ends - now()
-    if left <= 0 then stop() melody({{880, 200}, {0, 100}, {880, 200}}) say("Time is up.") return end
-    show(string.format("%d:%02d", left // 60000, left // 1000 % 60), 0, "orange")
+    if left <= 0 then stop() sfx.play('alarm') say("Time is up.") return end
+    draw(ui.countdown{title = 'Focus', left = left, total = total})
   end)
   return "started for " .. m .. " minutes"
 end)
@@ -912,3 +1027,133 @@ async def picture(sess, ctx, source):
         raise ValueError(f"not an image: {e}")
     await sess.send(P.SCRIPT_PICTURE, w=PICTURE, h=PICTURE, data=b64)
     return {"w": PICTURE, "h": PICTURE}
+
+
+# ---------------------------------------------------------------- badge_show: widgets on the home screen
+# Jarvis puts something on the badge at once, without writing a program: home.lua draws it (ui.lua).
+WIDGETS = ("card", "countdown", "counter", "list", "progress", "clear")
+COLORS = ("white", "red", "green", "blue", "yellow", "orange", "cyan", "magenta", "purple", "pink", "gray")
+# What the badge's fonts draw: printable ASCII and these Chinese characters (si_yuan_black_icon_16).
+# Anything else would show as boxes, so it is refused and the model writes it again.
+BADGE_ZH = ("个中亮仓他仪件信关其击分动压取可后回声备始子小屏幕应度开录徽息戏扫按描播放数机束池游点牙玩用电硬空章结"
+            "自蓝螺设读谷近返重键间陀附音鸟，：！？、（）—…·“”‘’。《》【】；第过升级最")
+_widget_ids = __import__("itertools").count(1)
+
+
+def undrawable(text):
+    return sorted({c for c in text if not (" " <= c <= "~") and c not in BADGE_ZH})
+
+
+def _num(args, key, lo, hi, default=None):
+    v = args.get(key, default)
+    if v is None:
+        return None
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        raise ValueError(f"{key} must be a number")
+    if not lo <= v <= hi:
+        raise ValueError(f"{key} must be {lo}..{hi}")
+    return int(v) if v == int(v) else v
+
+
+def widget_of(args):
+    """The widget badge_show's arguments describe (raises ValueError)."""
+    kind = args.get("kind")
+    if kind not in WIDGETS:
+        raise ValueError(f"kind is one of {', '.join(WIDGETS)}")
+    w = {"kind": kind}
+    if kind == "clear":
+        return w
+    title = str(args.get("title") or "").strip()[:40]
+    text = str(args.get("text") or "").strip()[:300]
+    items = args.get("items") or []
+    if isinstance(items, str):
+        items = [i for i in re.split(r"[\n;]+", items) if i.strip()]
+    items = [str(i).strip()[:40] for i in items][:8]
+    bad = undrawable(title + text + "".join(items))
+    if bad:
+        raise ValueError(f"the badge's screen cannot draw {''.join(bad[:12])}: write the title and text with Latin "
+                         "letters and digits (English or pinyin), short")
+    for k, v in (("title", title), ("text", text)):
+        if v:
+            w[k] = v
+    if items:
+        w["items"] = items
+    color = args.get("color")
+    if color:
+        if color not in COLORS:
+            raise ValueError(f"color is one of {', '.join(COLORS)}")
+        w["color"] = color
+    if kind == "countdown":
+        w["seconds"] = _num(args, "seconds", 1, 86400)
+        if w["seconds"] is None:
+            raise ValueError("a countdown needs seconds")
+        say = str(args.get("say_at_end") or "").strip()[:200]
+        if say:
+            w["say"] = say
+    if kind in ("counter", "progress"):
+        w["value"] = _num(args, "value", -1e9, 1e9, 0)
+    if kind == "progress":
+        w["max"] = _num(args, "max", 1e-9, 1e9, 100)
+    if kind == "card" and not (title or text):
+        raise ValueError("a card needs a title or text")
+    if kind == "list" and not items:
+        raise ValueError("a list needs items")
+    secs = _num(args, "for_seconds", 1, 86400)
+    if secs:
+        w["for_seconds"] = secs
+    return w
+
+
+def _home_node(hv):
+    return next((s for s in hv.nodes() if getattr(s, "script_home", False)), None)
+
+
+async def show(hv, args):
+    """badge_show: put a widget on the badge's home screen (or clear it)."""
+    sess = _home_node(hv)
+    if sess is None:
+        return {"ok": False, "error": "the badge's home screen is not running"}
+    try:
+        w = widget_of(args if isinstance(args, dict) else {})
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+    w["id"] = next(_widget_ids)
+    await sess.send(P.SCRIPT_MSG, data={"widget": w})
+    sess.widget = None if w["kind"] == "clear" else dict(w, shown_at=time.time())
+    log.info("%s/%s: badge_show %s", sess.helmet, sess.node, json.dumps(w, ensure_ascii=False)[:200])
+    return {"ok": True, "shown": w["kind"]}
+
+
+def widget_status(sess):
+    """For the status note: what badge_show put on the screen, or ""."""
+    w = sess.widget
+    if not w:
+        return ""
+    what = f"{w['kind']}" + (f" '{w['title']}'" if w.get("title") else "")
+    if w["kind"] == "countdown":
+        left = w["seconds"] - (time.time() - w["shown_at"])
+        if w.get("done") or left <= 0:
+            return f"the badge shows a finished {what}"
+        return f"the badge shows a {what}, {int(left) // 60}:{int(left) % 60:02d} left"
+    if w["kind"] in ("counter", "progress"):
+        return f"the badge shows a {what} at {w['value']}" + (f" of {w['max']}" if w["kind"] == "progress" else "")
+    return f"the badge shows a {what}"
+
+
+def reshow(sess):
+    """The program was loaded again (it starts with an empty screen): put the widget back."""
+    w = sess.widget
+    if not w or not sess.script_home:
+        return
+    again = {k: v for k, v in w.items() if k not in ("shown_at", "done")}
+    if w["kind"] == "countdown":
+        left = w["seconds"] - (time.time() - w["shown_at"])
+        if left < 1 or w.get("done"):
+            sess.widget = None
+            return
+        again.update(seconds=round(left), total=w["seconds"])
+    task = asyncio.create_task(sess.send(P.SCRIPT_MSG, data={"widget": again}))
+    sess.__dict__.setdefault("bg_tasks", set()).add(task)
+    task.add_done_callback(sess.bg_tasks.discard)

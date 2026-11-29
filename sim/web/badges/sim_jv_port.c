@@ -8,7 +8,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "jv_port.h"
 #include "sim_port.h"
@@ -22,6 +24,10 @@ SIM_IMPORT(net_up) int js_net_up(void);                          /* this node's 
 SIM_IMPORT(script_len) int js_script_len(void);                  /* the kept Lua script's bytes, -1: none */
 SIM_IMPORT(script_get) int js_script_get(char *buf, size_t size);
 SIM_IMPORT(script_save) int js_script_save(const char *code);    /* "" removes it */
+SIM_IMPORT(file_len) int js_file_len(const char *name);          /* a kept file's bytes, -1: none */
+SIM_IMPORT(file_get) int js_file_get(const char *name, char *buf, size_t size);
+SIM_IMPORT(file_save) int js_file_save(const char *name, const char *data, size_t len);   /* 0 bytes: remove */
+SIM_IMPORT(file_list) int js_file_list(char *buf, size_t size);  /* "a\nb\n" */
 
 uint32_t sim_jv_latest;       /* the latest time the firmware's code has read (see left_badge.c) */
 
@@ -67,6 +73,33 @@ bool jv_script_store_load(char **code)
     return true;
 }
 bool jv_script_store_save(const char *code) { return js_script_save(code ? code : "") != 0; }
+
+bool jv_file_load(const char *name, char **data, size_t *len)
+{
+    int n = js_file_len(name);
+    *data = NULL;
+    if (n <= 0) return false;
+    char *b = malloc((size_t)n + 1);
+    if (!b || !js_file_get(name, b, (size_t)n + 1)) {
+        free(b);
+        return false;
+    }
+    *data = b;
+    *len = (size_t)n;
+    return true;
+}
+bool jv_file_save(const char *name, const void *data, size_t len) { return js_file_save(name, data, len) != 0; }
+int jv_file_list(char names[][JV_FILE_NAME_MAX + 1], int max)
+{
+    static char buf[2048];
+    if (!js_file_list(buf, sizeof buf)) return 0;
+    int n = 0;
+    for (char *p = buf, *e; n < max && (e = strchr(p, '\n')); p = e + 1) {
+        *e = 0;
+        if (*p && strlen(p) <= JV_FILE_NAME_MAX) snprintf(names[n++], JV_FILE_NAME_MAX + 1, "%s", p);
+    }
+    return n;
+}
 
 /* One thread in the page: the screen's step runs the script (script_tick). */
 bool jv_thread_start(const char *name, void (*fn)(void *arg), void *arg, size_t stack)

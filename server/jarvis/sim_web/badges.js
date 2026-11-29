@@ -187,7 +187,42 @@ export function netImports(x, task, socks, hooks, side) {
       try { if (v) localStorage.setItem(scriptKey, v); else localStorage.removeItem(scriptKey); return true; } catch { return false; }
     },
   };
+  // Files Jarvis keeps on the badge (jv_file_*: the Lua libraries), as base64, per node; under the
+  // virtual clock only in memory.
+  const fileKey = (name) => `helmet-sim.file.${side}.${name}`;
+  const mem = new Map();
+  const files = {
+    get(name) {
+      if (globalThis.__virtual) return mem.get(name) ?? null;
+      try { const v = localStorage.getItem(fileKey(name)); return v === null ? null : Uint8Array.from(atob(v), (c) => c.charCodeAt(0)); }
+      catch { return null; }
+    },
+    set(name, bytes) {
+      if (globalThis.__virtual) { if (bytes.length) mem.set(name, bytes); else mem.delete(name); return true; }
+      try {
+        if (!bytes.length) { localStorage.removeItem(fileKey(name)); return true; }
+        let s = '';
+        for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192));
+        localStorage.setItem(fileKey(name), btoa(s));
+        return true;
+      } catch { return false; }
+    },
+    names() {
+      if (globalThis.__virtual) return [...mem.keys()];
+      const out = [], pre = fileKey('');
+      try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(pre)) out.push(k.slice(pre.length)); } }
+      catch { /* storage off */ }
+      return out;
+    },
+  };
   const str = (p) => cstr(x().memory, p);
+  const put = (buf, size, bytes) => {          // bytes and a NUL into the module's buffer
+    if (bytes.length >= size) return 0;
+    const v = new Uint8Array(x().memory.buffer, buf, bytes.length + 1);
+    v.set(bytes);
+    v[bytes.length] = 0;
+    return 1;
+  };
   return {
     log: (p) => hooks.log?.(side, str(p)),
     now_ms: () => performance.now() >>> 0,
@@ -214,6 +249,10 @@ export function netImports(x, task, socks, hooks, side) {
       return 1;
     },
     script_save: (p) => (flash.set(str(p)) ? 1 : 0),
+    file_len: (n) => { const f = files.get(str(n)); return f ? f.length : -1; },
+    file_get: (n, buf, size) => { const f = files.get(str(n)); return f && f.length ? put(buf, size, f) : 0; },
+    file_save: (n, p, len) => (files.set(str(n), new Uint8Array(x().memory.buffer, p, len).slice()) ? 1 : 0),
+    file_list: (buf, size) => put(buf, size, enc.encode(files.names().map((n) => n + '\n').join(''))),
     jarvis_port: () => (socks.offline ? 0 : hooks.port()),     // no Wi-Fi: discovery hears nothing
     net_up: () => (socks.offline ? 0 : 1),
     ws_open: (host, port, path) => socks.open(str(path)),

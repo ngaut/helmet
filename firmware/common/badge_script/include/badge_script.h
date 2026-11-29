@@ -30,7 +30,9 @@
  *   draw(shapes) / draw(nil)    the script's own picture instead of the face: a list of
  *                                 {"fill", color}, {"circle", x, y, r, color [, filled]},
  *                                 {"rect", x, y, w, h, color [, filled]}, {"line", x1, y1, x2, y2, color [, width]},
- *                                 {"arc", x, y, r, from_deg, to_deg, color [, width]}, {"text", x, y, text, color}
+ *                                 {"arc", x, y, r, from_deg, to_deg, color [, width]}, {"text", x, y, text, color [, size [, align]]}
+ *                               (size 16 or 32: 32 when the large font has every letter; align
+ *                               "left", "center" (on x) or "right" (ending at x))
  *                               (x, y in 0..239; colours by name or "#rrggbb")
  *   tone(freq, ms [, volume]) -> ok      a beep through the speaker (not while Jarvis speaks)
  *   melody({{freq, ms [, volume]}, ...}) -> ok   freq 0 = a rest; at most 64 notes, 8 s
@@ -56,6 +58,9 @@
  *                               at most 16 KB of JSON; what JSON cannot hold, or nested deeper than
  *                               8, becomes null). At most 20 at once, then 10 a second: false when
  *                               over that, or when the link's queue is full
+ *   use(name) -> value            a library kept on the badge (Jarvis sends them): runs it once,
+ *                               with the program's globals, and returns what it returns (true if
+ *                               nothing); later calls return the same value. name: a-z, 0-9, _
  *   string, table, math, utf8, coroutine and the safe base functions
  *
  * Limits: memory (default 256 KB), VM instructions per call (default 2 million; pattern-matching
@@ -104,6 +109,9 @@ typedef struct {
        loud the microphone hears it now, 0..100 (-1 unknown). */
     void (*brightness)(int percent, void *user);
     int (*mic_level)(void *user);
+    /* The library `name`'s Lua source for use(): a malloc'd copy (freed by the caller) and its
+       length, or NULL when the badge has none. */
+    char *(*lib)(const char *name, size_t *len, void *user);
     /* A script error (load or runtime), already logged: e.g. to tell Jarvis. */
     void (*error)(const char *message, void *user);
     void *(*realloc)(void *p, size_t size);   /* NULL = realloc / free; size 0 frees */

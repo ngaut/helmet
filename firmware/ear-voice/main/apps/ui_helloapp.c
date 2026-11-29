@@ -237,9 +237,22 @@ static void render_drawing(const char *json)
             lv_draw_label_dsc_t d;
             lv_draw_label_dsc_init(&d);
             d.color = rgb_of(cJSON_GetArrayItem(sh, 4));
-            d.font = &lv_font_montserrat_32;
-            if (cJSON_IsString(t) && font_has(&si_yuan_black_icon_16, t->valuestring)) d.font = &si_yuan_black_icon_16;
-            if (cJSON_IsString(t)) lv_canvas_draw_text(s_canvas, num(sh, 1), num(sh, 2), SDG_UI_SAFE_W, &d, t->valuestring);
+            /* [5] size: 32 = the large font when it has every letter, else 16; [6] align */
+            bool big = n > 5 && num(sh, 5) >= 24 && cJSON_IsString(t) && font_has(&lv_font_montserrat_32, t->valuestring);
+            d.font = big || !(cJSON_IsString(t) && font_has(&si_yuan_black_icon_16, t->valuestring))
+                         ? &lv_font_montserrat_32 : &si_yuan_black_icon_16;
+            const cJSON *al = cJSON_GetArrayItem(sh, 6);
+            int x = num(sh, 1), w = SDG_UI_SAFE_W;
+            if (cJSON_IsString(al) && !strcmp(al->valuestring, "center")) {
+                d.align = LV_TEXT_ALIGN_CENTER;
+                w = 2 * LV_MIN(x, SDG_UI_SAFE_W - x);           /* centred on x, inside the canvas */
+                x -= w / 2;
+            } else if (cJSON_IsString(al) && !strcmp(al->valuestring, "right")) {
+                d.align = LV_TEXT_ALIGN_RIGHT;
+                w = x;
+                x = 0;
+            }
+            if (cJSON_IsString(t) && w > 0) lv_canvas_draw_text(s_canvas, x, num(sh, 2), w, &d, t->valuestring);
         }
     }
     cJSON_Delete(list);

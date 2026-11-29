@@ -71,3 +71,4 @@ quiet = ""                # e.g. "23:00-07:00": timed ones wait (skipped after 3
 
 [scripts]                 # Lua programs on the badges (badge_scripts/README.md)
 fetch = true              # their fetch(url): public web pages and APIs only, never this Mac or the LAN
+home = true               # programs run on the home library (badge_scripts/lib/home.lua): badge_show
