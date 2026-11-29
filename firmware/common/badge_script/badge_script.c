@@ -59,6 +59,16 @@ struct badge_script {
     int next_call;
     uint32_t send_tokens_ms;    /* send() rate: SEND_BURST tokens, one per 1000/SEND_PER_S ms */
     int send_tokens;
+    uint32_t limit;             /* VM instructions for this call */
+    /* gfx: the frame buffer (RGB565, host realloc), what changed since the last present */
+    uint16_t *fb;
+    int dx0, dy0, dx1, dy1;     /* dirty rectangle, x1/y1 exclusive; dx0 >= dx1 = clean */
+    struct { bool down; int x, y; uint32_t at, seen; } touch;   /* seen: at when last presented */
+    struct {
+        uint32_t frames, over, last_frame_ms, fps_since, fps_frames;
+        float fps, lua_ms, max_lua_ms;
+        uint32_t touch_ms, screen_us;
+    } perf;
 };
 
 static uint32_t now_ms(badge_script_t *s) { return s->h.now_ms ? s->h.now_ms(s->h.user) : 0; }
@@ -119,9 +129,9 @@ static void hook(lua_State *L, lua_Debug *ar)
     (void)ar;
     badge_script_t *s = self(L);
     s->steps += HOOK_EVERY;
-    if (s->steps > s->h.step_limit) {
+    if (s->steps > s->limit) {
         s->over_steps = true;
-        luaL_error(L, "script ran too long (over %d instructions in one call)", (int)s->h.step_limit);
+        luaL_error(L, "script ran too long (over %d instructions in one call)", (int)s->limit);
     }
 }
 
@@ -129,9 +139,9 @@ static void hook(lua_State *L, lua_Debug *ar)
 void badge_script_match_step(lua_State *L)
 {
     badge_script_t *s = self(L);
-    if (++s->steps > s->h.step_limit) {
+    if (++s->steps > s->limit) {
         s->over_steps = true;
-        luaL_error(L, "script ran too long (a pattern match over %d steps in one call)", (int)s->h.step_limit);
+        luaL_error(L, "script ran too long (a pattern match over %d steps in one call)", (int)s->limit);
     }
 }
 
@@ -171,7 +181,9 @@ static bool call(badge_script_t *s, int nargs, const char *what)
     lua_insert(L, base);
     s->steps = 0;
     s->over_steps = false;
+    if (!s->limit) s->limit = s->h.step_limit;
     int r = lua_pcall(L, nargs, 0, base);
+    s->limit = s->h.step_limit;
     if (r != LUA_OK) {
         const char *m = lua_tostring(L, -1);
         snprintf(s->err, sizeof s->err, "%s: %s", what, m ? m : "error");
@@ -767,6 +779,183 @@ static int l_use(lua_State *L)
     return 1;
 }
 
+/* ------------------------------------------------------------------ gfx: the frame buffer */
+enum { FB = 240 };
+
+static uint32_t color_at(lua_State *L, int idx)
+{
+    if (lua_type(L, idx) == LUA_TNUMBER) return (uint32_t)luaL_checkinteger(L, idx) & 0xffffff;
+    uint32_t rgb;
+    if (!parse_color(luaL_checkstring(L, idx), &rgb)) luaL_argerror(L, idx, COLOR_HELP);
+    return rgb;
+}
+
+static uint16_t rgb565(uint32_t rgb)
+{
+    return (uint16_t)(((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x07e0) | ((rgb >> 3) & 0x001f));
+}
+
+static badge_script_t *fb_of(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    if (!s->fb) {                                   /* outside the Lua heap: not in the 256 KB */
+        s->fb = s->h.realloc ? s->h.realloc(NULL, FB * FB * 2) : malloc(FB * FB * 2);
+        if (!s->fb) luaL_error(L, "gfx: no memory for the frame buffer");
+        memset(s->fb, 0, FB * FB * 2);
+        s->dx0 = s->dy0 = 0;
+        s->dx1 = s->dy1 = FB;
+    }
+    return s;
+}
+
+static void dirty(badge_script_t *s, int x0, int y0, int x1, int y1)
+{
+    if (s->dx0 >= s->dx1) {
+        s->dx0 = x0, s->dy0 = y0, s->dx1 = x1, s->dy1 = y1;
+        return;
+    }
+    if (x0 < s->dx0) s->dx0 = x0;
+    if (y0 < s->dy0) s->dy0 = y0;
+    if (x1 > s->dx1) s->dx1 = x1;
+    if (y1 > s->dy1) s->dy1 = y1;
+}
+
+/* The part of (x, y, w, h) on the buffer, false if none. */
+static bool clip(lua_Integer x, lua_Integer y, lua_Integer w, lua_Integer h, int *x0, int *y0, int *x1, int *y1)
+{
+    lua_Integer a = x < 0 ? 0 : x, b = y < 0 ? 0 : y;
+    lua_Integer c = x + w > FB ? FB : x + w, d = y + h > FB ? FB : y + h;
+    if (w <= 0 || h <= 0 || a >= c || b >= d) return false;
+    *x0 = (int)a, *y0 = (int)b, *x1 = (int)c, *y1 = (int)d;
+    return true;
+}
+
+static int l_gfx_clear(lua_State *L)
+{
+    uint16_t v = rgb565(lua_isnoneornil(L, 1) ? 0 : color_at(L, 1));
+    badge_script_t *s = fb_of(L);
+    for (int i = 0; i < FB * FB; i++) s->fb[i] = v;
+    dirty(s, 0, 0, FB, FB);
+    return 0;
+}
+
+static int l_gfx_rect(lua_State *L)
+{
+    lua_Integer x = luaL_checkinteger(L, 1), y = luaL_checkinteger(L, 2);
+    lua_Integer w = luaL_checkinteger(L, 3), h = luaL_checkinteger(L, 4);
+    uint16_t v = rgb565(color_at(L, 5));
+    badge_script_t *s = fb_of(L);
+    int x0, y0, x1, y1;
+    if (!clip(x, y, w, h, &x0, &y0, &x1, &y1)) return 0;
+    for (int r = y0; r < y1; r++)
+        for (int q = x0; q < x1; q++) s->fb[r * FB + q] = v;
+    dirty(s, x0, y0, x1, y1);
+    return 0;
+}
+
+/* gfx.pixels(x, y, w, h, data): data is w * h RGB565 pixels, little endian (a sprite, a picture) */
+static int l_gfx_pixels(lua_State *L)
+{
+    lua_Integer x = luaL_checkinteger(L, 1), y = luaL_checkinteger(L, 2);
+    lua_Integer w = luaL_checkinteger(L, 3), h = luaL_checkinteger(L, 4);
+    size_t n;
+    const uint8_t *p = (const uint8_t *)luaL_checklstring(L, 5, &n);
+    luaL_argcheck(L, w > 0 && h > 0 && w <= FB && h <= FB && n == (size_t)(w * h * 2), 5,
+                  "w * h pixels, 2 bytes each (RGB565, little endian)");
+    badge_script_t *s = fb_of(L);
+    int x0, y0, x1, y1;
+    if (!clip(x, y, w, h, &x0, &y0, &x1, &y1)) return 0;
+    for (int r = y0; r < y1; r++) {
+        const uint8_t *row = p + ((size_t)(r - y) * (size_t)w + (size_t)(x0 - x)) * 2;
+        for (int q = x0; q < x1; q++, row += 2) s->fb[r * FB + q] = (uint16_t)(row[0] | row[1] << 8);
+    }
+    dirty(s, x0, y0, x1, y1);
+    return 0;
+}
+
+/* gfx.text(x, y, text, color [, size [, align]]) -> width. align "center" / "right": x is the
+   middle / the right end. */
+static int l_gfx_text(lua_State *L)
+{
+    lua_Integer x = luaL_checkinteger(L, 1), y = luaL_checkinteger(L, 2);
+    const char *t = luaL_checkstring(L, 3);
+    uint32_t rgb = color_at(L, 4);
+    int size = luaL_optinteger(L, 5, 16) >= 24 ? 32 : 16;
+    static const char *const ALIGN[] = {"left", "center", "right", NULL};
+    int align = luaL_checkoption(L, 6, "left", ALIGN);
+    badge_script_t *s = fb_of(L);
+    if (!s->h.text || !*t) {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
+    char buf[256];
+    snprintf(buf, sizeof buf, "%s", t);
+    utf8_clean(buf);
+    int w = s->h.text(NULL, 0, 0, buf, 0, size, s->h.user);
+    lua_Integer left = align == 1 ? x - w / 2 : align == 2 ? x - w : x;
+    if (left < FB && left + w > 0 && y < FB && y > -48) {
+        s->h.text(s->fb, (int)left, (int)y, buf, rgb, size, s->h.user);
+        int x0, y0, x1, y1;
+        if (clip(left, y, w, size == 32 ? 40 : 22, &x0, &y0, &x1, &y1)) dirty(s, x0, y0, x1, y1);
+    }
+    lua_pushinteger(L, w);
+    return 1;
+}
+
+static int l_gfx_present(lua_State *L)
+{
+    badge_script_t *s = fb_of(L);
+    s->held_draw = true;                            /* (the face comes back when the script goes) */
+    if (s->dx0 >= s->dx1) return 0;
+    if (s->h.present) s->h.present(s->fb, s->dx0, s->dy0, s->dx1, s->dy1, s->h.user);
+    s->dx0 = s->dx1 = 0;
+    if (s->touch.at != s->touch.seen) {             /* a touch shown: how long it took to here */
+        s->perf.touch_ms = now_ms(s) - s->touch.at;
+        s->touch.seen = s->touch.at;
+    }
+    return 0;
+}
+
+static int l_gfx_release(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    s->held_draw = false;
+    if (s->h.draw) s->h.draw(NULL, s->h.user);
+    return 0;
+}
+
+static int l_touch(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    lua_pushboolean(L, s->touch.down);
+    lua_pushinteger(L, s->touch.x);
+    lua_pushinteger(L, s->touch.y);
+    return 3;
+}
+
+static int l_perf(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    lua_createtable(L, 0, 8);
+    lua_pushnumber(L, s->perf.fps);
+    lua_setfield(L, -2, "fps");
+    lua_pushnumber(L, s->perf.lua_ms);
+    lua_setfield(L, -2, "lua_ms");
+    lua_pushnumber(L, s->perf.max_lua_ms);
+    lua_setfield(L, -2, "max_lua_ms");
+    lua_pushinteger(L, s->perf.frames);
+    lua_setfield(L, -2, "frames");
+    lua_pushinteger(L, s->perf.over);
+    lua_setfield(L, -2, "over");
+    lua_pushinteger(L, s->perf.touch_ms);
+    lua_setfield(L, -2, "touch_ms");
+    lua_pushnumber(L, s->perf.screen_us / 1000.0);
+    lua_setfield(L, -2, "screen_ms");
+    lua_pushinteger(L, (lua_Integer)(s->used / 1024));
+    lua_setfield(L, -2, "memory_kb");
+    return 1;
+}
+
 static int l_hooks(lua_State *L)               /* the prelude hands over its internals, once */
 {
     badge_script_t *s = self(L);
@@ -894,10 +1083,17 @@ static int open_sandbox(lua_State *L)
         {"on", l_on},       {"face", l_face}, {"light", l_light}, {"send", l_send},   {"show", l_show},
         {"draw", l_draw},   {"tone", l_tone}, {"melody", l_melody}, {"battery", l_battery}, {"_call", l_call},
         {"brightness", l_brightness}, {"mic_level", l_mic_level}, {"_hooks", l_hooks}, {"use", l_use},
+        {"touch", l_touch}, {"perf", l_perf},
         {NULL, NULL},
     };
     lua_pushglobaltable(L);
     luaL_setfuncs(L, api, 0);
+    static const luaL_Reg gfx[] = {
+        {"clear", l_gfx_clear}, {"rect", l_gfx_rect}, {"pixels", l_gfx_pixels}, {"text", l_gfx_text},
+        {"present", l_gfx_present}, {"release", l_gfx_release}, {NULL, NULL},
+    };
+    luaL_newlib(L, gfx);
+    lua_setfield(L, -2, "gfx");
     lua_pushcfunction(L, l_pcall);
     lua_setfield(L, -2, "pcall");
     lua_pushcfunction(L, l_xpcall);
@@ -925,6 +1121,7 @@ badge_script_t *badge_script_new(const badge_script_host_t *host)
     s->h = *host;
     if (!s->h.mem_limit) s->h.mem_limit = 256 * 1024;
     if (!s->h.step_limit) s->h.step_limit = 2000000;
+    s->limit = s->h.step_limit;
     return s;
 }
 
@@ -936,6 +1133,12 @@ static void unload(badge_script_t *s)
     }
     memset(s->timers, 0, sizeof s->timers);
     memset(s->calls, 0, sizeof s->calls);          /* their functions went with the state */
+    memset(&s->perf, 0, sizeof s->perf);
+    if (s->fb) {                                   /* a new script starts with a black buffer */
+        memset(s->fb, 0, FB * FB * 2);
+        s->dx0 = s->dy0 = 0;
+        s->dx1 = s->dy1 = FB;
+    }
     if (s->held_face && s->h.face) s->h.face(NULL, s->h.user);
     if (s->held_light && s->h.light) s->h.light(BADGE_SCRIPT_NO_STYLE, 0, s->h.user);
     if (s->held_show && s->h.show) s->h.show(NULL, 0, 0, s->h.user);
@@ -967,6 +1170,7 @@ const char *badge_script_load(badge_script_t *s, const char *name, const char *c
     }
     snprintf(s->name, sizeof s->name, "%s", name && *name ? name : "main");
     lua_sethook(s->L, hook, LUA_MASKCOUNT, HOOK_EVERY);
+    lua_gc(s->L, LUA_GCGEN, 0, 0);                  /* short pauses: frames should not stutter */
     s->send_tokens = SEND_BURST;
     s->send_tokens_ms = now_ms(s);
     lua_pushcfunction(s->L, open_sandbox);
@@ -1129,6 +1333,69 @@ void badge_script_tick(badge_script_t *s)
     }
 }
 
+void badge_script_touch(badge_script_t *s, bool down, int x, int y, uint32_t at_ms)
+{
+    if (s->h.lock) s->h.lock(s->h.user);
+    if (down != s->touch.down || x != s->touch.x || y != s->touch.y) {
+        s->touch.down = down;
+        s->touch.x = x;
+        s->touch.y = y;
+        s->touch.at = at_ms;
+    }
+    if (s->h.unlock) s->h.unlock(s->h.user);
+}
+
+static uint32_t now_us(badge_script_t *s) { return s->h.now_us ? s->h.now_us(s->h.user) : now_ms(s) * 1000u; }
+
+/* The handler for `name` pushed, or false (nothing pushed). In a protected call: getfield allocates. */
+static int push_handler_p(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, s->handlers);
+    lua_getfield(L, -1, "frame");
+    return 1;
+}
+
+bool badge_script_wants_frames(badge_script_t *s)
+{
+    if (!s->L) return false;
+    lua_pushcfunction(s->L, push_handler_p);
+    bool yes = lua_pcall(s->L, 0, 1, 0) == LUA_OK && lua_isfunction(s->L, -1);
+    lua_pop(s->L, 1);
+    return yes;
+}
+
+void badge_script_frame(badge_script_t *s)
+{
+    if (!s->L) return;
+    lua_pushcfunction(s->L, push_handler_p);
+    if (lua_pcall(s->L, 0, 1, 0) != LUA_OK || !lua_isfunction(s->L, -1)) {
+        lua_pop(s->L, 1);
+        return;
+    }
+    uint32_t now = now_ms(s), t0 = now_us(s);
+    uint32_t dt = s->perf.frames ? now - s->perf.last_frame_ms : 0;
+    s->perf.last_frame_ms = now;
+    lua_pushinteger(s->L, dt);
+    lua_pushinteger(s->L, s->perf.frames + 1);
+    s->limit = s->h.frame_step_limit ? s->h.frame_step_limit : s->h.step_limit;
+    bool ok = call(s, 2, "frame");
+    float ms = (float)(now_us(s) - t0) / 1000.0f;
+    s->perf.frames++;
+    if (!ok) s->perf.over++;
+    s->perf.lua_ms = s->perf.frames == 1 ? ms : s->perf.lua_ms * 0.9f + ms * 0.1f;
+    if (ms > s->perf.max_lua_ms) s->perf.max_lua_ms = ms;
+    if (!s->perf.fps_since) s->perf.fps_since = now;
+    s->perf.fps_frames++;
+    if (now - s->perf.fps_since >= 1000) {
+        s->perf.fps = (float)s->perf.fps_frames * 1000.0f / (float)(now - s->perf.fps_since);
+        s->perf.fps_since = now;
+        s->perf.fps_frames = 0;
+    }
+}
+
+void badge_script_shown(badge_script_t *s, uint32_t present_to_screen_us) { s->perf.screen_us = present_to_screen_us; }
+
 bool badge_script_running(const badge_script_t *s) { return s->L != NULL; }
 const char *badge_script_name(const badge_script_t *s) { return s->name; }
 size_t badge_script_memory(const badge_script_t *s) { return s->L ? s->used : 0; }
@@ -1139,6 +1406,10 @@ void badge_script_free(badge_script_t *s)
     unload(s);
     event_t e;
     while (pop_event(s, &e)) ev_free(s, e.args);
+    if (s->fb) {
+        if (s->h.realloc) s->h.realloc(s->fb, 0);
+        else free(s->fb);
+    }
     free(s);
 }
 

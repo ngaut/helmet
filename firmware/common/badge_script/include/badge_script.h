@@ -58,6 +58,13 @@
  *                               at most 16 KB of JSON; what JSON cannot hold, or nested deeper than
  *                               8, becomes null). At most 20 at once, then 10 a second: false when
  *                               over that, or when the link's queue is full
+ *   gfx: a 240 x 240 frame buffer the script draws into and shows (realtime; colours as names,
+ *   "#rrggbb" or 0xrrggbb):
+ *     gfx.clear(color), gfx.rect(x, y, w, h, color), gfx.pixels(x, y, w, h, rgb565_le_string),
+ *     gfx.text(x, y, text, color [, size [, align]]) -> width, gfx.present() (shows what changed),
+ *     gfx.release() (the face again)
+ *   on("frame", function(dt_ms, n)) every display frame; touch() -> down, x, y (canvas pixels);
+ *   perf() -> {fps, lua_ms, max_lua_ms, frames, over, touch_ms, screen_ms, memory_kb}
  *   use(name) -> value            a library kept on the badge (Jarvis sends them): runs it once,
  *                               with the program's globals, and returns what it returns (true if
  *                               nothing); later calls return the same value. name: a-z, 0-9, _
@@ -115,9 +122,17 @@ typedef struct {
     /* A script error (load or runtime), already logged: e.g. to tell Jarvis. */
     void (*error)(const char *message, void *user);
     void *(*realloc)(void *p, size_t size);   /* NULL = realloc / free; size 0 frees */
+    /* The frame buffer (gfx): present copies the rectangle [x0, x1) x [y0, y1) of fb (240 x 240,
+       RGB565) to the screen; the screen then shows it instead of the face until draw(NULL). text
+       draws UTF-8 text into fb (240 wide, RGB565) with its top-left at x, y, size 16 or 32, and
+       returns its width (fb NULL: only measures); NULL where the platform has no fonts. */
+    void (*present)(const uint16_t *fb, int x0, int y0, int x1, int y1, void *user);
+    int (*text)(uint16_t *fb, int x, int y, const char *text, uint32_t rgb, int size, void *user);
+    uint32_t (*now_us)(void *user);        /* for perf(); NULL = now_ms * 1000 */
     void *user;
     size_t mem_limit;                      /* 0 = 256 KB */
     uint32_t step_limit;                   /* 0 = 2,000,000 VM instructions per call */
+    uint32_t frame_step_limit;             /* per frame (on "frame"); 0 = step_limit */
 } badge_script_host_t;
 
 typedef struct badge_script badge_script_t;
@@ -139,6 +154,15 @@ void badge_script_reply(badge_script_t *s, int id, bool ok, const char *data_jso
 
 /* Run queued events and due timers. Call every ~10-50 ms from the owning task. */
 void badge_script_tick(badge_script_t *s);
+
+/* The screen's frame: the latest touch (down, and x, y on the 240 x 240 canvas; at_ms when it
+   last changed) and then the script's on("frame", dt_ms) handler, which draws with gfx and calls
+   gfx.present(). From the owning task, once per display frame. */
+void badge_script_touch(badge_script_t *s, bool down, int x, int y, uint32_t at_ms);
+void badge_script_frame(badge_script_t *s);
+bool badge_script_wants_frames(badge_script_t *s);   /* it has an on("frame") handler */
+/* How long the last presented frame took from there to the screen (the host measures it). */
+void badge_script_shown(badge_script_t *s, uint32_t present_to_screen_us);
 
 bool badge_script_running(const badge_script_t *s);
 const char *badge_script_name(const badge_script_t *s);

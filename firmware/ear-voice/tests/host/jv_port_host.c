@@ -10,6 +10,47 @@
 #include "jv_port.h"
 
 struct jv_mutex { pthread_mutex_t m; };
+struct jv_event { pthread_mutex_t m; pthread_cond_t c; bool set; };
+
+jv_event_t *jv_event_new(void)
+{
+    jv_event_t *e = calloc(1, sizeof *e);
+    if (e) {
+        pthread_mutex_init(&e->m, NULL);
+        pthread_cond_init(&e->c, NULL);
+    }
+    return e;
+}
+void jv_event_set(jv_event_t *e)
+{
+    pthread_mutex_lock(&e->m);
+    e->set = true;
+    pthread_cond_signal(&e->c);
+    pthread_mutex_unlock(&e->m);
+}
+void jv_event_wait(jv_event_t *e, uint32_t ms)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    t.tv_sec += ms / 1000;
+    t.tv_nsec += (long)(ms % 1000) * 1000000L;
+    if (t.tv_nsec >= 1000000000L) {
+        t.tv_sec++;
+        t.tv_nsec -= 1000000000L;
+    }
+    pthread_mutex_lock(&e->m);
+    while (!e->set && pthread_cond_timedwait(&e->c, &e->m, &t) == 0) {
+    }
+    e->set = false;
+    pthread_mutex_unlock(&e->m);
+}
+
+uint32_t jv_now_us(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)((uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u);
+}
 
 uint32_t jv_now_ms(void)
 {

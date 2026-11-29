@@ -15,7 +15,11 @@
    or the network task's 16 / 8 KB. The stack is in PSRAM, so that task never touches flash: the
    network task loads and saves the kept script and hands the code over. */
 #define TASK_STACK (96 * 1024)
-#define TICK_MS 20
+#define TICK_MS 20                      /* timers and events without frames; frames wake the task at once */
+#define FRAME_STEPS 60000               /* VM instructions a frame may take (a few ms on the S3) */
+#ifndef SCRIPT_SCREEN_SWAP
+#define SCRIPT_SCREEN_SWAP 1            /* LV_COLOR_16_SWAP, as on the badge and in the web simulator */
+#endif
 #define LOAD_WAIT_MS 5000
 
 static badge_script_t *s_bs;
@@ -38,6 +42,15 @@ static int s_pic_w, s_pic_h;
 static uint32_t s_draw_seq;
 static volatile int s_style = BADGE_SCRIPT_NO_STYLE, s_glow;
 
+/* The frame loop: the screen asks for a frame (script_frame), the script task runs it at once. */
+static jv_event_t *s_wake;
+static volatile bool s_frame_due, s_wants_frames;
+/* The screen the script draws with gfx: 240 x 240 in the display's pixel order, the screen's
+   canvas buffer too (s_qmu for what changed). */
+static uint16_t *s_screen;
+static struct { int x0, y0, x1, y1; bool any; uint32_t at_us; } s_changed;
+static int (*s_text)(uint16_t *fb, int x, int y, const char *text, uint32_t rgb, int size);
+
 /* A load handed to the script task. code: heap, freed by the task; done/err set by it. */
 static struct {
     char name[32];
@@ -51,6 +64,34 @@ static const char *const STICKY[] = {"link", "phase", "visor"};
 static char *s_sticky[3];
 
 static uint32_t h_now(void *u) { return jv_now_ms(); }
+static uint32_t h_now_us(void *u) { return jv_now_us(); }
+
+static void h_present(const uint16_t *fb, int x0, int y0, int x1, int y1, void *u)
+{
+    if (!s_screen) return;
+    jv_lock(s_qmu);
+    for (int r = y0; r < y1; r++) {
+        const uint16_t *src = fb + r * 240 + x0;
+        uint16_t *dst = s_screen + r * 240 + x0;
+        for (int q = x0; q < x1; q++, src++, dst++) *dst = SCRIPT_SCREEN_SWAP ? (uint16_t)(*src >> 8 | *src << 8) : *src;
+    }
+    if (!s_changed.any) {
+        s_changed.x0 = x0, s_changed.y0 = y0, s_changed.x1 = x1, s_changed.y1 = y1;
+        s_changed.any = true;
+        s_changed.at_us = jv_now_us();
+    } else {
+        if (x0 < s_changed.x0) s_changed.x0 = x0;
+        if (y0 < s_changed.y0) s_changed.y0 = y0;
+        if (x1 > s_changed.x1) s_changed.x1 = x1;
+        if (y1 > s_changed.y1) s_changed.y1 = y1;
+    }
+    jv_unlock(s_qmu);
+}
+
+static int h_text(uint16_t *fb, int x, int y, const char *text, uint32_t rgb, int size, void *u)
+{
+    return s_text ? s_text(fb, x, y, text, rgb, size) : 0;
+}
 static void h_log(const char *line, void *u) { jv_log("%s", line); }
 static void h_lock(void *u) { jv_lock(s_qmu); }
 static void h_unlock(void *u) { jv_unlock(s_qmu); }
@@ -323,6 +364,11 @@ static void tick_here(void)
         s_req.done = true;
     }
     badge_script_tick(s_bs);
+    if (s_frame_due) {                     /* events first: what they change shows in this frame */
+        s_frame_due = false;
+        badge_script_frame(s_bs);
+    }
+    s_wants_frames = badge_script_wants_frames(s_bs);
 }
 
 static void script_task(void *arg)
@@ -331,7 +377,7 @@ static void script_task(void *arg)
         jv_lock(s_mu);
         tick_here();
         jv_unlock(s_mu);
-        jv_sleep_ms(TICK_MS);
+        jv_event_wait(s_wake, TICK_MS);    /* a frame (script_frame) or a load wakes it at once */
     }
 }
 
@@ -357,6 +403,7 @@ static const char *load(const char *name, const char *code)
     s_req.pending = s_req.code != NULL;
     jv_unlock(s_mu);
     if (!s_req.pending) return "no memory for the script";
+    if (s_wake) jv_event_set(s_wake);
     for (uint32_t waited = 0; waited < LOAD_WAIT_MS; waited += 5) {
         jv_sleep_ms(5);
         jv_lock(s_mu);
@@ -378,9 +425,13 @@ void script_init(jv_client_t *client)
                              .light = h_light, .send = h_send, .error = h_error, .realloc = jv_realloc_slow,
                              .show = h_show, .draw = h_draw, .sound = h_sound, .battery = h_battery, .call = h_call,
                              .brightness = h_brightness, .mic_level = h_mic_level, .lib = h_lib,
-                             .mem_limit = 256 * 1024, .step_limit = 200000};
+                             .present = h_present, .text = h_text, .now_us = h_now_us,
+                             .mem_limit = 256 * 1024, .step_limit = 200000, .frame_step_limit = FRAME_STEPS};
     s_bs = badge_script_new(&h);
     if (!s_bs) return;
+    s_screen = jv_alloc_big(240 * 240 * 2);
+    if (s_screen) memset(s_screen, 0, 240 * 240 * 2);
+    s_wake = jv_event_new();
     s_threaded = jv_thread_start("script", script_task, NULL, TASK_STACK);
 
     /* The libraries first: the kept script may use them. */
@@ -559,6 +610,49 @@ void script_tick(void)
     tick_here();
     jv_unlock(s_mu);
 }
+
+void script_frame(void)
+{
+    if (!s_bs) return;
+    s_frame_due = true;
+    if (s_threaded) {
+        if (s_wake) jv_event_set(s_wake);
+        return;
+    }
+    jv_lock(s_mu);
+    tick_here();
+    jv_unlock(s_mu);
+}
+
+bool script_wants_frames(void) { return s_wants_frames; }
+
+void script_touch_state(bool down, int x, int y)
+{
+    if (s_bs) badge_script_touch(s_bs, down, x, y, jv_now_ms());
+}
+
+uint16_t *script_screen_buffer(void) { return s_screen; }
+
+bool script_screen_changed(int r[4], uint32_t *at_us)
+{
+    if (!s_qmu) return false;
+    jv_lock(s_qmu);
+    bool any = s_changed.any;
+    if (any) {
+        r[0] = s_changed.x0, r[1] = s_changed.y0, r[2] = s_changed.x1, r[3] = s_changed.y1;
+        *at_us = s_changed.at_us;
+        s_changed.any = false;
+    }
+    jv_unlock(s_qmu);
+    return any;
+}
+
+void script_screen_shown(uint32_t present_to_screen_us)
+{
+    if (s_bs) badge_script_shown(s_bs, present_to_screen_us);
+}
+
+void script_set_text(int (*fn)(uint16_t *fb, int x, int y, const char *text, uint32_t rgb, int size)) { s_text = fn; }
 
 bool script_face(char mood[16])
 {

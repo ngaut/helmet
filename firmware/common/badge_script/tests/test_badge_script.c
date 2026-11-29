@@ -45,6 +45,29 @@ static bool ca(int id, const char *op, const char *a, void *u)
     last_call_id = id;
     return true;
 }
+/* gfx: what was presented, and a text drawer that marks its box */
+static int presented[4] = {-1, -1, -1, -1}, presents, text_x;
+static uint16_t shown_px[240 * 240];
+static void pr(const uint16_t *fb, int x0, int y0, int x1, int y1, void *u)
+{
+    (void)u;
+    presented[0] = x0, presented[1] = y0, presented[2] = x1, presented[3] = y1;
+    presents++;
+    memcpy(shown_px, fb, sizeof shown_px);
+}
+static int tx(uint16_t *fb, int x, int y, const char *t, uint32_t rgb, int size, void *u)
+{
+    (void)u, (void)rgb;
+    int w = (int)strlen(t) * (size == 32 ? 16 : 8);
+    if (fb) {
+        text_x = x;
+        if (x >= 0 && x < 240 && y >= 0 && y < 240) fb[y * 240 + x] = 0xffff;
+    }
+    return w;
+}
+static uint32_t us_extra, us_step;            /* us_step: each read moves the clock on (time spent) */
+static uint32_t nus(void *u) { (void)u; us_extra += us_step; return clock_ms * 1000u + us_extra; }
+
 /* Libraries for use(): name -> source */
 static int lib_loads;
 static char *lb(const char *name, size_t *len, void *u)
@@ -83,7 +106,8 @@ int main(void)
 {
     badge_script_host_t h = {.now_ms = now, .log = lg, .face = fc, .light = lt, .send = sd, .error = er,
                              .show = sh, .draw = dr, .sound = so, .battery = bt, .call = ca,
-                             .brightness = br, .mic_level = ml, .lib = lb,
+                             .brightness = br, .mic_level = ml, .lib = lb, .present = pr, .text = tx, .now_us = nus,
+                             .frame_step_limit = 50000,
                              .mem_limit = 256 * 1024, .step_limit = 2000000};
     badge_script_t *s = badge_script_new(&h);
 
@@ -406,6 +430,74 @@ int main(void)
     reset();
     e = badge_script_load(s, "fresh", "print(counter, use('greet') ~= nil, counter)");
     CHECK(!e && strstr(logbuf, "nil\ttrue\t1"), "a new program starts with no library loaded: %s", logbuf);
+
+    /* gfx: a frame buffer the script draws into and presents */
+    reset();
+    presents = 0;
+    e = badge_script_load(s, "gfx", "gfx.clear('black') gfx.present() "
+                                    "gfx.rect(10, 20, 5, 4, 0xff0000) gfx.present() "
+                                    "gfx.rect(-5, -5, 10, 10, 'white') gfx.rect(300, 0, 5, 5, 'red') gfx.present() "
+                                    "gfx.present()");
+    CHECK(!e && presents == 3 && presented[0] == 0 && presented[1] == 0 && presented[2] == 5 && presented[3] == 5,
+          "present shows only what changed, clipped; nothing to show is nothing: %s %d [%d %d %d %d]", e ? e : "",
+          presents, presented[0], presented[1], presented[2], presented[3]);
+    CHECK(shown_px[20 * 240 + 10] == 0xf800 && shown_px[23 * 240 + 14] == 0xf800 && shown_px[24 * 240 + 14] == 0 &&
+          shown_px[0] == 0xffff, "pixels: red is 0xf800 in RGB565: %04x %04x", shown_px[20 * 240 + 10], shown_px[0]);
+    e = badge_script_load(s, "px", "gfx.pixels(238, 0, 4, 1, string.char(0x1f, 0, 0xe0, 7, 0, 0xf8, 0xff, 0xff)) gfx.present()");
+    CHECK(!e && shown_px[238] == 0x001f && shown_px[239] == 0x07e0 && presented[2] == 240,
+          "gfx.pixels: little endian, clipped at the edge: %s %04x %04x", e ? e : "", shown_px[238], shown_px[239]);
+    e = badge_script_load(s, "pxbad", "gfx.pixels(0, 0, 4, 1, 'xx')");
+    CHECK(e && strstr(e, "w * h pixels"), "gfx.pixels checks the size: %s", e ? e : "");
+    e = badge_script_load(s, "txt", "print(gfx.text(120, 10, 'abcd', 'cyan', 16, 'center'))");
+    CHECK(!e && text_x == 104 && strstr(logbuf, "\t32") == NULL && strstr(logbuf, "[txt] 32"), "gfx.text centred on x (width 32): %d %s", text_x, logbuf);
+    e = badge_script_load(s, "badcol", "gfx.rect(0, 0, 1, 1, 'nocolour')");
+    CHECK(e && strstr(e, "a colour"), "a bad colour: %s", e ? e : "");
+
+    /* frames: on("frame") every frame with dt; the latest touch; a frame's own instruction budget */
+    reset();
+    clock_ms = 100000;
+    e = badge_script_load(s, "frames",
+        "on('frame', function(dt, n) local d, x, y = touch() "
+        "  if d then gfx.rect(x, y, 2, 2, 'green') gfx.present() end print('f', n, dt, d) end)");
+    CHECK(!e && badge_script_wants_frames(s), "a script with on('frame') wants frames");
+    badge_script_frame(s);
+    clock_ms += 16;
+    badge_script_touch(s, true, 50, 60, clock_ms);
+    clock_ms += 5;
+    badge_script_frame(s);
+    CHECK(strstr(logbuf, "f\t1\t0\tfalse") && strstr(logbuf, "f\t2\t21\ttrue") && shown_px[60 * 240 + 50] != 0 && shown_px[59 * 240 + 50] == 0,
+          "frames: n and dt; the touch read in the next frame and drawn: %s", logbuf);
+    e = badge_script_load(s, "perfq", "print(perf().frames)");
+    reset();
+    e = badge_script_load(s, "spin", "local k = 0 on('frame', function() k = k + 1 if k == 2 then while true do end end "
+                                     "gfx.rect(0, 0, 1, 1, 'red') gfx.present() end) "
+                                     "on('message', function() local p = perf() send('perf', p) end)");
+    clock_ms += 16;
+    badge_script_touch(s, true, 1, 1, clock_ms);
+    clock_ms += 7;
+    for (int i = 0; i < 3; i++) {
+        us_step = i == 0 ? 2500 : 0;
+        badge_script_frame(s);
+        us_step = 0;
+        clock_ms += 16;
+    }
+    badge_script_shown(s, 12000);
+    badge_script_event(s, "message", "[1]");
+    run(s, 1);
+    CHECK(strstr(errors, "frame: ") && strstr(errors, "too long") && strstr(sent, "\"frames\":3") && strstr(sent, "\"over\":1") &&
+          strstr(sent, "\"touch_ms\":7") && strstr(sent, "\"screen_ms\":12") && strstr(sent, "\"max_lua_ms\":2.5"),
+          "a frame over its budget fails alone (the next runs); perf: frames, over, touch to present, present to screen, "
+          "Lua time: %s | %s", errors, sent);
+    CHECK(!badge_script_load(s, "none", "x = 1") && !badge_script_wants_frames(s), "no on('frame'): no frames wanted");
+
+    /* release, and a new script gives the screen back */
+    reset();
+    e = badge_script_load(s, "rel", "gfx.rect(0, 0, 1, 1, 'red') gfx.present() gfx.release()");
+    CHECK(!e && strstr(drawn, "(none)"), "gfx.release gives the screen back: %s", drawn);
+    e = badge_script_load(s, "rel2", "gfx.rect(0, 0, 1, 1, 'red') gfx.present()");
+    drawn[0] = 0;
+    badge_script_load(s, NULL, "");
+    CHECK(strstr(drawn, "(none)"), "the screen is given back when the script goes: %s", drawn);
 
     badge_script_free(s);
     printf("badge_script: %d/%d checks passed\n", checks - fails, checks);

@@ -463,6 +463,18 @@ The program runs in a sandbox (Lua 5.4). These are the only things it can use:
                                a-z, 0-9, _; description: what it does and when to use it.
                                command(name) removes it; 8 at most
   send(name, data)             tell Jarvis something (shows in its log); 16 KB of JSON at most
+  Realtime (games, things that follow the finger): a 240 x 240 frame buffer, x and y 0..239,
+  colours as names, "#rrggbb" or 0xrrggbb:
+    on("frame", fn(dt_ms, n))  every display frame (up to 60 a second); keep it quick (a frame may
+                               run 60000 instructions; then it fails alone and the next one runs)
+    touch() -> down, x, y      the finger now (while the program holds the screen, a press inside
+                               it is the program's; the ring around it still talks to Jarvis)
+    gfx.clear(color), gfx.rect(x, y, w, h, color), gfx.text(x, y, text, color [, size [, align]])
+                               -> width (size 16, or 32 for English and digits; align "center" /
+                               "right": x is the middle / the end), gfx.pixels(x, y, w, h, rgb565)
+    gfx.present()              show what changed (once a frame, after drawing); the program then
+                               holds the screen until gfx.release()
+    perf()                     {fps, lua_ms, max_lua_ms, frames, over, touch_ms, screen_ms, memory_kb}
   use(name)                    a library kept on the badge (loaded once); prefer them, they keep
                                programs short:
     local ui = use 'ui'        shape lists for draw(): ui.countdown{title=, left=ms, total=ms, color=},
@@ -515,6 +527,19 @@ end)
 command("focus_left", "How long the focus timer still runs", function()
   if not ends then return "no timer runs" end
   return string.format("%d minutes left", (ends - now()) // 60000)
+end)
+```
+
+Example, "a dot that follows my finger":
+```lua
+-- a dot follows the finger
+local x, y = 120, 120
+on("frame", function()
+  local down, tx, ty = touch()
+  if down then x, y = tx, ty end
+  gfx.clear("black")
+  gfx.rect(x - 8, y - 8, 16, 16, "cyan")
+  gfx.present()
 end)
 ```
 

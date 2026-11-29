@@ -78,6 +78,10 @@ The whole list is in `firmware/common/badge_script/include/badge_script.h`:
 | `clock(fn)`, `remember(key, value)`, `recall(key, fn)` | the local time; values kept on the Mac |
 | `send(name, data)` | a `script_event` to Jarvis (shows in its log and `/api/scripts`); 16 KB of JSON, 20 at once then 10 a second; false when not sent |
 
+| `on("frame", fn(dt_ms, n))` | every display frame (up to 60 a second) while the program has it: realtime programs, games |
+| `touch()` | the finger now: down, x, y on the 240 x 240 canvas (a press inside it is the program's while it holds the screen; the ring around it still talks to Jarvis) |
+| `gfx.clear`, `gfx.rect`, `gfx.text`, `gfx.pixels`, `gfx.present`, `gfx.release` | a 240 x 240 frame buffer: draw, then `present()` shows what changed; text in the badge's fonts (16 px, or 32 for English and digits) |
+| `perf()` | frames, fps, Lua time per frame, frames over budget, touch to present, present to screen |
 | `use(name)` | a library kept on the badge (below), run once; returns what it returns |
 
 The requests through Jarvis are rate-limited per badge (`RATES` in `server/jarvis/scripts.py`).
@@ -87,6 +91,14 @@ Plus `string`, `table`, `math`, `utf8`, `coroutine` and the safe base functions.
 
 A new script gets the current `link`, `phase` and `visor` right after `start` (they are otherwise
 sent only when they change).
+
+Realtime: the screen asks for a frame every display frame (60 Hz while a program has
+`on("frame")`; the platform's fast loop is on then) and the script's task runs it at once: the
+latest touch (read fresh at the start of the frame), the program's handler, `gfx.present()`, and
+the screen redraws only the rectangle that changed. In the web simulator a press or a move reaches
+the screen in the next frame (`tests/test_sim_web.py` counts it); on the badge the frame is the
+same, the milliseconds are not measured yet. A frame has its own budget (60 000 instructions); the
+Lua state uses generational garbage collection, for short pauses.
 
 Limits on the badge: 32 KB of source, 256 KB of memory, 200 000 VM instructions per call (pattern
 matching counts too), 40 nested C calls (`pcall`, callbacks from `gsub` or `table.sort`,

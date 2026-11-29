@@ -46,4 +46,16 @@ end
 function core.on_release(f) table.insert(released, f) end
 core.draw = raw_draw                                 -- libraries draw through this
 
+-- gfx (the frame buffer) holds the screen the same way: from gfx.present() to gfx.release()
+local raw_present, raw_release = gfx.present, gfx.release
+function gfx.present()
+  core.app_screen = true
+  return raw_present()
+end
+function gfx.release()
+  core.app_screen = false
+  raw_release()
+  for _, f in ipairs(released) do f() end
+end
+
 return core

@@ -27,8 +27,26 @@
 #define NS "jarvis"
 
 struct jv_mutex { SemaphoreHandle_t s; };
+struct jv_event { SemaphoreHandle_t s; };
+
+jv_event_t *jv_event_new(void)
+{
+    jv_event_t *e = calloc(1, sizeof *e);
+    if (e && !(e->s = xSemaphoreCreateBinary())) {
+        free(e);
+        e = NULL;
+    }
+    return e;
+}
+void jv_event_set(jv_event_t *e) { xSemaphoreGive(e->s); }
+void jv_event_wait(jv_event_t *e, uint32_t ms)
+{
+    TickType_t t = pdMS_TO_TICKS(ms);
+    xSemaphoreTake(e->s, t ? t : 1);
+}
 
 uint32_t jv_now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+uint32_t jv_now_us(void) { return (uint32_t)esp_timer_get_time(); }
 
 void jv_sleep_ms(uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms) ? pdMS_TO_TICKS(ms) : 1); }
 

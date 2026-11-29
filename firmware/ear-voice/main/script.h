@@ -19,6 +19,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "jv_client.h"
 
@@ -57,6 +58,24 @@ bool script_drawing(uint32_t *seq, char **json, uint16_t **pic, int *w, int *h);
 
 /* A touch on the face for the script: "tap", "double_tap". */
 void script_touch(const char *kind);
+
+/* The frame loop (realtime programs). The screen, once per display frame:
+     script_frame()              runs the script's on("frame") now (on its task, woken at once;
+                                 inline where there is none) after its events and timers
+     script_touch_state(...)     the latest touch: down, x, y on the 240 x 240 canvas
+     script_wants_frames()       the script has on("frame"): poll touch and frame every display frame
+   The frame buffer (gfx): script_screen_buffer() is 240 x 240 in the display's pixel order (the
+   screen's canvas uses it as its buffer); script_screen_changed() gives the rectangle presented
+   since the last call (x0, y0, x1, y1; x1/y1 exclusive) and when; script_screen_shown() tells the
+   script how long from present to the screen (perf()). script_set_text: draws text into the
+   frame buffer (RGB565), returns its width (fb NULL: measures); from the script's task. */
+void script_frame(void);
+void script_touch_state(bool down, int x, int y);
+bool script_wants_frames(void);
+uint16_t *script_screen_buffer(void);
+bool script_screen_changed(int r[4], uint32_t *at_us);
+void script_screen_shown(uint32_t present_to_screen_us);
+void script_set_text(int (*fn)(uint16_t *fb, int x, int y, const char *text, uint32_t rgb, int size));
 
 /* An event for the script: args_json is a JSON array of its arguments. Any thread. */
 void script_event(const char *event, const char *args_json);

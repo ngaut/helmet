@@ -596,6 +596,48 @@ async def main():
         await asyncio.sleep(0.8)
         check("a card in common Chinese is taken (the badge's fonts have it)",
               zh.get("ok") is True, zh)
+        # realtime: a program draws where the finger is, every frame (on "frame", touch(), gfx);
+        # from the press to the green square on the page's screen, counted in display frames
+        rt = ("gfx.clear('black') gfx.present() "
+              "on('frame', function() local d, x, y = touch() "
+              "  if d then gfx.rect(x - 6, y - 6, 12, 12, 0x00ff00) gfx.present() end end) "
+              "on('message', function() send('perf', perf()) end)")
+        async with http.post(f"{api}/script", json={"helmet": "sim", "node": "left-badge", "code": rt}) as r:
+            rt_push = r.status
+        await asyncio.sleep(1.0)
+        lat = await page.evaluate("""async () => {
+          const c = document.getElementById('left'), g = c.getContext('2d');
+          const at = (x, y) => g.getImageData(Math.round(x * c.width / 360), Math.round(y * c.height / 360), 1, 1).data;
+          const green = (x, y) => { const p = at(x, y); return p[1] > 200 && p[0] < 80 && p[2] < 80; };
+          const out = {before: green(200, 190)};
+          let r0 = performance.now();                                // the page's own frame rate
+          for (let i = 0; i < 20; i++) await new Promise(r => requestAnimationFrame(r));
+          out.page_fps = 20000 / (performance.now() - r0);
+          let t0 = performance.now(), frames = 0;
+          window.__badges.left.pointer(200, 190, true);
+          while (!green(200, 190) && frames < 30) { await new Promise(r => requestAnimationFrame(r)); frames++; }
+          Object.assign(out, {press_frames: frames, press_ms: performance.now() - t0});
+          frames = 0; t0 = performance.now();
+          window.__badges.left.pointer(240, 260, true);              // the finger moves
+          while (!green(240, 260) && frames < 30) { await new Promise(r => requestAnimationFrame(r)); frames++; }
+          Object.assign(out, {move_frames: frames, move_ms: performance.now() - t0});
+          await new Promise(r => setTimeout(r, 500));                // held inside: the program's, not talking
+          out.talking = window.__sim.talking;
+          window.__badges.left.pointer(240, 260, false);
+          return out;
+        }""")
+        async with http.post(f"{api}/script-msg", json={"helmet": "sim", "node": "left-badge", "data": {}}) as r:
+            pass
+        await asyncio.sleep(0.5)
+        perf = next((e["data"] for e in ctx["script_events"] if e["name"] == "perf"), {})
+        print(f"   realtime: {json.dumps(lat)}\n   perf: {json.dumps(perf)}")
+        check("realtime in the page: a program draws where the finger is, every frame; press and move reach "
+              "the screen within 2 display frames; holding inside its square does not start talking",
+              rt_push == 200 and lat.get("before") is False and lat.get("press_frames", 99) <= 2
+              and lat.get("move_frames", 99) <= 2 and lat.get("talking") is False, lat)
+        check("perf(): frames run at the display's pace, under the frame budget",
+              perf.get("frames", 0) > 30 and perf.get("fps", 0) > 0.7 * lat.get("page_fps", 60)
+              and perf.get("over") == 0, (perf, lat.get("page_fps")))
         shutil.rmtree(tmp / "badge_scripts" / "lib")
         async with http.post(f"{api}/script", json={"helmet": "sim", "node": "left-badge", "code": demo}) as r:
             assert r.status == 200

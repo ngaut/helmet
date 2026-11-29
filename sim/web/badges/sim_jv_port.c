@@ -31,6 +31,8 @@ SIM_IMPORT(file_list) int js_file_list(char *buf, size_t size);  /* "a\nb\n" */
 
 uint32_t sim_jv_latest;       /* the latest time the firmware's code has read (see left_badge.c) */
 
+uint32_t jv_now_us(void) { return js_now_ms() * 1000u; }   /* (the page's clock: whole ms) */
+
 uint32_t jv_now_ms(void)
 {
     sim_jv_latest = js_now_ms();
@@ -46,6 +48,12 @@ void jv_log(const char *fmt, ...)
     sim_vlog(fmt, ap);
     va_end(ap);
 }
+
+struct jv_event { int unused; };     /* one thread: nothing waits (script.c runs from the screen's step) */
+static struct jv_event s_event;
+jv_event_t *jv_event_new(void) { return &s_event; }
+void jv_event_set(jv_event_t *e) { (void)e; }
+void jv_event_wait(jv_event_t *e, uint32_t ms) { (void)e; jv_sleep_ms(ms); }
 
 struct jv_mutex { int unused; };
 static struct jv_mutex s_mutex;

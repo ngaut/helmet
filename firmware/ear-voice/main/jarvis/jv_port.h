@@ -16,9 +16,17 @@ extern "C" {
 #endif
 
 uint32_t jv_now_ms(void);
+uint32_t jv_now_us(void);          /* microseconds, wrapping (for measuring) */
 void jv_sleep_ms(uint32_t ms);
 uint32_t jv_random(void);
 void jv_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+/* A wake-up for a waiting task: jv_event_set from any task (one pending at most), jv_event_wait
+   returns when it is set or after `ms`. */
+typedef struct jv_event jv_event_t;
+jv_event_t *jv_event_new(void);
+void jv_event_set(jv_event_t *e);
+void jv_event_wait(jv_event_t *e, uint32_t ms);
 
 typedef struct jv_mutex jv_mutex_t;
 jv_mutex_t *jv_mutex_new(void);
