@@ -421,7 +421,10 @@ export async function loadBadges(leftBytes, rightBytes, hooks, now) {
       return { face: left.str(lx.left_script_face()), light: l < 0 ? null : { style: l >> 8, glow: l & 255 } };
     },
     imuIdeal(on) { rx.right_imu_ideal(on ? 1 : 0); },
-    pose(yaw, pitch, roll, streaming) { rx.right_pose(yaw, pitch, roll, streaming ? 1 : 0); },
+    pose(yaw, pitch, roll, streaming) {
+      rx.right_pose(yaw, pitch, roll, streaming ? 1 : 0);
+      lx.left_pose(yaw, pitch, roll);                // the left badge has an IMU too (head.c)
+    },
     // The right badge's own reading (its fusion of the simulated IMU) and its gestures.
     fused() {
       const f = new Float32Array(rx.memory.buffer, rx.right_fused(), 5);

@@ -388,9 +388,39 @@ async def main():
               and await page.evaluate("__view.room.seed") == 0,
               (res["summary"], [r.get("reply", "")[:40] for r in res["results"]][:3]))
 
-        # head motion through the right badge's own IMU fusion and gesture detector
+        # head motion through the right badge's own IMU fusion and gesture detector, and the left
+        # badge's (head.c): its program and Jarvis get the nod, and a standing instruction runs
+        from jarvis import standing as _standing
+        from jarvis.tools import execute as _ex
+        from jarvis.helmet import Helmet as _H
+        imu_prog = ("on('gesture', function(g) send('gesture', g) end) "
+                    "on('message', function() local p, r, y, gx, gy, gz, ax, ay, az = imu() send('imu', {p = p, az = az}) end)")
+        async with http.post(f"http://127.0.0.1:{JV}/api/script",
+                             json={"helmet": "sim", "node": "left-badge", "code": imu_prog}) as r:
+            assert r.status == 200
+        await _ex(_H(ctx, node("left-badge")), "standing_add", json.dumps({"instruction": "Say: nodded.", "on": "nod"}))
+        seq = ctx["turn_seq"]
         await page.click("#nod")
         await page.wait_for_function("window.__sim.lastGesture === 'nod'", timeout=4000)
+        for _ in range(100):
+            if ctx["turn_seq"] > seq:
+                break
+            await asyncio.sleep(0.05)
+        nod_turn = ctx["turns"][0] if ctx["turn_seq"] > seq else {}
+        async with http.post(f"http://127.0.0.1:{JV}/api/script-msg",
+                             json={"helmet": "sim", "node": "left-badge", "data": {}}) as r:
+            pass
+        await asyncio.sleep(0.5)
+        evs = {e["name"]: e["data"] for e in list(ctx["script_events"])[:20][::-1]}
+        _standing.store(ctx).items.clear()
+        check("the left badge's own IMU: its detector sees the nod, its program gets it, Jarvis runs the "
+              "standing instruction on 'nod'; imu() reads the head (level: 1 g down)",
+              evs.get("gesture") == "nod" and "Say: nodded." in nod_turn.get("transcript", "")
+              and abs((evs.get("imu") or {}).get("az", 0) - 1) < 0.05,
+              (evs.get("gesture"), nod_turn.get("transcript"), evs.get("imu")))
+        async with http.post(f"http://127.0.0.1:{JV}/api/script",
+                             json={"helmet": "sim", "node": "left-badge", "code": demo}) as r:
+            assert r.status == 200
         await asyncio.sleep(1.2)                          # the detector's cool-down
         await page.click("#shake")
         await page.wait_for_function("window.__sim.lastGesture === 'shake'", timeout=4000)

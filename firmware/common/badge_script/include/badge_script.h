@@ -64,6 +64,9 @@
  *     gfx.text(x, y, text, color [, size [, align]]) -> width, gfx.present() (shows what changed),
  *     gfx.release() (the face again)
  *   on("frame", function(dt_ms, n)) every display frame; touch() -> down, x, y (canvas pixels);
+ *   imu() -> pitch, roll, yaw (deg: + nod down, + right ear down, + turn right; yaw drifts),
+ *   gx, gy, gz (deg/s, head frame: x right, y forward, z up), ax, ay, az (g), still; nil without
+ *   an IMU. on("gesture", function(name)): "nod", "shake";
  *   perf() -> {fps, lua_ms, max_lua_ms, frames, over, touch_ms, screen_ms, memory_kb}
  *   use(name) -> value            a library kept on the badge (Jarvis sends them): runs it once,
  *                               with the program's globals, and returns what it returns (true if
@@ -129,6 +132,8 @@ typedef struct {
     void (*present)(const uint16_t *fb, int x0, int y0, int x1, int y1, void *user);
     int (*text)(uint16_t *fb, int x, int y, const char *text, uint32_t rgb, int size, void *user);
     uint32_t (*now_us)(void *user);        /* for perf(); NULL = now_ms * 1000 */
+    /* The head now: pitch, roll, yaw (deg), gyro x y z (deg/s), accel x y z (g), still (0/1); false: no IMU */
+    bool (*imu)(float out[10], void *user);
     void *user;
     size_t mem_limit;                      /* 0 = 256 KB */
     uint32_t step_limit;                   /* 0 = 2,000,000 VM instructions per call */

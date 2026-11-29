@@ -39,6 +39,7 @@
 #include "build_version.h"    /* 自动生成：版本号 + SDGOODS 品牌信息 */
 #include "sugarat_audio.h"    /* helmet ear voice: streaming microphone + speaker */
 #include "lvgl.h"              /* lv_refr_now：创建首屏后立刻刷新一帧，避免背光点亮时的白屏闪烁 */
+#include "imu.h"
 
 static const char *TAG = "SDGOODS";
 
@@ -89,6 +90,8 @@ void app_main(void)
     sdgoods_lvgl_init();
     ESP_ERROR_CHECK(sdgoods_touch_init());
     ESP_ERROR_CHECK(sdgoods_hw_info_init());
+    /* Helmet: the IMU (shares the touch controller's I2C bus, after it), for programs and gestures */
+    if (imu_start() != ESP_OK) ESP_LOGW("main", "no IMU: programs get imu() = nil, no head gestures");
 
     /* ⚠️ 板载服务（Audio）刻意排在 LVGL/触摸之后 —— 内存原因，勿提前：
      *   本工程内部可分配 RAM 只有 ~156KiB（heap_init 日志），I2S 驱动缓冲会吃掉一部分。

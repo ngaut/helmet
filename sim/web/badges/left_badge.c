@@ -34,6 +34,10 @@
 #include "sugarat_audio.h"
 #include "visor.h"
 #include "voice.h"
+#include "head.h"
+#include "sim_imu.h"
+
+static sim_imu_t imu;
 
 #define W 360
 #define CHANNEL 6                               /* the home Wi-Fi channel the badge is on */
@@ -204,6 +208,9 @@ __attribute__((export_name("left_init"))) uint16_t *left_init(uint32_t now)
     lv_indev_drv_register(&id);
 
     helmet_light_init(&light, true, SELF, sim_random(), now);
+    sim_imu_init(&imu);
+    imu.from_ms = now;
+    head_init();
     ui_helloapp_start();                     /* Wi-Fi is up at once: it calls voice_start() */
     last_tick = last_radio = now;
     return fb;
@@ -219,7 +226,11 @@ __attribute__((export_name("left_step"))) int left_step(uint32_t now)
     while ((int32_t)(now - last_radio) >= 10) {
         last_radio += 10;
         radio_tick((int32_t)(sim_jv_latest - last_radio) > 0 ? sim_jv_latest : last_radio);
+        float gyro[3], accel[3];                          /* the IMU at the same 100 Hz (head.c) */
+        sim_imu_sample(&imu, last_radio, now, gyro, accel);
+        head_sample(gyro, accel, 0.01f, gyro[0] * gyro[0] + gyro[1] * gyro[1] + gyro[2] * gyro[2] < 9.0f, last_radio);
     }
+    sim_imu_step_done(&imu, now);
     sim_set_now(now);
     lv_tick_inc(now - last_tick);
     last_tick = now;
@@ -228,6 +239,12 @@ __attribute__((export_name("left_step"))) int left_step(uint32_t now)
     int changed = dirty;
     dirty = false;
     return changed;
+}
+
+/* The head pose (deg) for the left badge's IMU, as right_pose for the right one. */
+__attribute__((export_name("left_pose"))) void left_pose(float yaw, float pitch, float roll)
+{
+    sim_imu_pose(&imu, yaw, pitch, roll);
 }
 
 __attribute__((export_name("left_pointer"))) void left_pointer(int x, int y, int down)

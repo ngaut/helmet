@@ -36,7 +36,7 @@ build() {  # <name> <firmware> <stub dir> <glue.c> <out.wasm> <extra sources...>
   $CC -target wasm32-wasi -mexec-model=reactor -O2 ${STRIP--s} -w -Wl,-z,stack-size=1048576 \
     -DLV_CONF_KCONFIG_EXTERNAL_INCLUDE='"host_lv_conf_ext.h"' -DLV_CONF_SKIP \
     -I"$HERE/$stub" -I"$HERE" -I"$FW/$fwd/components/lvgl" -I"$FW/$fwd/main" -I"$FW/$fwd/main/apps" \
-    -I"$FW/$fwd/main/jarvis" -I"$FW/ear-voice/main/jarvis" -I"$HL/include" -I"$CJSON" $EXTRA_I \
+    -I"$FW/$fwd/main/jarvis" -I"$FW/ear-voice/main/jarvis" -I"$FW/common/motion" -I"$HL/include" -I"$CJSON" $EXTRA_I \
     $SRC "$FW/$fwd/components/sdgoods_board/fonts/si_yuan_black_icon_16.c" \
     "$FW/$fwd/main/apps/ui_helloapp.c" "$FW/$fwd/main/apps/ui_face.c" $LIGHT $ASSETS \
     "$HERE/sim_port.c" "$HERE/$glue" "$@" -o "$out"
@@ -86,13 +86,14 @@ asyncify() {  # <in.wasm> <out.wasm> <entry export>
 left() {
   STRIP= EXTRA_I="-I$BS/include -I$LUA -DLUAI_MAXCCALLS=40 -DLUA_BADGE -Dl_signalT=int -mcpu=generic+exception_handling" build left ear-voice stub_left left_badge.c "$WORK/left.wasm" "$FW/ear-voice/main/voice.c" "$WORK/jv_client.o" \
     "$VJ/jv_crypto.c" "$VJ/jv_visor.c" "$VJ/jv_visor_link.c" "$VJ/jv_visor_status.c" "$HERE/sim_jv_port.c" "$HERE/sim_ws.c" "$HERE/sim_net.c" \
-    "$HERE/sim_receiver.c" "$CJSON/cJSON.c" "$FW/ear-voice/components/sugarat_wifi_ui/sugarat_wifi_font_16.c" "$FW/ear-voice/main/script.c" "$BS/badge_script.c" "${LUA_O[@]}"
+    "$HERE/sim_receiver.c" "$CJSON/cJSON.c" "$FW/ear-voice/components/sugarat_wifi_ui/sugarat_wifi_font_16.c" "$FW/ear-voice/main/script.c" \
+    "$FW/ear-voice/main/head.c" "$HERE/sim_imu.c" "$FW/common/motion/motion_fusion.c" "$FW/common/motion/motion_gesture.c" "$BS/badge_script.c" "${LUA_O[@]}"
   [ -n "$KEEP_RAW" ] && cp "$WORK/left.wasm" "$KEEP_RAW"
   asyncify "$WORK/left.wasm" "$OUT/left.wasm" left_net_start
 }
 TC="$FW/common/turret_ctl"
 TN="$FW/turret/core"
-MO="$FW/ear-motion/main"
+MO="$FW/common/motion"
 turret() {  # firmware/turret/core + turret_ctl + the IMU fusion + the firmware's Jarvis client
   $CC -target wasm32-wasi -mexec-model=reactor -O2 -Wall -Wextra -Wno-unused-parameter -Wl,-z,stack-size=1048576 \
     -I"$HERE" -I"$HERE/stub_left" -I"$VJ" -I"$TN/include" -I"$TC/include" -I"$MO" -I"$CJSON" \
@@ -102,7 +103,7 @@ turret() {  # firmware/turret/core + turret_ctl + the IMU fusion + the firmware'
   asyncify "$WORK/turret.wasm" "$OUT/turret.wasm" tn_net_start
 }
 left & P1=$!
-build right ear-motion stub_right right_badge.c "$OUT/right.wasm" "$FW/ear-motion/main/motion_fusion.c" "$FW/ear-motion/main/motion_gesture.c" & P2=$!
+build right ear-motion stub_right right_badge.c "$OUT/right.wasm" "$FW/common/motion/motion_fusion.c" "$FW/common/motion/motion_gesture.c" & P2=$!
 turret & P3=$!
 wait $P1 && wait $P2 && wait $P3
 rm -f "$OUT/mainboard.wasm"

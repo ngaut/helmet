@@ -19,6 +19,7 @@
 #include "jv_port.h"
 #include "jv_visor_link.h"
 #include "script.h"
+#include "head.h"
 
 static jv_client_t *client;
 static volatile int online, talk_done;
@@ -93,6 +94,31 @@ static bool sim_sound(const char *notes)
 static int sim_battery(void) { return 64; }
 static void sim_brightness(int p) { printf("BRIGHTNESS %d\n", p); fflush(stdout); }
 static int sim_mic(void) { return 42; }
+
+/* The IMU at 100 Hz: the head at rest, level; JV_NOD_AT=<ms>: a quick nod then (pitch rate
+   +-150 deg/s, 130 ms each way), for head.c's detector. */
+static void *imu(void *arg)
+{
+    const char *nod = getenv("JV_NOD_AT");
+    uint32_t t0 = jv_now_ms(), at = nod ? (uint32_t)atoi(nod) : UINT32_MAX;
+    for (;;) {
+        uint32_t t = jv_now_ms() - t0;
+        float rate = t >= at && t < at + 130 ? 150.0f : t >= at + 130 && t < at + 260 ? -150.0f : 0.0f;
+        float gyro[3] = {rate, 0, 0}, accel[3] = {0, 0, 1};
+        head_sample(gyro, accel, 0.01f, rate == 0.0f, jv_now_ms());
+        usleep(10000);
+    }
+    return NULL;
+}
+
+static void on_gesture(const char *name)
+{
+    printf("GESTURE %s\n", name);
+    char a[24];
+    snprintf(a, sizeof a, "[\"%s\"]", name);
+    script_event("gesture", a);
+    jv_client_gesture(client, name);
+}
 
 /* The screen's task: runs the script and prints what it holds when that changes. */
 static void *screen(void *arg)
@@ -200,11 +226,14 @@ int main(int argc, char **argv)
     client = jv_client_new(&cfg);
     script_hooks_t hooks = {.sound = sim_sound, .battery = sim_battery, .brightness = sim_brightness, .mic_level = sim_mic};
     script_set_hooks(&hooks);
+    head_init();
+    head_on_gesture(on_gesture);
     script_init(client);
     jv_client_state(client, "battery", "64");
     pthread_t t;
     pthread_create(&t, NULL, mic, NULL);
     pthread_create(&t, NULL, screen, NULL);
+    pthread_create(&t, NULL, imu, NULL);
     fake_receiver_init();
     if (fake_receiver_present()) {
         jv_visor_link_init(&visor, client, "\"face\",\"battery\"", jv_random());

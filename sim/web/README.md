@@ -14,7 +14,7 @@ Open it with `19-web-simulator.command` after starting `3-jarvis-server.command`
 | Side lighting, leader on the left, follower with channel search on the right | WebAssembly | `firmware/common/helmet_light/` |
 | Right ear badge screen | WebAssembly | `firmware/ear-motion/main/apps/ui_helloapp.c`, `ui_face.c` |
 | Under the client: the WebSocket, the discovery answer, the clock, the key (in place of NVS) | JavaScript | `sim/web/badges/sim_ws.c`, `sim_net.c`, `sim_jv_port.c`, `badges.js` |
-| The crown turret's own computer (XIAO ESP32S3 Sense): a second Jarvis node (`turret`, `camera`) with the same jv_client.c, its stage IMU fused and turned back by the yaw servo, the visor interlock from the badge's broadcast | WebAssembly + Asyncify | `firmware/turret/core`, `firmware/common/turret_ctl`, `ear-motion/main/motion_fusion.c` (`badges/turret_wasm.c`) |
+| The crown turret's own computer (XIAO ESP32S3 Sense): a second Jarvis node (`turret`, `camera`) with the same jv_client.c, its stage IMU fused and turned back by the yaw servo, the visor interlock from the badge's broadcast | WebAssembly + Asyncify | `firmware/turret/core`, `firmware/common/turret_ctl`, `common/motion/motion_fusion.c` (`badges/turret_wasm.c`) |
 | Microphone up / voice down (pcm16, 16 kHz) | Web Audio | `audio.js` |
 | Crown turret: aim / home confirmed on arrival, servo speeds and steps, visor interlock, tracking with IMU feed-forward, breakaway, camera light | WebAssembly | `firmware/common/turret_ctl`, inside the turret node |
 | Turret camera: live view, pictures for Jarvis (`camera_snap`), the detector (~6 a second, 120 ms late) | three.js | `view3d.js`, `app.js` |

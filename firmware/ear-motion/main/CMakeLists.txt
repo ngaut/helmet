@@ -22,9 +22,7 @@ idf_component_register(
         "apps/ui_helloapp.c"
         "apps/ui_face.c"
 
-        # --- Helmet ear motion: IMU fusion, gestures, BLE motion service ---
-        "motion_fusion.c"
-        "motion_gesture.c"
+        # --- Helmet ear motion: BLE motion service (fusion and gestures: firmware/common/motion) ---
         "motion_packet.c"
         "motion_ble.c"
         "motion_service.c"
@@ -48,6 +46,7 @@ idf_component_register(
         nvs_flash
         bt
         sugarat_imu
+        motion
         esp_wifi
         esp_netif
         helmet_light

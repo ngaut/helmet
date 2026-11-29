@@ -81,6 +81,8 @@ The whole list is in `firmware/common/badge_script/include/badge_script.h`:
 | `on("frame", fn(dt_ms, n))` | every display frame (up to 60 a second) while the program has it: realtime programs, games |
 | `touch()` | the finger now: down, x, y on the 240 x 240 canvas (a press inside it is the program's while it holds the screen; the ring around it still talks to Jarvis) |
 | `gfx.clear`, `gfx.rect`, `gfx.text`, `gfx.pixels`, `gfx.present`, `gfx.release` | a 240 x 240 frame buffer: draw, then `present()` shows what changed; text in the badge's fonts (16 px, or 32 for English and digits) |
+| `imu()` | the head now: pitch, roll, yaw (degrees; yaw drifts slowly), rates (deg/s) and acceleration (g) in the head frame, still; nil without an IMU |
+| `on("gesture", fn(name))` | `"nod"`, `"shake"` from the badge's own detector (Jarvis gets them too: standing instructions on `nod` / `shake`) |
 | `perf()` | frames, fps, Lua time per frame, frames over budget, touch to present, present to screen |
 | `use(name)` | a library kept on the badge (below), run once; returns what it returns |
 
@@ -130,6 +132,10 @@ setup font's 1052 common Chinese characters, chained (`server/jarvis/data/badge_
 lists them). Large text (size 32) is ASCII only. Rarer characters are not drawn (boxes), and there
 is no plan to send fonts: `badge_show` refuses text it cannot draw, and the model says it with
 other words.
+
+The left badge reads its own IMU (the QMI8658, through `sugarat_imu` on the touch controller's I2C
+bus, 100 Hz) into the same fusion and nod / shake detector as the right badge
+(`firmware/common/motion`); in the web simulator both are fed from the page's head pose.
 
 Which badges run scripts: the left badge (ear-voice firmware) and the web simulator's left badge.
 The right badge (ear-motion) does not yet; it follows the left badge's side lighting, so `light()`

@@ -65,6 +65,14 @@ static int tx(uint16_t *fb, int x, int y, const char *t, uint32_t rgb, int size,
     }
     return w;
 }
+static bool imu_ok = true;
+static bool im(float v[10], void *u)
+{
+    (void)u;
+    static const float k[10] = {10.5f, -2, 30, 1, 2, 3, 0, 0.1f, 0.99f, 1};
+    for (int i = 0; i < 10; i++) v[i] = k[i];
+    return imu_ok;
+}
 static uint32_t us_extra, us_step;            /* us_step: each read moves the clock on (time spent) */
 static uint32_t nus(void *u) { (void)u; us_extra += us_step; return clock_ms * 1000u + us_extra; }
 
@@ -106,7 +114,7 @@ int main(void)
 {
     badge_script_host_t h = {.now_ms = now, .log = lg, .face = fc, .light = lt, .send = sd, .error = er,
                              .show = sh, .draw = dr, .sound = so, .battery = bt, .call = ca,
-                             .brightness = br, .mic_level = ml, .lib = lb, .present = pr, .text = tx, .now_us = nus,
+                             .brightness = br, .mic_level = ml, .lib = lb, .present = pr, .text = tx, .now_us = nus, .imu = im,
                              .frame_step_limit = 50000,
                              .mem_limit = 256 * 1024, .step_limit = 2000000};
     badge_script_t *s = badge_script_new(&h);
@@ -489,6 +497,18 @@ int main(void)
           "a frame over its budget fails alone (the next runs); perf: frames, over, touch to present, present to screen, "
           "Lua time: %s | %s", errors, sent);
     CHECK(!badge_script_load(s, "none", "x = 1") && !badge_script_wants_frames(s), "no on('frame'): no frames wanted");
+
+    /* the IMU, and gestures as events */
+    reset();
+    e = badge_script_load(s, "imu", "local p, r, y, gx, gy, gz, ax, ay, az, still = imu() print(p, y, gz, az, still) "
+                                    "on('gesture', function(g) print('gesture', g) end)");
+    badge_script_event(s, "gesture", "[\"nod\"]");
+    run(s, 1);
+    imu_ok = false;
+    badge_script_load(s, "noimu", "print('no imu', imu())");
+    imu_ok = true;
+    CHECK(!e && strstr(logbuf, "10.5\t30.0\t3.0\t0.99000000953674\ttrue") && strstr(logbuf, "gesture\tnod") &&
+          strstr(logbuf, "no imu\tnil"), "imu() and gestures: %s", logbuf);
 
     /* release, and a new script gives the screen back */
     reset();

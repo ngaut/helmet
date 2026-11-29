@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "badge_script.h"
+#include "head.h"
 #include "cJSON.h"
 #include "jv_crypto.h"
 #include "jv_port.h"
@@ -86,6 +87,16 @@ static void h_present(const uint16_t *fb, int x0, int y0, int x1, int y1, void *
         if (y1 > s_changed.y1) s_changed.y1 = y1;
     }
     jv_unlock(s_qmu);
+}
+
+static bool h_imu(float v[10], void *u)
+{
+    head_state_t st;
+    if (!head_get(&st)) return false;
+    v[0] = st.pitch, v[1] = st.roll, v[2] = st.yaw;
+    for (int i = 0; i < 3; i++) v[3 + i] = st.gyro[i], v[6 + i] = st.accel[i];
+    v[9] = st.still;
+    return true;
 }
 
 static int h_text(uint16_t *fb, int x, int y, const char *text, uint32_t rgb, int size, void *u)
@@ -425,7 +436,7 @@ void script_init(jv_client_t *client)
                              .light = h_light, .send = h_send, .error = h_error, .realloc = jv_realloc_slow,
                              .show = h_show, .draw = h_draw, .sound = h_sound, .battery = h_battery, .call = h_call,
                              .brightness = h_brightness, .mic_level = h_mic_level, .lib = h_lib,
-                             .present = h_present, .text = h_text, .now_us = h_now_us,
+                             .present = h_present, .text = h_text, .now_us = h_now_us, .imu = h_imu,
                              .mem_limit = 256 * 1024, .step_limit = 200000, .frame_step_limit = FRAME_STEPS};
     s_bs = badge_script_new(&h);
     if (!s_bs) return;

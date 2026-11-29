@@ -32,7 +32,7 @@ exists is the portable core, which runs in the web simulator.
 - **Jarvis node** `turret`: the left badge's client (`ear-voice/main/jarvis/jv_client.c`:
   discovery, handshake, acks, state, reconnects).
 - **Motion**: `common/turret_ctl`.
-- **Head**: `ear-motion/main/motion_fusion.c` on the stage IMU, turned back by the yaw servo.
+- **Head**: `common/motion/motion_fusion.c` on the stage IMU, turned back by the yaw servo.
 - **IMU calibration** (`turret_imu.h`, host tests in `core/tests/run.sh`). The IMU has no
   magnetometer and needs none (the mount's N52 magnets and the servo motors are centimetres away;
   tracking only uses relative angles). The turret calibrates it itself:

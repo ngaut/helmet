@@ -523,6 +523,37 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     shutil.rmtree(sdir / "lib")
     (sdir / "main" / "left-badge.lua").unlink()
 
+    # The left badge's IMU (head.c): imu() for programs; a nod goes to the program and to Jarvis,
+    # where a standing instruction on "nod" runs
+    (sdir / "main" / "left-badge.lua").write_text(
+        "on('start', function() local p, r, y, gx, gy, gz, ax, ay, az, still = imu() "
+        "  send('imu', {ok = p ~= nil, az = az, still = still}) end)\n"
+        "on('gesture', function(g) send('gesture', g) end)\n")
+    from jarvis import standing as jstanding
+
+    async def nod_run(sess):
+        hv = Helmet(ctx, sess)
+        added = await execute(hv, "standing_add", json.dumps({"instruction": "Say: nodded.", "on": "nod"}))
+        seq = ctx["turn_seq"]
+        for _ in range(120):                                       # the nod comes at 2 s
+            if ctx["turn_seq"] > seq:
+                break
+            await asyncio.sleep(0.05)
+        turn = ctx["turns"][0] if ctx["turn_seq"] > seq else {}
+        evs = {e["name"]: e["data"] for e in list(ctx["script_events"])[:20][::-1]}
+        jstanding.store(ctx).items.clear()
+        return {"added": added, "turn": turn, "events": evs}
+    nr, outn, errn = await script_run(8, nod_run, env={"JV_NOD_AT": "2000"})
+    ev = nr.get("events", {})
+    check("the left badge's IMU: imu() for programs (level and still: 1 g down)",
+          (ev.get("imu") or {}).get("ok") is True and abs((ev.get("imu") or {}).get("az", 0) - 1) < 0.01
+          and (ev.get("imu") or {}).get("still") is True, ev.get("imu"))
+    check("a nod (the badge's own detector) reaches the program and Jarvis, and a standing instruction on "
+          "'nod' runs", "GESTURE nod" in outn and ev.get("gesture") == "nod" and nr.get("added", {}).get("ok")
+          and "Say: nodded." in (nr.get("turn") or {}).get("transcript", ""),
+          ([l for l in outn if "GESTURE" in l], ev.get("gesture"), (nr.get("turn") or {}).get("transcript")))
+    (sdir / "main" / "left-badge.lua").unlink()
+
     # Jarvis writes the program itself (badge_program): the LLM's tool call, the programmer prompt,
     # the badge's check, a fix after an error, giving up and keeping the old one, and reset
     async def programmed(sess):

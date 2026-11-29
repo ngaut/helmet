@@ -474,6 +474,9 @@ The program runs in a sandbox (Lua 5.4). These are the only things it can use:
                                "right": x is the middle / the end), gfx.pixels(x, y, w, h, rgb565)
     gfx.present()              show what changed (once a frame, after drawing); the program then
                                holds the screen until gfx.release()
+    imu() -> pitch, roll, yaw, gx, gy, gz, ax, ay, az, still   the head now: degrees (+ nod down,
+                               + right ear down, + turn right; yaw drifts), deg/s, g; nil without one
+    on("gesture", fn(name))    "nod" or "shake" (the badge's own detector)
     perf()                     {fps, lua_ms, max_lua_ms, frames, over, touch_ms, screen_ms, memory_kb}
   use(name)                    a library kept on the badge (loaded once); prefer them, they keep
                                programs short:

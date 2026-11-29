@@ -100,6 +100,10 @@ void jv_client_forget(jv_client_t *c);
    to send its own. Any thread. */
 void jv_client_script_hash(jv_client_t *c, const char *hex);
 
+/* A head gesture ("nod", "shake") for Jarvis (gesture {name}: standing instructions on nod /
+   shake). The latest one is sent with the next outbox; offline it is dropped. Any thread. */
+void jv_client_gesture(jv_client_t *c, const char *name);
+
 /* The files this badge keeps, for hello ("files"): a JSON object {name: SHA-256 hex}, so Jarvis
    sends only what differs. Any thread. */
 void jv_client_files(jv_client_t *c, const char *manifest_json);

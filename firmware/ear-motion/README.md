@@ -36,7 +36,7 @@ Recenter when the game's "straight ahead" wanders.
 The axis map assumes the screen faces outward and its top edge points up. Check it once on the
 badge itself: nod down and the dot must move down; tilt the right ear toward the shoulder and the
 dot must move right. If the badge sits rotated in the helmet, change the map in
-`main/motion_fusion.h` (`MOTION_MOUNT_RIGHT_EAR`), or pick the left-ear build in
+`firmware/common/motion/motion_fusion.h` (`MOTION_MOUNT_RIGHT_EAR`), or pick the left-ear build in
 `idf.py menuconfig` → Helmet ear motion.
 
 ## Build
@@ -53,7 +53,7 @@ is the kit's unchanged single-app table; the app is one image, `helmet_ear_motio
 Fusion, gestures and the packet format also build and run on a PC:
 
 ```sh
-cc -O2 -Imain tests/host_test.c main/motion_fusion.c main/motion_gesture.c main/motion_packet.c -lm -o /tmp/host_test
+cc -O2 -Imain -I../common/motion tests/host_test.c ../common/motion/motion_fusion.c ../common/motion/motion_gesture.c main/motion_packet.c -lm -o /tmp/host_test
 /tmp/host_test > /tmp/ht.txt && python3 tests/check_packets.py /tmp/ht.txt
 ```
 

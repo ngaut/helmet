@@ -42,6 +42,7 @@ struct jv_client {
     bool caps_dirty;
     struct { uint32_t id; bool ok; char *text; bool used; } acks[ACKS];   /* text: heap (a picture is ~40 KB) */
     char typed[512];                 /* text typed for Jarvis (jv_client_text), "" if none */
+    char gesture[16];                /* a head gesture for Jarvis (jv_client_gesture), "" if none */
     /* script_event (call 0) or script_call (call = its id, name = the op); heap data; name "" = free */
     struct { char name[48]; char *data; int call; } events[EVENTS];
     char script_hash[65];            /* of the running script, "" = none (hello) */
@@ -237,6 +238,13 @@ void jv_client_text(jv_client_t *c, const char *text)
     jv_unlock(c->mu);
 }
 
+void jv_client_gesture(jv_client_t *c, const char *name)
+{
+    jv_lock(c->mu);
+    snprintf(c->gesture, sizeof c->gesture, "%s", name ? name : "");
+    jv_unlock(c->mu);
+}
+
 static cJSON *msg_new(const char *type);
 static int send_json(jv_client_t *c, cJSON *j);
 
@@ -280,9 +288,11 @@ static int flush_outbox(jv_client_t *c, bool all)
         free(c->acks[i].text);
         c->acks[i].text = NULL;
     }
-    char typed[sizeof c->typed];
+    char typed[sizeof c->typed], gesture[sizeof c->gesture];
     snprintf(typed, sizeof typed, "%s", c->typed);
     c->typed[0] = 0;
+    snprintf(gesture, sizeof gesture, "%s", c->online ? c->gesture : "");   /* (offline: dropped, not kept) */
+    c->gesture[0] = 0;
     cJSON *events[EVENTS] = {0};
     for (int i = 0; i < EVENTS; i++) {
         if (!c->events[i].name[0]) continue;
@@ -317,6 +327,11 @@ static int flush_outbox(jv_client_t *c, bool all)
         } else if (send_json(c, acks[i]) < 0) {    /* send_json frees what it sends */
             r = -1;
         }
+    }
+    if (gesture[0] && r >= 0) {
+        cJSON *g = msg_new("gesture");
+        cJSON_AddStringToObject(g, "name", gesture);
+        if (send_json(c, g) < 0) r = -1;
     }
     if (typed[0] && r >= 0) {
         cJSON *t = msg_new("text");

@@ -16,5 +16,5 @@ bash firmware/ear-voice/tests/host/run_app_data_store.sh
 bash firmware/common/turret_ctl/tests/run.sh | tail -1
 bash firmware/ear-voice/tests/host/run_visor_status.sh | tail -1
 bash firmware/turret/core/tests/run.sh | tail -1
-(cd firmware/ear-motion && cc -O2 -Imain tests/host_test.c main/motion_fusion.c main/motion_gesture.c main/motion_packet.c -lm -o /tmp/host_test \
+(cd firmware/ear-motion && cc -O2 -Imain -I../common/motion tests/host_test.c ../common/motion/motion_fusion.c ../common/motion/motion_gesture.c main/motion_packet.c -lm -o /tmp/host_test \
   && /tmp/host_test > /tmp/ht.txt && python3 tests/check_packets.py /tmp/ht.txt | grep -c "^  ok" | sed 's/$/ motion host cases ok/')

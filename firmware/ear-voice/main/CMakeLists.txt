@@ -31,6 +31,8 @@ idf_component_register(
         "jarvis/jv_visor_status.c"
         "jarvis/jv_port_esp.c"
         "script.c"
+        "head.c"
+        "imu.c"
         "voice.c"
         "visor.c"
 
@@ -60,6 +62,8 @@ idf_component_register(
         sugarat_battery
         helmet_light
         badge_script
+        motion
+        sugarat_imu
 )
 
 # ---- 自动编译版本号 (MMDDHHMM)，每次编译刷新 ----

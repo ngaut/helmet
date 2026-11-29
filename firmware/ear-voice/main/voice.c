@@ -13,6 +13,7 @@
 #include "sdgoods_lcd.h"
 #include "sugarat_audio.h"
 
+#include "head.h"
 #include "jv_port.h"
 #include "visor.h"
 #include "script.h"
@@ -169,6 +170,15 @@ static void on_mic(const int16_t *samples, size_t count, void *user)
 
 static int mic_level(void) { return s_mic_level; }
 
+/* A nod or a head shake (head.c, from the IMU): for the program and for Jarvis. */
+static void on_gesture(const char *name)
+{
+    char a[24];
+    snprintf(a, sizeof a, "[\"%s\"]", name);
+    script_event("gesture", a);
+    if (s_client) jv_client_gesture(s_client, name);
+}
+
 static void set_brightness(int percent)
 {
     sdgoods_lcd_set_backlight((uint8_t)(percent < 0 ? 60 : percent));     /* 60: the badge's default */
@@ -219,6 +229,7 @@ esp_err_t voice_start(void)
     script_hooks_t hooks2 = {.sound = voice_play_notes, .battery = voice_battery_percent,
                              .brightness = set_brightness, .mic_level = mic_level};
     script_set_hooks(&hooks2);
+    head_on_gesture(on_gesture);
     script_init(s_client);
     esp_err_t verr = visor_start(s_client, BASE_CAPS);
     if (verr != ESP_OK) {

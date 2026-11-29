@@ -933,6 +933,20 @@ static int l_touch(lua_State *L)
     return 3;
 }
 
+static int l_imu(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    float v[10];
+    if (!s->h.imu || !s->h.imu(v, s->h.user)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    luaL_checkstack(L, 10, NULL);
+    for (int i = 0; i < 9; i++) lua_pushnumber(L, v[i]);
+    lua_pushboolean(L, v[9] != 0);
+    return 10;
+}
+
 static int l_perf(lua_State *L)
 {
     badge_script_t *s = self(L);
@@ -1083,7 +1097,7 @@ static int open_sandbox(lua_State *L)
         {"on", l_on},       {"face", l_face}, {"light", l_light}, {"send", l_send},   {"show", l_show},
         {"draw", l_draw},   {"tone", l_tone}, {"melody", l_melody}, {"battery", l_battery}, {"_call", l_call},
         {"brightness", l_brightness}, {"mic_level", l_mic_level}, {"_hooks", l_hooks}, {"use", l_use},
-        {"touch", l_touch}, {"perf", l_perf},
+        {"touch", l_touch}, {"perf", l_perf}, {"imu", l_imu},
         {NULL, NULL},
     };
     lua_pushglobaltable(L);
