@@ -39,13 +39,13 @@
  *   brightness(percent) / brightness(nil)   the screen's backlight (5..100)
  *   Through Jarvis (on the Mac; fn(result) or fn(nil, error); false when it cannot be sent):
  *     say(text)                 Jarvis says it
- *     ask(prompt, fn)           an answer from Jarvis's language model
+ *     ask(prompt, fn)           an answer from Jarvis's language model (a request: 64 KB of JSON)
  *     jarvis(tool, args, fn)    a helmet tool: visor_set, turret_aim, turret_home, look, badge_face,
  *                               status_get, time_now
  *     clock(fn)                 the local date and time {year, month, day, hour, min, sec, wday}
  *     remember(key, value) / recall(key, fn)   values kept on the Mac across restarts
  *     fetch(url, fn)            fn({status, type, body | json}): a public web page or API (GET)
- *     tell(text)                Jarvis takes it as if the wearer had said it (a whole turn)
+ *     tell(text)                a whole turn, marked as coming from the program
  *     status(text)              a line in Jarvis's status note (what the program is doing); nil clears
  *     picture(source [, fn])    a picture on the screen instead of the face: "camera" (what the
  *                               helmet's camera sees) or the URL of a public image; picture(nil) ends it

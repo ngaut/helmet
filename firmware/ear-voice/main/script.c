@@ -134,6 +134,11 @@ void script_on_picture(int w, int h, const char *b64, void *user)
         return;
     }
     jv_lock(s_qmu);
+    if (!s_drawing && !s_pic) {            /* the script let go of the screen (draw(nil), or it is gone) */
+        jv_unlock(s_qmu);                  /* before this picture came: a late one must not stick */
+        free(px);
+        return;
+    }
     free(s_drawing);
     s_drawing = NULL;
     free(s_pic);

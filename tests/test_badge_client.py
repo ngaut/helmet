@@ -295,19 +295,20 @@ say('Hello from the badge')
           and any(l.startswith("SCRIPT_DRAW [[\"fill\",0],[\"circle\",120,120,60,16752394,1]") for l in soutr)
           and "SOUND [[880,100,60]]" in soutr and ev.get("battery") == 64, (rr, [l for l in soutr if l.startswith("SCRIPT_") or l.startswith("SOUND")]))
     check("scripts ask Jarvis: the time, a memory kept on the Mac, its language model, a helmet tool; "
-          "a tool not for programs is refused; say() is spoken",
+          "a tool not for programs is refused; say() is spoken, in phase speaking",
           isinstance((ev.get("clock") or {}).get("hour"), int) and ev.get("recalled") == 41
           and "Jarvis" in str((ev.get("asked") or {}).get("a")) and ev.get("status") == 64
           and "not a tool for programs" in str(ev.get("refused"))
           and (ev.get("call:say") or {}).get("ok") is True
+          and "PHASE speaking" in soutr and "PHASE idle" in soutr[soutr.index("PHASE speaking"):]
           and json.loads((sdir / "main" / "left-badge.memory.json").read_text()) == {"count": 41},
           {k: v for k, v in ev.items() if k in ("clock", "recalled", "asked", "status", "refused", "call:say")})
 
     # more abilities: commands Jarvis's LLM can call, the web through the Mac (never the Mac or the
     # LAN), a whole turn started by the script, the backlight and the microphone level
     from jarvis import scripts as jscripts
-    real_public = jscripts._public
-    jscripts._public = lambda h: h == "localhost" or real_public(h)      # the fake "web" on this machine
+    real_ok = jscripts._address_ok
+    jscripts._address_ok = lambda h, ip: h == "localhost" or real_ok(h, ip)     # the fake "web" on this machine
     web_url = f"http://localhost:{FAKE}/web"
     power = f"""
 command('pomodoro', 'Start a focus timer', function(d) show('focus ' .. tostring(d), 0) return {{started = true, note = d}} end)
@@ -316,6 +317,8 @@ fetch('{web_url}/page.html', function(r, err) send('html', r and r.body) end)
 fetch('http://127.0.0.1:{JV}/api/status', function(r, err) send('lan', err) end)
 fetch('{web_url}/to-lan?to=http://127.0.0.1:{JV}/api/status', function(r, err) send('redirect', err) end)
 fetch('file:///etc/passwd', function(r, err) send('file', err) end)
+fetch('{web_url}/big.txt', function(r, err) send('big', r and {{n = #r.body, head = r.body:sub(1, 2)}} or err) end)
+fetch('{web_url}/deep.json', function(r, err) send('deep', r and {{json = r.json ~= nil, n = r.body and #r.body}} or err) end)
 brightness(30)
 send('mic', mic_level())
 status('focus timer: 12 min left')
@@ -350,10 +353,32 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
                 break
             await asyncio.sleep(0.05)
         told = ctx["turns"][0] if ctx["turn_seq"] > t1 else {}
-        return {"status": st, "cmds": cmds, "turn": turn_cmd, "events": evs, "told": told, "note": note,
+        # a name that passes the first check but resolves to this Mac when connecting (DNS
+        # rebinding) is refused by the connection's own resolver
+        saved = jscripts._public, jscripts._address_ok
+        jscripts._public, jscripts._address_ok = (lambda h: True), real_ok
+        try:
+            await jscripts.fetch(ctx, f"http://localhost:{JV}/api/status")
+            rebound = "fetched"
+        except ValueError as e:
+            rebound = str(e)
+        jscripts._public, jscripts._address_ok = saved
+        # removing the program takes its commands and status line from Jarvis too
+        sess.script_commands = [{"name": "stale", "description": "x"}]
+        sess.script_status = "stale"
+        async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"helmet": "main", "node": "left-badge",
+                             "code": ""}) as r:
+            pass
+        removed = {"cmds": list(sess.script_commands), "status": sess.script_status}
+        # a picture that arrives after the program let go of the screen does not stick
+        async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"helmet": "main", "node": "left-badge",
+                             "code": f"picture('{web_url}/red.png') draw(nil)"}) as r:
+            pass
+        await asyncio.sleep(1.0)
+        return {"rebound": rebound, "removed": removed, "status": st, "cmds": cmds, "turn": turn_cmd, "events": evs, "told": told, "note": note,
                 "cmds_after": list(sess.script_commands)}
-    pw, soutw, serrw = await script_run(12, power_run)
-    jscripts._public = real_public
+    pw, soutw, serrw = await script_run(14, power_run)
+    jscripts._address_ok = real_ok
     ev = pw.get("events", {})
     tc = pw.get("turn", {})
     check("a script teaches Jarvis a command: its LLM gets the tool, calls it, the badge runs it and answers",
@@ -368,8 +393,18 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
           and "http:// or https://" in str(ev.get("file")),
           {k: ev.get(k) for k in ("json", "html", "lan", "redirect", "file")})
     check("tell(): the script starts a turn as if the wearer had said it; a new program's commands replace the old",
-          pw.get("told", {}).get("transcript") == "hello from the badge" and pw.get("cmds_after") == [],
+          pw.get("told", {}).get("transcript") == "(from the badge program) hello from the badge"
+          and pw.get("cmds_after") == [],
           (pw.get("told", {}).get("transcript"), pw.get("cmds_after")))
+    check("fetch() reads a page that arrives in pieces (not just the first 4 KB); JSON nested too deep "
+          "for the badge comes as text; a name resolving to the Mac when connecting is refused",
+          ev.get("big") == {"n": 15000, "head": "00"} and ev.get("deep", {}).get("json") is False
+          and ev.get("deep", {}).get("n") == 600 and "not a public address" in str(pw.get("rebound")),
+          (ev.get("big"), ev.get("deep"), pw.get("rebound")))
+    check("removing the program takes its commands and status line from Jarvis; a late picture does not stick",
+          pw.get("removed") == {"cmds": [], "status": None}
+          and soutw.count("SCRIPT_PICTURE 120x120 f800") == 1, (pw.get("removed"),
+          [l for l in soutw if "PICTURE" in l or "SCRIPT_DRAW" in l]))
     check("status() puts a line in Jarvis's status note; picture() fits an image into 120 x 120 and the badge shows it",
           "badge program: focus timer: 12 min left" in pw.get("note", "")
           and ev.get("pic") == {"w": 120, "h": 120} and "SCRIPT_PICTURE 120x120 f800" in soutw,

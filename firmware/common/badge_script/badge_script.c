@@ -17,7 +17,8 @@ enum {
     MIN_PERIOD_MS = 20,
     HOOK_EVERY = 1000,          /* VM instructions between step checks */
     MAX_DEPTH = 8,              /* JSON nesting */
-    MAX_JSON = 16384,           /* bytes of JSON a send() or a request to Jarvis may carry */
+    MAX_JSON = 16384,           /* bytes of JSON a send() may carry */
+    CALL_JSON = 65536,          /* and a request to Jarvis (ask() takes long prompts) */
     SEND_BURST = 20,            /* send(): at most 20 at once, then 10 a second */
     SEND_PER_S = 10,
     MAX_DELAY_MS = 0x3fffffff,  /* timers: about 12 days, so the wrapping clock compares right */
@@ -665,11 +666,11 @@ static int l_call(lua_State *L)
         lua_pushboolean(L, 0);
         return 1;
     }
-    long budget = MAX_JSON;
+    long budget = CALL_JSON;
     cJSON *j = to_json(L, 2, 0, &budget);
     char *args = budget >= 0 ? cJSON_PrintUnformatted(j) : NULL;
     cJSON_Delete(j);
-    if (!args) return luaL_error(L, "%s: the request is too large (at most %d bytes of JSON)", op, MAX_JSON);
+    if (!args) return luaL_error(L, "%s: the request is too large (at most %d bytes of JSON)", op, CALL_JSON);
     int id = ++s->next_call;
     if (id <= 0) id = s->next_call = 1;
     bool ok = s->h.call && s->h.call(id, op, args, s->h.user);
@@ -732,7 +733,9 @@ static const char PRELUDE[] =
     "function picture(source, fn)\n"
     "  if source == nil then draw(nil) return true end\n"
     "  draw({{'fill', 'black'}})\n"                     /* the screen is the script's until draw(nil) */
-    "  return call('picture', {source = tostring(source)}, fn)\n"
+    "  local ok = call('picture', {source = tostring(source)}, fn)\n"
+    "  if not ok then draw(nil) end\n"                   /* not sent (offline): give the face back */
+    "  return ok\n"
     "end\n"
     /* command(): a tool for Jarvis's language model, which calls fn(details) and gets its result */
     "local commands, dirty = {}, true\n"

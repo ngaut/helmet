@@ -132,6 +132,10 @@ async def push(sess, ctx, code):
         sess.script_error = why
         log.warning("%s/%s: script not sent: %s", sess.helmet, sess.node, why)
         return False
+    # What the old program told Jarvis goes with it: its status line, and its commands (the program
+    # the badge then runs, new or kept, sends its own when it starts: script.c replays "online").
+    sess.script_status = None
+    sess.script_commands = []
     key = ctx["devices"].key_for(sess.device)
     cnonce, snonce = sess.nonces
     name = sess.node[:31]
@@ -252,8 +256,9 @@ def setup(app, ctx_key):
         ctx = request.app[ctx_key]
         b, helmet, node = await body_of(request)
         data = b.get("data")
-        if len(json.dumps(data)) > MAX_MSG:
-            return web.json_response({"ok": False, "error": f"data is at most {MAX_MSG} bytes of JSON"}, status=400)
+        if len(json.dumps(data)) > MAX_MSG or _depth(data) > JSON_DEPTH:
+            return web.json_response({"ok": False, "error": f"data is at most {MAX_MSG} bytes of JSON, "
+                                      f"{JSON_DEPTH} levels deep"}, status=400)
         sent = []
         for s in _sessions(ctx, helmet, node):
             if getattr(s, "script_hash", None):
@@ -327,9 +332,10 @@ The program runs in a sandbox (Lua 5.4). These are the only things it can use:
   brightness(percent)          the screen's backlight, 5..100; brightness(nil) gives it back
   Through Jarvis (each takes a moment; fn(result) or fn(nil, error); returns false when it cannot
   be sent, e.g. offline):
-  say(text)                    Jarvis says it aloud (not while it talks with the wearer; 6 a minute)
+  say(text)                    Jarvis says it aloud (phase "speaking" meanwhile; not while Jarvis
+                               talks or listens; 6 a minute)
   ask(prompt, fn)              fn(answer): a text answer from Jarvis's language model, as long as the
-                               prompt asks for (prompt up to 64000 characters, answer up to 16 KB;
+                               prompt asks for (prompt up to 64 KB, answer up to 16 KB; one at a time;
                                6 a minute)
   jarvis(tool, args, fn)       a helmet action: "visor_set" {open=true/false}, "turret_aim"
                                {yaw=-180..180, pitch=-35..60}, "turret_home" {}, "badge_face" {mood=...},
@@ -341,8 +347,8 @@ The program runs in a sandbox (Lua 5.4). These are the only things it can use:
   fetch(url, fn)               GET a public web page or API through the Mac (12 a minute):
                                fn(r): r.status, r.type, and r.json (small JSON, as a table) or
                                r.body (the first 15 KB of text; HTML as plain text)
-  tell(text)                   Jarvis takes text as if the wearer had said it and answers aloud,
-                               using any of its tools (6 a minute)
+  tell(text)                   Jarvis takes text like something the wearer said (marked as coming
+                               from the program) and answers aloud, using any of its tools (6 a minute)
   status(text)                 a line in Jarvis's own status note, so it knows what the program is
                                doing (e.g. "focus timer: 12 min left"); status(nil) clears it
   picture(source [, fn])       a picture instead of the face: "camera" (what the helmet's camera
@@ -485,7 +491,11 @@ async def program(hv, request, reset=False):
 # A script's say / ask / jarvis / clock / remember / recall (badge_script.h) arrive as script_call
 # {id, op, args} and get script_reply {id, ok, result | error}. Rates are per badge, a minute.
 SCRIPT_TOOLS = {"visor_set", "turret_aim", "turret_home", "badge_face", "status_get", "time_now", "look"}
-RATES = {"say": 6, "ask": 6, "look": 6, "move": 20, "fetch": 12, "turn": 6, "picture": 12}   # move: visor and turret
+RATES = {"say": 6, "ask": 6, "look": 6, "move": 20, "fetch": 12, "turn": 6, "picture": 12,   # move: visor and turret
+         "remember": 60}                # (each remember() rewrites the file)
+JSON_DEPTH = 8                      # the badge turns deeper JSON into nil (MAX_DEPTH), and cJSON on its 8 KB
+                                    # network task recurses ~64 bytes a level: never send it deeper
+IMAGE_BYTES, IMAGE_PIXELS = 4 * 1024 * 1024, 40_000_000
 PICTURE = 120                       # pictures go to the badge 120 x 120 (RGB565, 29 KB), shown at 240
 CMD_PREFIX = "cmd_"                 # a script's commands, as Jarvis's tools: cmd_<name>
 INVOKE_WAIT = 8.0
@@ -494,6 +504,23 @@ ASK_SYSTEM = ("A small program on the helmet's ear badge asks you something. Ans
               "language of the question, as long as the question needs (briefly unless it asks for more); "
               "no Markdown.")
 ASK_PROMPT, ASK_ANSWER = 64000, 16000      # characters in; bytes back (the badge's frames are 64 KB)
+
+
+def _depth(v):
+    """How deeply `v` (parsed JSON) nests: 0 for a scalar."""
+    deepest, todo = 0, [(v, 1)]
+    while todo:
+        x, d = todo.pop()
+        if isinstance(x, (dict, list)):
+            deepest = max(deepest, d)
+            todo.extend((y, d + 1) for y in (x.values() if isinstance(x, dict) else x))
+    return deepest
+
+
+def _brief(v, n=300):
+    """v for the event log: big prompts and answers would make /api/scripts megabytes."""
+    text = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+    return v if len(text) <= n else text[:n] + "…"
 
 
 def _cut(text, nbytes):
@@ -527,11 +554,22 @@ def _memory(ctx, sess):
 
 
 async def speak(sess, ctx, text):
-    """Jarvis says `text` on this badge, outside a turn (a script's say)."""
-    await sess.send(P.REPLY, text=text)
-    async for chunk in ctx["tts"].synth(text):
-        await sess.send_audio(chunk)
-    await sess.send(P.AUDIO_END)
+    """Jarvis says `text` on this badge (a script's say), as a turn of its own: the badge is in phase
+    "speaking" (a script's melody stops, its on("phase") sees it), another say or a turn cannot talk
+    over it, and the wearer starting to talk interrupts it (cancel_turn) like any reply."""
+    try:
+        await sess.set_phase("speaking")
+        await sess.send(P.REPLY, text=text)
+        async for chunk in ctx["tts"].synth(text):
+            await sess.send_audio(chunk)
+        await sess.send(P.AUDIO_END)
+        left = sess.audio_left()
+        if left:
+            await asyncio.sleep(left)
+        await sess.set_phase("idle")
+    except asyncio.CancelledError:
+        await sess.flush_audio()
+        raise
 
 
 async def _do(sess, ctx, op, args):
@@ -544,6 +582,8 @@ async def _do(sess, ctx, op, args):
         key, value = str(args.get("key", ""))[:64], args.get("value")
         if not key:
             raise ValueError("a key is needed")
+        if not _rate_ok(sess, "remember"):
+            raise ValueError("too many remember() a minute")
         mem = _memory(ctx, sess)
         if value is None:
             mem.pop(key, None)
@@ -562,11 +602,18 @@ async def _do(sess, ctx, op, args):
         text = str(args.get("text", "")).strip()[:300]
         if not text:
             raise ValueError("nothing to say")
-        if sess.turn_task and not sess.turn_task.done():
-            raise ValueError("Jarvis is talking with the wearer")
+        if sess.listening or (sess.turn_task and not sess.turn_task.done()):
+            raise ValueError("Jarvis is talking")
         if not _rate_ok(sess, "say"):
             raise ValueError("too many say() a minute")
-        await speak(sess, ctx, text)
+        task = sess.turn_task = asyncio.create_task(speak(sess, ctx, text))
+        try:
+            await task
+        except asyncio.CancelledError:
+            me = asyncio.current_task()
+            if me is not None and me.cancelling():
+                raise
+            raise ValueError("interrupted")
         return {"said": text}
     if op == "ask":
         prompt = str(args.get("prompt", "")).strip()[:ASK_PROMPT]
@@ -574,8 +621,12 @@ async def _do(sess, ctx, op, args):
             raise ValueError("nothing to ask")
         if not _rate_ok(sess, "ask"):
             raise ValueError("too many ask() a minute")
-        text, _ = await ctx["llm"].stream([{"role": "system", "content": ASK_SYSTEM}, {"role": "user", "content": prompt}],
-                                         None, lambda s: None, overrides={"temperature": 0.3})
+        # One program question at a time on the LLM: a long prompt takes a while to prefill, and the
+        # wearer's turns share the server.
+        async with ctx.setdefault("script_ask_lock", asyncio.Lock()):
+            text, _ = await ctx["llm"].stream([{"role": "system", "content": ASK_SYSTEM},
+                                               {"role": "user", "content": prompt}],
+                                              None, lambda s: None, overrides={"temperature": 0.3})
         return _cut((text or "").strip(), ASK_ANSWER)
     if op == "tool":
         from . import tools, turn
@@ -629,7 +680,9 @@ async def _do(sess, ctx, op, args):
         if not _rate_ok(sess, "turn"):
             raise ValueError("too many tell() a minute")
         from .gateway import start_turn
-        await start_turn(sess, ctx, text=text)
+        # Marked, so the model (and the history) know the words are the program's, not the wearer's:
+        # a program may pass on text it fetched from the web.
+        await start_turn(sess, ctx, text=f"(from the badge program) {text}")
         return True
     raise ValueError(f"unknown request: {op}")
 
@@ -639,6 +692,8 @@ async def answer_call(sess, ctx, m):
     args = m.get("args") if isinstance(m.get("args"), dict) else {}
     try:
         result = await _do(sess, ctx, op, args)
+        if _depth(result) > JSON_DEPTH:
+            raise ValueError(f"the answer nests deeper than {JSON_DEPTH} levels")
         reply = {"ok": True, "result": result}
     except ValueError as e:
         reply = {"ok": False, "error": str(e)}
@@ -647,64 +702,118 @@ async def answer_call(sess, ctx, m):
         reply = {"ok": False, "error": f"{op} failed: {e}"}
     log.info("%s/%s: script %s -> %s", sess.helmet, sess.node, op, "ok" if reply["ok"] else reply["error"])
     if op not in ("commands", "result"):              # (bookkeeping, not the script's doing)
-        _events(ctx).appendleft({"name": f"call:{op}", "data": {"args": args, **reply},
+        _events(ctx).appendleft({"name": f"call:{op}", "data": {"args": _brief(args), "ok": reply["ok"],
+                                                                 "result": _brief(reply.get("result")),
+                                                                 "error": reply.get("error")},
                                  "t": time.strftime("%H:%M:%S"), "helmet": sess.helmet, "node": sess.node})
     if isinstance(cid, int):
         await sess.send(P.SCRIPT_REPLY, id=cid, **reply)
 
 
 # ---------------------------------------------------------------- the web, for scripts
-def _public(host):
-    """Every address `host` resolves to is a public one (not this Mac, the LAN, link-local...)."""
+def _address_ok(host, ip):
+    """May a program's fetch or picture connect to `ip` (resolved from `host`)? Only public
+    addresses: not this Mac, the LAN, link-local, multicast... (tests let their fake web through)."""
     import ipaddress
+    a = ipaddress.ip_address(ip.split("%")[0])
+    if a.version == 6 and a.ipv4_mapped:
+        a = a.ipv4_mapped
+    return a.is_global and not a.is_multicast
+
+
+def _public(host):
+    """Every address `host` resolves to now is public. An early, clear refusal; the connection
+    itself checks again (_PublicResolver), since a name can resolve differently a moment later."""
     import socket
     try:
         infos = socket.getaddrinfo(host, None)
     except OSError:
         raise ValueError(f"cannot resolve {host}")
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0].split("%")[0])
-        if not ip.is_global or ip.is_multicast:
-            return False
-    return bool(infos)
+    return bool(infos) and all(_address_ok(host, i[4][0]) for i in infos)
+
+
+def _public_resolver():
+    """A resolver that refuses names resolving to a non-public address, at connection time: so a
+    name that answers with a public address for the check and with 127.0.0.1 for the connection
+    (DNS rebinding) still cannot reach the Mac or the LAN. (aiohttp skips the resolver for IP
+    literals, which _public has checked: they cannot change.)"""
+    import errno
+    import aiohttp
+    from aiohttp.abc import AbstractResolver
+
+    class Resolver(AbstractResolver):
+        def __init__(self):
+            self._r = aiohttp.ThreadedResolver()
+
+        async def resolve(self, host, port=0, family=0):
+            infos = await self._r.resolve(host, port, family)
+            if not infos or not all(_address_ok(host, i["host"]) for i in infos):
+                raise OSError(errno.EACCES, f"{host} is not a public address")     # (aiohttp shows strerror)
+            return infos
+
+        async def close(self):
+            await self._r.close()
+    return Resolver()
+
+
+async def _get_public(url, limit):
+    """GET a public URL for a program, following up to 3 redirects, each checked: (status, content
+    type, charset, body: at most `limit` bytes, and whether there was more)."""
+    from urllib.parse import urljoin, urlparse
+    import aiohttp
+    loop = asyncio.get_running_loop()
+    connector = aiohttp.TCPConnector(resolver=_public_resolver(), use_dns_cache=False)
+    async with aiohttp.ClientSession(connector=connector, headers={"User-Agent": "helmet-badge/1"}) as http:
+        for _ in range(4):                              # the URL and up to 3 redirects
+            u = urlparse(url)
+            if u.scheme not in ("http", "https") or not u.hostname:
+                raise ValueError("an http:// or https:// URL is needed")
+            if not await loop.run_in_executor(None, _public, u.hostname):
+                raise ValueError(f"{u.hostname} is not a public address")
+            try:
+                async with http.get(url, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=10)) as r:
+                    if r.status in (301, 302, 303, 307, 308) and r.headers.get("Location"):
+                        url = urljoin(url, r.headers["Location"])
+                        continue
+                    # (content.read(n) gives what has arrived so far, often one 4 KB piece: read on)
+                    body, more = bytearray(), False
+                    async for piece in r.content.iter_chunked(64 * 1024):
+                        body += piece
+                        if len(body) > limit:
+                            more = True
+                            break
+                    ctype = r.headers.get("Content-Type", "").split(";")[0].strip().lower()
+                    return r.status, ctype, r.charset, bytes(body[:limit]), more
+            except aiohttp.ClientError as e:
+                if "is not a public address" in str(e):
+                    raise ValueError(f"{u.hostname} is not a public address")
+                raise ValueError(f"could not fetch {u.hostname}: {e}")
+            except asyncio.TimeoutError:
+                raise ValueError(f"{u.hostname} did not answer in 10 s")
+    raise ValueError("too many redirects")
 
 
 async def fetch(ctx, url):
-    """A script's fetch(url): GET a public web page or API. No addresses on this Mac or the LAN
-    (the admin API, the router, other devices), redirects checked the same way, 256 KB read, the
-    first 4000 characters (or the parsed JSON when it fits) returned."""
-    from urllib.parse import urljoin, urlparse
-    import aiohttp
-    http = ctx["http"]
-    for _ in range(4):                                  # the URL and up to 3 redirects
-        u = urlparse(url)
-        if u.scheme not in ("http", "https") or not u.hostname:
-            raise ValueError("fetch takes an http:// or https:// URL")
-        loop = asyncio.get_running_loop()
-        if not await loop.run_in_executor(None, _public, u.hostname):
-            raise ValueError(f"{u.hostname} is not a public address")
-        async with http.get(url, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=10),
-                            headers={"User-Agent": "helmet-badge/1"}) as r:
-            if r.status in (301, 302, 303, 307, 308) and r.headers.get("Location"):
-                url = urljoin(url, r.headers["Location"])
-                continue
-            raw = await r.content.read(FETCH_BYTES)
-            ctype = r.headers.get("Content-Type", "").split(";")[0].strip()
-            text = raw.decode(r.charset or "utf-8", "replace")
-            out = {"status": r.status, "type": ctype}
-            if "json" in ctype and len(raw) <= FETCH_BODY:
-                try:
-                    out["json"] = json.loads(text)
-                    return out
-                except ValueError:
-                    pass
-            if "html" in ctype:                         # the words, not the markup
-                text = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", text)
-                text = re.sub(r"<[^>]+>", " ", text)
-                text = re.sub(r"\s+", " ", text)
-            out["body"] = _cut(text, FETCH_BODY)
-            return out
-    raise ValueError("too many redirects")
+    """A script's fetch(url): GET a public web page or API (no addresses on this Mac or the LAN:
+    the admin API, the router, other devices; redirects checked the same way); 1 MB read, the
+    parsed JSON when it is small and not too deep, else the first 15 KB of text (HTML as text)."""
+    status, ctype, charset, raw, more = await _get_public(url, FETCH_BYTES)
+    text = raw.decode(charset or "utf-8", "replace")
+    out = {"status": status, "type": ctype}
+    if "json" in ctype and not more and len(raw) <= FETCH_BODY:
+        try:
+            data = json.loads(text)
+            if _depth(data) <= JSON_DEPTH - 1:          # (inside the reply's own table)
+                out["json"] = data
+                return out
+        except (ValueError, RecursionError):
+            pass
+    if "html" in ctype:                                 # the words, not the markup
+        text = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", text)
+        text = re.sub(r"<[^>]+>", " ", text)
+        text = re.sub(r"\s+", " ", text)
+    out["body"] = _cut(text, FETCH_BODY)
+    return out
 
 
 # ---------------------------------------------------------------- scripts' commands as Jarvis's tools
@@ -763,17 +872,14 @@ async def _image_bytes(ctx, sess, source):
             raise ValueError("no camera")
         jpg, _ = await cam.capture()
         return jpg
-    from urllib.parse import urlparse
-    import aiohttp
-    u = urlparse(source)
-    if u.scheme not in ("http", "https") or not u.hostname:
+    if not source.startswith(("http://", "https://")):
         raise ValueError('picture takes "camera" or an http(s) URL of an image')
-    if not await asyncio.get_running_loop().run_in_executor(None, _public, u.hostname):
-        raise ValueError(f"{u.hostname} is not a public address")
-    async with ctx["http"].get(source, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=10)) as r:
-        if r.status != 200:
-            raise ValueError(f"the image answered {r.status}")
-        return await r.content.read(4 * 1024 * 1024)
+    status, _, _, raw, more = await _get_public(source, IMAGE_BYTES)
+    if status != 200:
+        raise ValueError(f"the image answered {status}")
+    if more:
+        raise ValueError(f"the image is over {IMAGE_BYTES // (1024 * 1024)} MB")
+    return raw
 
 
 async def picture(sess, ctx, source):
@@ -785,7 +891,11 @@ async def picture(sess, ctx, source):
     data = await _image_bytes(ctx, sess, source)
 
     def convert():
-        img = Image.open(io.BytesIO(data)).convert("RGB")
+        img = Image.open(io.BytesIO(data))
+        if img.width * img.height > IMAGE_PIXELS:         # a small file can claim a huge picture
+            raise ValueError(f"{img.width} x {img.height} is too many pixels")
+        img.draft("RGB", (PICTURE * 2, PICTURE * 2))      # (JPEG: decode at a fraction of the size)
+        img = img.convert("RGB")
         img.thumbnail((PICTURE, PICTURE))
         canvas = Image.new("RGB", (PICTURE, PICTURE))
         canvas.paste(img, ((PICTURE - img.width) // 2, (PICTURE - img.height) // 2))

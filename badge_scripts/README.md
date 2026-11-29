@@ -67,13 +67,13 @@ The whole list is in `firmware/common/badge_script/include/badge_script.h`:
 | `picture(source)` | the camera's view (`"camera"`) or a public image, on the screen |
 | `tone(freq, ms [, vol])`, `melody(notes)` | beeps and tunes through the speaker (not while Jarvis speaks) |
 | `battery()`, `mic_level()`, `brightness(pct)` | the battery, how loud it is around, the backlight |
-| `say(text)` | Jarvis says it aloud |
-| `ask(prompt, fn)` | an answer from Jarvis's language model (prompt up to 64000 characters, answer up to 16 KB) |
+| `say(text)` | Jarvis says it aloud (phase `speaking` meanwhile; the wearer talking interrupts it) |
+| `ask(prompt, fn)` | an answer from Jarvis's language model (prompt up to 64 KB, answer up to 16 KB, one question at a time) |
 | `jarvis(tool, args, fn)` | a helmet action: visor_set, turret_aim, turret_home, look, badge_face, status_get, time_now |
-| `tell(text)` | a whole conversation turn, as if the wearer had said it |
+| `tell(text)` | a whole conversation turn, like something the wearer said but marked "(from the badge program)" |
 | `command(name, description, fn)` | teach Jarvis a new command: its language model calls `fn(details)` as a tool |
 | `status(text)` | a line in Jarvis's status note, so it knows what the program is doing |
-| `fetch(url, fn)` | a public web page or API through the Mac (never the Mac or the LAN) |
+| `fetch(url, fn)` | a public web page or API through the Mac (never the Mac or the LAN, also checked when connecting); JSON up to 15 KB and 7 levels as a table, else the first 15 KB of text |
 | `clock(fn)`, `remember(key, value)`, `recall(key, fn)` | the local time; values kept on the Mac |
 | `send(name, data)` | a `script_event` to Jarvis (shows in its log and `/api/scripts`); 16 KB of JSON, 20 at once then 10 a second; false when not sent |
 

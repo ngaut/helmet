@@ -189,6 +189,20 @@ def make_app():
         content_type="text/html"))
     app.router.add_get("/web/red.png", lambda r: web.Response(body=_red_png(), content_type="image/png"))
     app.router.add_get("/web/to-lan", lambda r: web.HTTPFound(r.query.get("to", "http://127.0.0.1/")))
+
+    async def big(request):                 # 200 KB in 4 KB pieces, like a real page arriving
+        r = web.StreamResponse(headers={"Content-Type": "text/plain"})
+        await r.prepare(request)
+        try:
+            for i in range(50):
+                await r.write((f"{i:02d}" + "x" * 3998).encode())
+                await asyncio.sleep(0.002)
+        except ConnectionResetError:
+            pass
+        return r
+    app.router.add_get("/web/big.txt", big)
+    app.router.add_get("/web/deep.json", lambda r: web.Response(text="[" * 300 + "]" * 300,
+                                                                content_type="application/json"))
     app.router.add_post("/v1/audio/transcriptions", transcribe)
     app.router.add_post("/v1/audio/speech", speech)
     return app
