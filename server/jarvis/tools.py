@@ -48,11 +48,17 @@ SPECS = {
     },
     "badge_program": {
         "cap": "script",
-        "description": "Change how the ear badges behave by writing a small program for them: their face, "
-                       "their side lighting (style and brightness, animations), and how they react to you "
-                       "listening, thinking or speaking, to the visor opening or closing, or to time. Use it "
-                       "when the wearer asks for a new badge behaviour, e.g. 'make the side lights pulse "
-                       "while you think' or 'show a happy face whenever the visor opens'. reset = back to "
+        "description": "Give the ear badge a new ability by writing a small program for it. It can: show "
+                       "faces, text and its own drawings and animations on its round screen; drive the side "
+                       "lighting; play beeps and melodies; react to taps on the screen, to you listening, "
+                       "thinking or speaking, to the visor, to timers; and ask you for things: say something "
+                       "aloud, answer a question with your language model, look through the camera, move the "
+                       "visor or turret, tell the time, remember values, fetch public web pages and APIs "
+                       "through the Mac, start a conversation turn, and teach you new commands that you can "
+                       "then call as tools. Use it whenever the wearer asks the badge (or the helmet, or "
+                       "you) to do something new, automatic or repeated, e.g. 'pulse the side lights while "
+                       "you think', 'show a clock on the badge', 'when I double-tap, open the visor', 'a "
+                       "focus timer I can start by voice', 'show the weather every morning'. reset = back to "
                        "normal. It takes several seconds.",
         "parameters": {"type": "object", "properties": {
             "request": {"type": "string", "description": "the behaviour wanted, with every detail the wearer "
@@ -113,6 +119,13 @@ def _check(name, args):
 
 async def execute(session, name, arguments):
     """Return the result handed back to the LLM (a dict). Errors are dicts too, so Jarvis can say them."""
+    if name.startswith("cmd_") and hasattr(session, "ctx"):        # a command of a badge's script
+        from . import scripts
+        try:
+            args = json.loads(arguments) if isinstance(arguments, str) and arguments.strip() else (arguments or {})
+        except json.JSONDecodeError:
+            args = {}
+        return await scripts.invoke(session, name, args if isinstance(args, dict) else {})
     if name not in SPECS:
         return {"ok": False, "error": f"no such tool: {name}"}
     spec = SPECS[name]

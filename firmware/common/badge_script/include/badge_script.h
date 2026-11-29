@@ -20,13 +20,40 @@
  *                                 "text"     (kind, text)           "transcript" (what Jarvis heard) / "reply"
  *                                 "message"  (data)                 a script_msg from Jarvis (any JSON value)
  *                                 "visor"    ({online, open, moving})
+ *                                 "touch"    (kind)                 "tap" / "double_tap" on the face
  *   face(mood)                  show a mood (neutral, happy, sad, surprised, thinking, sleepy, ...);
  *                               face(nil) gives the face back to Jarvis and the firmware
  *   light(style, glow)          the side lighting: style "core" / "ring" / "arcs", glow 0..255 (both
  *                               ears, with the reactor's fades; a reactor controller still wins);
  *                               light(nil) gives it back to the visor
+ *   show(text [, ms [, color]])   a line of text on the screen (default 3 s; 0 = until show(nil))
+ *   draw(shapes) / draw(nil)    the script's own picture instead of the face: a list of
+ *                                 {"fill", color}, {"circle", x, y, r, color [, filled]},
+ *                                 {"rect", x, y, w, h, color [, filled]}, {"line", x1, y1, x2, y2, color [, width]},
+ *                                 {"arc", x, y, r, from_deg, to_deg, color [, width]}, {"text", x, y, text, color}
+ *                               (x, y in 0..239; colours by name or "#rrggbb")
+ *   tone(freq, ms [, volume]) -> ok      a beep through the speaker (not while Jarvis speaks)
+ *   melody({{freq, ms [, volume]}, ...}) -> ok   freq 0 = a rest; at most 64 notes, 8 s
+ *   battery() -> percent | nil
+ *   mic_level() -> 0..100 | nil   how loud it is around the wearer now
+ *   brightness(percent) / brightness(nil)   the screen's backlight (5..100)
+ *   Through Jarvis (on the Mac; fn(result) or fn(nil, error); false when it cannot be sent):
+ *     say(text)                 Jarvis says it
+ *     ask(prompt, fn)           an answer from Jarvis's language model
+ *     jarvis(tool, args, fn)    a helmet tool: visor_set, turret_aim, turret_home, look, badge_face,
+ *                               status_get, time_now
+ *     clock(fn)                 the local date and time {year, month, day, hour, min, sec, wday}
+ *     remember(key, value) / recall(key, fn)   values kept on the Mac across restarts
+ *     fetch(url, fn)            fn({status, type, body | json}): a public web page or API (GET)
+ *     tell(text)                Jarvis takes it as if the wearer had said it (a whole turn)
+ *     status(text)              a line in Jarvis's status note (what the program is doing); nil clears
+ *     picture(source [, fn])    a picture on the screen instead of the face: "camera" (what the
+ *                               helmet's camera sees) or the URL of a public image; picture(nil) ends it
+ *     command(name, description, fn)   a new tool for Jarvis's language model: when the wearer asks
+ *                               for it, Jarvis calls fn(details) and uses what it returns;
+ *                               command(name) removes it; 8 at most
  *   send(name, data) -> ok      a script_event to Jarvis (data: a table / number / string / bool,
- *                               at most 4 KB of JSON; what JSON cannot hold, or nested deeper than
+ *                               at most 16 KB of JSON; what JSON cannot hold, or nested deeper than
  *                               8, becomes null). At most 20 at once, then 10 a second: false when
  *                               over that, or when the link's queue is full
  *   string, table, math, utf8, coroutine and the safe base functions
@@ -64,6 +91,19 @@ typedef struct {
     void (*face)(const char *mood, void *user);
     void (*light)(int style, int glow, void *user);
     bool (*send)(const char *name, const char *data_json, void *user);   /* false: not queued */
+    /* show: text NULL hides it; ms 0 = until hidden. draw: a JSON list of checked shapes ([kind,
+       numbers..., text?, rgb, extra?]), NULL gives the screen back. sound: JSON [[freq, ms,
+       volume], ...], false when it cannot play now. battery: percent, -1 unknown. call: a request
+       for Jarvis (answer with badge_script_reply), false when it cannot be sent. */
+    void (*show)(const char *text, int ms, uint32_t rgb, void *user);
+    void (*draw)(const char *shapes_json, void *user);
+    bool (*sound)(const char *notes_json, void *user);
+    int (*battery)(void *user);
+    bool (*call)(int id, const char *op, const char *args_json, void *user);
+    /* brightness: the screen's backlight in percent, -1 = back to the firmware's. mic_level: how
+       loud the microphone hears it now, 0..100 (-1 unknown). */
+    void (*brightness)(int percent, void *user);
+    int (*mic_level)(void *user);
     /* A script error (load or runtime), already logged: e.g. to tell Jarvis. */
     void (*error)(const char *message, void *user);
     void *(*realloc)(void *p, size_t size);   /* NULL = realloc / free; size 0 frees */
@@ -84,6 +124,10 @@ const char *badge_script_load(badge_script_t *s, const char *name, const char *c
 /* Queue an event for the script: args_json is a JSON array of the handler's arguments (NULL = no
    arguments). Any thread; dropped when 16 are already waiting. */
 void badge_script_event(badge_script_t *s, const char *name, const char *args_json);
+
+/* Jarvis's answer to a call (host.call's id): ok with data_json (any JSON value), or not ok with
+   data_json a JSON string (the error). Any thread. */
+void badge_script_reply(badge_script_t *s, int id, bool ok, const char *data_json);
 
 /* Run queued events and due timers. Call every ~10-50 ms from the owning task. */
 void badge_script_tick(badge_script_t *s);

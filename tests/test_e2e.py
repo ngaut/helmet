@@ -305,7 +305,7 @@ async def e2e():
     a, b = fake["llm_requests"][n0]["messages"], fake["llm_requests"][n0 + 1]["messages"]
     check("the second turn's prompt starts with the whole first prompt (status notes kept in history)",
           b[:len(a)] == a and len(b) > len(a), (len(a), len(b)))
-    from jarvis.turn import _trim
+    from jarvis.turn import _tokens as _tok, _trim
     hist = []
     for i in range(30):
         hist += [{"role": "system", "content": f"s{i}"}, {"role": "user", "content": f"u{i}"},
@@ -314,6 +314,11 @@ async def e2e():
     check("history is cut by half at once, starting at a turn's status note",
           len(t1) <= 33 and t1[0]["role"] == "system" and t1[1]["role"] == "user" and _trim(t1, 60) == t1,
           [x["content"] for x in t1[:3]])
+    long = [dict(m, content=m["content"] * 400) for m in hist]          # ~100 tokens a message
+    t2 = _trim(long, 0, 3000)
+    check("history is kept to a token budget (about 3000 here): cut to about half, at a status note",
+          sum(_tok(m) for m in t2) <= 1500 and len(t2) >= 3 and t2[0]["role"] == "system" and _trim(t2, 0, 3000) == t2
+          and _trim(long[:9], 0, 3000) == long[:9], (len(t2), sum(_tok(m) for m in t2)))
 
     print("prewarm: the next prompt is prefilled between turns")
     p0, n0 = len(fake["prefill_requests"]), len(fake["llm_requests"])

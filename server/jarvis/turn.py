@@ -8,7 +8,7 @@ import time
 
 from . import protocol as P
 from .helmet import Helmet
-from . import tools
+from . import scripts, tools
 
 log = logging.getLogger("jarvis.turn")
 
@@ -284,7 +284,8 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
             if "jpg" in frame:
                 m["eyes"]["kb"] = len(frame["jpg"]) // 1024
                 seen = [eyes_message(frame)]
-        tool_list = [t for t in tools.schemas(caps) if t["function"]["name"] not in STATUS_TOOLS]
+        tool_list = [t for t in tools.schemas(caps) if t["function"]["name"] not in STATUS_TOOLS] \
+            + scripts.command_schemas(hv)              # what the badges' scripts added (command())
         thought = pick_thought(cfg["llm"], text)
         m["tools"] = []
         done = False
@@ -527,6 +528,9 @@ def live_status(hv, caps):
     h12 = now.tm_hour % 12 or 12
     spoken = f"{h12}:{now.tm_min:02d} {'am' if now.tm_hour < 12 else 'pm'}; {zh_time(now.tm_hour, now.tm_min)}"
     bits.append(f"local time {now.tm_hour:02d}:{now.tm_min:02d} ({spoken}), " + time.strftime("%A %d %B %Y", now))
+    for s in hv.nodes():                       # what the badges' programs report (status())
+        if getattr(s, "script_status", None):
+            bits.append(f"badge program: {s.script_status}")
     return "Live status (mention it only when asked): " + "; ".join(bits) + "."
 
 
@@ -697,7 +701,8 @@ def prewarm(sess, ctx, frame=None, for_turn=False, delay=0.0):
         # A stand-in keeps everything before it, the system prompt and the status note, cached:
         # the turn's own user message starts at the same place.
         messages.append({"role": "user", "content": "."})
-    tool_list = [t for t in tools.schemas(caps) if t["function"]["name"] not in STATUS_TOOLS]
+    tool_list = [t for t in tools.schemas(caps) if t["function"]["name"] not in STATUS_TOOLS] \
+        + scripts.command_schemas(Helmet(ctx, sess))   # (the same list the turn will send)
     before = sess.prewarm_task
 
     async def run():
@@ -725,17 +730,39 @@ def prewarm(sess, ctx, frame=None, for_turn=False, delay=0.0):
 
 
 def _remember(sess, ctx, msgs):
-    sess.history = _trim(sess.history + msgs, ctx["cfg"]["llm"]["history_messages"])
+    llm = ctx["cfg"]["llm"]
+    sess.history = _trim(sess.history + msgs, llm.get("history_messages") or 0, llm.get("history_tokens") or 0)
     ctx.setdefault("histories", {})[sess.history_key] = sess.history      # survives reconnects
 
 
-def _trim(history, n):
-    """Past n messages, drop to the newest half at once rather than one turn at a time: every cut
-    changes the prompt right after the system prompt and so discards the server's prompt cache,
-    which a cut every turn would do on every turn."""
-    if len(history) <= n:
+def _tokens(msg):
+    """About how many tokens a message takes: a CJK character is about one, other text about four
+    characters a token, plus the tool calls' arguments and a little per message."""
+    text = msg.get("content")
+    text = text if isinstance(text, str) else json.dumps(text, ensure_ascii=False)
+    for c in msg.get("tool_calls") or []:
+        text += json.dumps(c, ensure_ascii=False)
+    cjk = len(_CJK.findall(text))
+    return cjk + (len(text) - cjk) // 4 + 4
+
+
+def _trim(history, n=0, tokens=0):
+    """Past n messages (0 = any number) or about `tokens` tokens (0 = any), drop to the newest half
+    at once rather than one turn at a time: every cut changes the prompt right after the system
+    prompt and so discards the server's prompt cache, which a cut every turn would do on every turn."""
+    sizes = [_tokens(m) for m in history] if tokens else []
+    if (not n or len(history) <= n) and (not tokens or sum(sizes) <= tokens):
         return history
-    h = history[-max(n // 2, 2):]
+    keep = max(n // 2, 2) if n and len(history) > n else len(history)
+    if tokens:
+        total, k = 0, 0
+        for size in reversed(sizes):                         # the newest half of the budget
+            if total + size > tokens // 2 and k >= 2:
+                break
+            total += size
+            k += 1
+        keep = min(keep, k)
+    h = history[-keep:]
     while h and h[0]["role"] not in ("user", "system"):     # never start in the middle of a tool round
         h = h[1:]
     if h and h[0]["role"] == "user" and len(history) > len(h) and history[-len(h) - 1]["role"] == "system":

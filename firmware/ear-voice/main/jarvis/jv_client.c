@@ -19,6 +19,7 @@
 #define RATE 16000
 #define FRAME 320                    /* 20 ms of samples per uplink frame */
 #define RING (RATE * 3)              /* 3 s of microphone history */
+#define EVENTS 24                    /* a script's sends and requests waiting for the network task */
 #define RX_CAP (64 * 1024)                 /* one frame: a script (32 KB of Lua, escaped) fits */
 #define KEY_MAX 128
 #define MAX_HOSTS 4
@@ -41,7 +42,8 @@ struct jv_client {
     bool caps_dirty;
     struct { uint32_t id; bool ok; char *text; bool used; } acks[ACKS];   /* text: heap (a picture is ~40 KB) */
     char typed[512];                 /* text typed for Jarvis (jv_client_text), "" if none */
-    struct { char name[48]; char *data; } events[8];   /* script_event, heap data; name "" = free */
+    /* script_event (call 0) or script_call (call = its id, name = the op); heap data; name "" = free */
+    struct { char name[48]; char *data; int call; } events[EVENTS];
     char script_hash[65];            /* of the running script, "" = none (hello) */
     char script_note[96];            /* why none runs, for Jarvis (hello "script_note"), "" = nothing */
     char cnonce[33], snonce[33];     /* this connection's handshake: script signatures name them */
@@ -187,11 +189,23 @@ void jv_client_script_note(jv_client_t *c, const char *note)
     jv_unlock(c->mu);
 }
 
+static bool queue_event(jv_client_t *c, const char *name, const char *data_json, int call);
+
 bool jv_client_event(jv_client_t *c, const char *name, const char *data_json)
+{
+    return queue_event(c, name, data_json, 0);
+}
+
+bool jv_client_script_call(jv_client_t *c, int id, const char *op, const char *args_json)
+{
+    return c->online && id > 0 && queue_event(c, op, args_json, id);     /* offline: no one would answer */
+}
+
+static bool queue_event(jv_client_t *c, const char *name, const char *data_json, int call)
 {
     bool queued = false;
     jv_lock(c->mu);
-    for (int i = 0; i < 8 && !queued; i++) {
+    for (int i = 0; i < EVENTS && !queued; i++) {
         if (c->events[i].name[0]) continue;
         const char *d = data_json && *data_json ? data_json : "null";
         size_t n = strlen(d) + 1;
@@ -199,6 +213,7 @@ bool jv_client_event(jv_client_t *c, const char *name, const char *data_json)
         if (!c->events[i].data) break;
         memcpy(c->events[i].data, d, n);
         snprintf(c->events[i].name, sizeof c->events[i].name, "%s", name);
+        c->events[i].call = call;
         queued = true;
     }
     jv_unlock(c->mu);
@@ -258,15 +273,22 @@ static int flush_outbox(jv_client_t *c, bool all)
     char typed[sizeof c->typed];
     snprintf(typed, sizeof typed, "%s", c->typed);
     c->typed[0] = 0;
-    cJSON *events[8] = {0};
-    for (int i = 0; i < 8; i++) {
+    cJSON *events[EVENTS] = {0};
+    for (int i = 0; i < EVENTS; i++) {
         if (!c->events[i].name[0]) continue;
         cJSON *e = cJSON_CreateObject();
         cJSON_AddNumberToObject(e, "v", 1);
-        cJSON_AddStringToObject(e, "type", "script_event");
-        cJSON_AddStringToObject(e, "name", c->events[i].name);
         cJSON *d = cJSON_Parse(c->events[i].data);
-        cJSON_AddItemToObject(e, "data", d ? d : cJSON_CreateNull());
+        if (c->events[i].call) {
+            cJSON_AddStringToObject(e, "type", "script_call");
+            cJSON_AddNumberToObject(e, "id", c->events[i].call);
+            cJSON_AddStringToObject(e, "op", c->events[i].name);
+            cJSON_AddItemToObject(e, "args", d ? d : cJSON_CreateObject());
+        } else {
+            cJSON_AddStringToObject(e, "type", "script_event");
+            cJSON_AddStringToObject(e, "name", c->events[i].name);
+            cJSON_AddItemToObject(e, "data", d ? d : cJSON_CreateNull());
+        }
         events[i] = e;
         free(c->events[i].data);
         c->events[i].data = NULL;
@@ -291,7 +313,7 @@ static int flush_outbox(jv_client_t *c, bool all)
         cJSON_AddStringToObject(t, "text", typed);
         if (send_json(c, t) < 0) r = -1;
     }
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < EVENTS; i++) {
         if (!events[i]) continue;
         if (r < 0) cJSON_Delete(events[i]);
         else if (send_json(c, events[i]) < 0) r = -1;
@@ -540,6 +562,24 @@ static int handle_text(jv_client_t *c, const char *text)
             r = on_cmd(c, j);
         } else if (strcmp(type, "script") == 0) {
             r = on_script(c, j) < 0 ? -1 : 0;
+        } else if (strcmp(type, "script_reply") == 0) {
+            const cJSON *id = cJSON_GetObjectItem(j, "id"), *ok = cJSON_GetObjectItem(j, "ok");
+            const cJSON *d = cJSON_IsTrue(ok) ? cJSON_GetObjectItem(j, "result") : cJSON_GetObjectItem(j, "error");
+            char *dj = d ? cJSON_PrintUnformatted(d) : NULL;
+            if (c->c.on_script_reply && cJSON_IsNumber(id))
+                c->c.on_script_reply(id->valueint, cJSON_IsTrue(ok), dj ? dj : "null", c->c.user);
+            free(dj);
+        } else if (strcmp(type, "script_picture") == 0) {     /* a picture for the script's screen */
+            const cJSON *w = cJSON_GetObjectItem(j, "w"), *h = cJSON_GetObjectItem(j, "h"), *d = cJSON_GetObjectItem(j, "data");
+            if (c->c.on_script_picture && cJSON_IsNumber(w) && cJSON_IsNumber(h) && cJSON_IsString(d))
+                c->c.on_script_picture(w->valueint, h->valueint, d->valuestring, c->c.user);
+        } else if (strcmp(type, "script_invoke") == 0) {      /* Jarvis runs one of the script's commands */
+            const cJSON *id = cJSON_GetObjectItem(j, "id"), *nm = cJSON_GetObjectItem(j, "name");
+            const cJSON *d = cJSON_GetObjectItem(j, "args");
+            char *dj = d ? cJSON_PrintUnformatted(d) : NULL;
+            if (c->c.on_script_invoke && cJSON_IsNumber(id) && cJSON_IsString(nm))
+                c->c.on_script_invoke(id->valueint, nm->valuestring, dj ? dj : "null", c->c.user);
+            free(dj);
         } else if (strcmp(type, "script_msg") == 0) {
             const cJSON *d = cJSON_GetObjectItem(j, "data");
             char *dj = d ? cJSON_PrintUnformatted(d) : NULL;

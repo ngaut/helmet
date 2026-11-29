@@ -11,7 +11,8 @@ url = "http://127.0.0.1:8000/v1"
 model = "nokeepai/Inkling-2-Mini-Prime-GGUF:Q4_K_M"   # Splash serves it (15-splash-fast.command); was unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M
 temperature = 0.6
 max_tokens = 16384        # reasoning counts too; Inkling reasons at length, so leave plenty of room
-history_messages = 40     # recent messages Jarvis remembers (each turn adds a status note, a question and a reply); trimmed by half at once
+history_tokens = 32000    # about how much of the conversation Jarvis remembers, in tokens (Splash's context is 1,010,000); past it, trimmed to the newest half at once
+# history_messages = 0    # optionally also a cap in messages (each turn adds a status note, a question and a reply); 0 = none
 extra = { reasoning_effort = "none" }   # merged verbatim into every request
 # Inkling-2-Mini writes a thinking message before every answer, even at reasoning_effort none
 # (~200 chars, ~0.4 s); enable_thinking=false and thinking budgets do not stop it. Jarvis hands it a
@@ -64,3 +65,6 @@ model = ""
 name = "Jarvis"
 system_prompt = ""        # empty = built-in prompt
 error_phrase = "Sorry, something went wrong on my end."   # spoken to the wearer when a turn fails
+
+[scripts]                 # Lua programs on the badges (badge_scripts/README.md)
+fetch = true              # their fetch(url): public web pages and APIs only, never this Mac or the LAN

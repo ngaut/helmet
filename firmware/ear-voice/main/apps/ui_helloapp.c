@@ -32,6 +32,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "cJSON.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -59,8 +61,19 @@ static lv_obj_t *s_scr, *s_caption, *s_code, *s_dot, *s_setup;
 static int64_t s_next_frame_us, s_next_battery_us, s_caption_until_us;
 static int s_last_link = -1, s_last_phase = -1;
 static uint32_t s_seen_mood;
-static bool s_pressed;
+static bool s_pressed, s_talking;
+static int64_t s_pressed_at_us, s_last_tap_us;
 static face_mood_t s_held = FACE_NEUTRAL;
+/* What a Lua script puts on the screen (script.c): a line of text, and its own drawing on a canvas
+   (240x240 RGB565 in PSRAM, made when first needed) shown instead of the face while Jarvis is idle. */
+static lv_obj_t *s_script_text, *s_canvas, *s_pad;
+static lv_color_t *s_canvas_buf;
+static uint32_t s_text_seq = UINT32_MAX, s_draw_seq;
+static bool s_drawn;
+
+#define TALK_AFTER_US 250000            /* a press this long is talking; shorter is a tap (the
+                                           microphone's 300 ms pre-roll keeps the first words) */
+#define DOUBLE_TAP_US 400000
 
 static void open_face(void);
 
@@ -107,10 +120,160 @@ static void on_press(lv_event_t *e)
     lv_event_code_t code = lv_event_get_code(e);
     if (code == LV_EVENT_PRESSED) {
         s_pressed = true;
-        voice_talk(true);
+        s_talking = false;
+        s_pressed_at_us = esp_timer_get_time();    /* talking starts in ui_helloapp_poll */
     } else if (s_pressed) {                 /* RELEASED or PRESS_LOST */
         s_pressed = false;
-        voice_talk(false);
+        if (s_talking) {
+            s_talking = false;
+            voice_talk(false);
+        } else if (code == LV_EVENT_RELEASED) {         /* a tap, for the script */
+            int64_t now = esp_timer_get_time();
+            bool second = now - s_last_tap_us < DOUBLE_TAP_US;
+            script_touch(second ? "double_tap" : "tap");
+            s_last_tap_us = second ? 0 : now;
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ the script's screen */
+static bool font_has(const lv_font_t *font, const char *text);
+static lv_color_t rgb_of(const cJSON *v)
+{
+    return lv_color_hex(cJSON_IsNumber(v) ? (uint32_t)v->valuedouble : 0xffffff);
+}
+
+static int num(const cJSON *sh, int i)
+{
+    const cJSON *v = cJSON_GetArrayItem(sh, i);
+    return cJSON_IsNumber(v) ? (int)v->valuedouble : 0;
+}
+
+static bool make_canvas(void)
+{
+    if (!s_canvas) {
+        s_canvas_buf = heap_caps_malloc(SDG_UI_SAFE_W * SDG_UI_SAFE_W * sizeof(lv_color_t), MALLOC_CAP_SPIRAM);
+        if (!s_canvas_buf) {
+            ESP_LOGW(TAG, "no memory for the script's drawing");
+            return false;
+        }
+        s_canvas = lv_canvas_create(s_scr);
+        lv_canvas_set_buffer(s_canvas, s_canvas_buf, SDG_UI_SAFE_W, SDG_UI_SAFE_W, LV_IMG_CF_TRUE_COLOR);
+        lv_obj_set_pos(s_canvas, SDG_UI_SAFE_X, SDG_UI_SAFE_Y);
+        lv_obj_clear_flag(s_canvas, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_move_foreground(s_canvas);              /* over the face and the lighting, */
+        lv_obj_move_foreground(s_code);                /* under the texts and the controls */
+        lv_obj_move_foreground(s_caption);
+        lv_obj_move_foreground(s_script_text);
+        lv_obj_move_foreground(s_pad);
+        lv_obj_move_foreground(lv_obj_get_parent(s_dot));
+    }
+    return true;
+}
+
+/* A picture (script picture()): w x h RGB565, scaled to fill the canvas (nearest pixel). */
+static void render_picture(const uint16_t *px, int w, int h)
+{
+    if (!make_canvas()) return;
+    const int S = SDG_UI_SAFE_W;
+    for (int y = 0; y < S; y++) {
+        const uint16_t *row = px + (y * h / S) * w;
+        for (int x = 0; x < S; x++) {
+            uint16_t v = row[x * w / S];                /* RGB565 */
+            s_canvas_buf[y * S + x] = lv_color_make((v >> 8) & 0xf8, (v >> 3) & 0xfc, (v << 3) & 0xf8);
+        }
+    }
+    lv_obj_invalidate(s_canvas);
+}
+
+/* shapes: badge_script's checked list ([kind, numbers..., text?, rgb, extra?]). */
+static void render_drawing(const char *json)
+{
+    cJSON *list = cJSON_Parse(json);
+    if (!cJSON_IsArray(list) || !make_canvas()) {
+        cJSON_Delete(list);
+        return;
+    }
+    lv_canvas_fill_bg(s_canvas, lv_color_black(), LV_OPA_COVER);
+    for (const cJSON *sh = list->child; sh; sh = sh->next) {
+        const char *kind = cJSON_GetArrayItem(sh, 0) ? cJSON_GetArrayItem(sh, 0)->valuestring : NULL;
+        if (!kind) continue;
+        int n = cJSON_GetArraySize(sh);
+        if (!strcmp(kind, "fill")) {
+            lv_canvas_fill_bg(s_canvas, rgb_of(cJSON_GetArrayItem(sh, 1)), LV_OPA_COVER);
+        } else if (!strcmp(kind, "circle") || !strcmp(kind, "rect")) {
+            bool circle = kind[0] == 'c';
+            int at = circle ? 4 : 5;
+            lv_draw_rect_dsc_t d;
+            lv_draw_rect_dsc_init(&d);
+            bool filled = n > at + 1 && num(sh, at + 1);
+            d.bg_color = d.border_color = rgb_of(cJSON_GetArrayItem(sh, at));
+            d.bg_opa = filled ? LV_OPA_COVER : LV_OPA_TRANSP;
+            d.border_width = filled ? 0 : 2;
+            if (circle) {
+                int r = num(sh, 3);
+                d.radius = LV_RADIUS_CIRCLE;
+                lv_canvas_draw_rect(s_canvas, num(sh, 1) - r, num(sh, 2) - r, 2 * r, 2 * r, &d);
+            } else {
+                lv_canvas_draw_rect(s_canvas, num(sh, 1), num(sh, 2), num(sh, 3), num(sh, 4), &d);
+            }
+        } else if (!strcmp(kind, "line")) {
+            lv_draw_line_dsc_t d;
+            lv_draw_line_dsc_init(&d);
+            d.color = rgb_of(cJSON_GetArrayItem(sh, 5));
+            d.width = n > 6 ? (lv_coord_t)LV_CLAMP(1, num(sh, 6), 20) : 2;
+            d.round_start = d.round_end = 1;
+            lv_point_t pts[2] = {{(lv_coord_t)num(sh, 1), (lv_coord_t)num(sh, 2)}, {(lv_coord_t)num(sh, 3), (lv_coord_t)num(sh, 4)}};
+            lv_canvas_draw_line(s_canvas, pts, 2, &d);
+        } else if (!strcmp(kind, "arc")) {
+            lv_draw_arc_dsc_t d;
+            lv_draw_arc_dsc_init(&d);
+            d.color = rgb_of(cJSON_GetArrayItem(sh, 6));
+            d.width = n > 7 ? (lv_coord_t)LV_CLAMP(1, num(sh, 7), 40) : 4;
+            int a0 = ((num(sh, 4) % 360) + 360) % 360, a1 = ((num(sh, 5) % 360) + 360) % 360;
+            lv_canvas_draw_arc(s_canvas, num(sh, 1), num(sh, 2), num(sh, 3), a0, a1, &d);
+        } else if (!strcmp(kind, "text")) {
+            const cJSON *t = cJSON_GetArrayItem(sh, 3);
+            lv_draw_label_dsc_t d;
+            lv_draw_label_dsc_init(&d);
+            d.color = rgb_of(cJSON_GetArrayItem(sh, 4));
+            d.font = &lv_font_montserrat_32;
+            if (cJSON_IsString(t) && font_has(&si_yuan_black_icon_16, t->valuestring)) d.font = &si_yuan_black_icon_16;
+            if (cJSON_IsString(t)) lv_canvas_draw_text(s_canvas, num(sh, 1), num(sh, 2), SDG_UI_SAFE_W, &d, t->valuestring);
+        }
+    }
+    cJSON_Delete(list);
+}
+
+/* Once a frame: the script's text line and drawing, from script.c. busy: Jarvis is not idle (the
+   face shows then, as the side lighting does). */
+static void script_screen(bool busy)
+{
+    char text[96];
+    uint32_t rgb, seq;
+    bool on = script_show(text, &rgb, &seq);
+    if (seq != s_text_seq) {
+        s_text_seq = seq;
+        lv_label_set_text(s_script_text, on ? text : "");
+        lv_obj_set_style_text_color(s_script_text, lv_color_hex(rgb), 0);
+        const lv_font_t *f = font_has(&lv_font_montserrat_32, text) ? &lv_font_montserrat_32 : &si_yuan_black_icon_16;
+        lv_obj_set_style_text_font(s_script_text, f, 0);
+    }
+    lv_obj_add_flag(s_script_text, on ? 0 : LV_OBJ_FLAG_HIDDEN);
+    if (on) lv_obj_clear_flag(s_script_text, LV_OBJ_FLAG_HIDDEN);
+    char *json;
+    uint16_t *pic;
+    int pw = 0, ph = 0;
+    if (script_drawing(&s_draw_seq, &json, &pic, &pw, &ph)) {
+        s_drawn = json || pic;
+        if (json) render_drawing(json);
+        if (pic) render_picture(pic, pw, ph);
+        free(json);
+        free(pic);
+    }
+    if (s_canvas) {
+        if (s_drawn && !busy) lv_obj_clear_flag(s_canvas, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_canvas, LV_OBJ_FLAG_HIDDEN);
     }
 }
 
@@ -142,9 +305,15 @@ static void on_menu_exit(void)
 {
     if (s_pressed) {
         s_pressed = false;
-        voice_talk(false);
+        if (s_talking) voice_talk(false);
+        s_talking = false;
     }
     s_scr = NULL;
+    s_script_text = s_canvas = NULL;                   /* (they went with the screen) */
+    free(s_canvas_buf);
+    s_canvas_buf = NULL;
+    s_text_seq = UINT32_MAX;
+    s_draw_seq = 0;
     ESP_LOGI(TAG, "exit");
 }
 
@@ -180,9 +349,11 @@ static void open_face(void)
     lv_obj_set_style_text_color(s_code, lv_color_white(), 0);
     s_caption = label(252, &si_yuan_black_icon_16);
     lv_obj_add_flag(s_caption, LV_OBJ_FLAG_HIDDEN);
+    s_script_text = label(196, &lv_font_montserrat_32);    /* a Lua script's show() */
+    lv_obj_add_flag(s_script_text, LV_OBJ_FLAG_HIDDEN);
 
     /* Hold-to-talk pad: the middle of the safe area, away from the top edge (control center). */
-    lv_obj_t *pad = lv_obj_create(s_scr);
+    lv_obj_t *pad = s_pad = lv_obj_create(s_scr);
     lv_obj_remove_style_all(pad);
     lv_obj_set_size(pad, SDG_UI_SAFE_W, 170);
     lv_obj_set_pos(pad, SDG_UI_SAFE_X, 100);
@@ -298,6 +469,7 @@ static void show_state(const voice_snapshot_t *v)
         glow = (uint8_t)sg;
     }
     bool busy = s_pressed || v->phase != VOICE_IDLE || v->link == JV_PAIRING;
+    script_screen(busy);
     helmet_light_draw(style, glow, glow > 0 && !busy);
     if (v->link == JV_ONLINE && (int)v->phase != s_last_phase) {
         s_last_phase = v->phase;
@@ -344,6 +516,11 @@ void ui_helloapp_poll(void)
     }
     s_next_frame_us = now + FRAME_US;
     script_tick();                    /* the script's events and timers (only where it has no task) */
+    voice_audio_pump();               /* a script's melody */
+    if (s_pressed && !s_talking && now - s_pressed_at_us >= TALK_AFTER_US) {
+        s_talking = true;             /* held: talk (the pre-roll covers the wait) */
+        voice_talk(true);
+    }
     voice_snapshot_t v;
     voice_snapshot(&v);
     show_state(&v);

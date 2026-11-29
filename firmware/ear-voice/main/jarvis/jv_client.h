@@ -48,6 +48,13 @@ typedef struct {
        Then set the new hash with jv_client_script_hash(). */
     const char *(*on_script)(const char *name, const char *code, void *user);
     void (*on_script_msg)(const char *data_json, void *user);        /* script_msg: data for the script */
+    /* script_reply: Jarvis's answer to jv_client_script_call (ok: result JSON, else error JSON). */
+    void (*on_script_reply)(int id, bool ok, const char *data_json, void *user);
+    /* script_invoke: Jarvis's language model calls a command the script registered; the script
+       answers with a script_call "result". */
+    void (*on_script_invoke)(int id, const char *name, const char *args_json, void *user);
+    /* script_picture: w x h RGB565 (little endian), base64, for the script's screen. */
+    void (*on_script_picture)(int w, int h, const char *rgb565_base64, void *user);
     void *user;
 } jv_config_t;
 
@@ -93,9 +100,13 @@ void jv_client_script_hash(jv_client_t *c, const char *hex);
    then does not send its script by itself. Cleared when a script is accepted. Any thread. */
 void jv_client_script_note(jv_client_t *c, const char *note);
 
-/* A script_event for Jarvis (name, data as JSON), sent from the network task when online; up to 8
-   wait. false when it was dropped. Any thread. */
+/* A script_event for Jarvis (name, data as JSON), sent from the network task when online;
+   wait (24, shared with script calls). false when it was dropped. Any thread. */
 bool jv_client_event(jv_client_t *c, const char *name, const char *data_json);
+
+/* A script's request for Jarvis (script_call {id, op, args}; it answers script_reply). false when
+   offline or the queue (shared with script_event) is full. Any thread. */
+bool jv_client_script_call(jv_client_t *c, int id, const char *op, const char *args_json);
 
 bool jv_client_online(jv_client_t *c);
 

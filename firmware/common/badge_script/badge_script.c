@@ -17,10 +17,15 @@ enum {
     MIN_PERIOD_MS = 20,
     HOOK_EVERY = 1000,          /* VM instructions between step checks */
     MAX_DEPTH = 8,              /* JSON nesting */
-    MAX_JSON = 4096,            /* bytes a send() may produce */
+    MAX_JSON = 16384,           /* bytes of JSON a send() or a request to Jarvis may carry */
     SEND_BURST = 20,            /* send(): at most 20 at once, then 10 a second */
     SEND_PER_S = 10,
     MAX_DELAY_MS = 0x3fffffff,  /* timers: about 12 days, so the wrapping clock compares right */
+    MAX_CALLS = 8,              /* requests to Jarvis waiting for an answer */
+    CALL_TIMEOUT_MS = 60000,    /* then the callback gets (nil, "timeout") */
+    MAX_SHOW = 96,              /* bytes of show() text */
+    MAX_NOTES = 64,             /* melody(): notes, and at most 8 s of them */
+    MAX_SOUND_MS = 8000,
 };
 
 typedef struct {
@@ -47,12 +52,32 @@ struct badge_script {
     int q_head, q_len;
     char name[32];
     char err[256];
-    bool held_face, held_light;
+    bool held_face, held_light, held_show, held_draw, held_brightness;
+    int sys;                    /* registry ref of the prelude's internals: {sync, invoke} */
+    struct { int id, ref; uint32_t at; } calls[MAX_CALLS];   /* id 0 = free */
+    int next_call;
     uint32_t send_tokens_ms;    /* send() rate: SEND_BURST tokens, one per 1000/SEND_PER_S ms */
     int send_tokens;
 };
 
 static uint32_t now_ms(badge_script_t *s) { return s->h.now_ms ? s->h.now_ms(s->h.user) : 0; }
+
+/* Event arguments (up to the size of Jarvis's answers, 16 KB and more): with the host's allocator
+   (PSRAM on the badge), not the internal RAM malloc() takes from. */
+static char *ev_dup(badge_script_t *s, const char *text)
+{
+    size_t n = strlen(text) + 1;
+    char *p = s->h.realloc ? s->h.realloc(NULL, n) : malloc(n);
+    if (p) memcpy(p, text, n);
+    return p;
+}
+
+static void ev_free(badge_script_t *s, char *p)
+{
+    if (!p) return;
+    if (s->h.realloc) s->h.realloc(p, 0);
+    else free(p);
+}
 
 static void logf_(badge_script_t *s, const char *fmt, ...)
 {
@@ -397,6 +422,346 @@ static int l_send(lua_State *L)
     return 1;
 }
 
+/* show(text [, ms [, color]]): a line of text on the screen; show(nil) hides it. */
+static const struct { const char *name; uint32_t rgb; } COLORS[] = {
+    {"white", 0xffffff}, {"red", 0xff3b30}, {"green", 0x34c759}, {"blue", 0x0a84ff}, {"yellow", 0xffd60a},
+    {"orange", 0xff9f0a}, {"cyan", 0x64d2ff}, {"magenta", 0xff2d92}, {"purple", 0xbf5af2}, {"pink", 0xff6b9a},
+    {"gray", 0x8e8e93}, {"black", 0x000000},
+};
+
+#define COLOR_HELP "a colour: a name (white, red, green, blue, yellow, orange, cyan, magenta, purple, pink, " \
+                   "gray, black) or \"#rrggbb\""
+
+/* A colour: a name above or "#rrggbb". */
+static bool parse_color(const char *c, uint32_t *rgb)
+{
+    if (!c) return false;
+    if (c[0] == '#' && strlen(c) == 7) {
+        char *end;
+        unsigned long v = strtoul(c + 1, &end, 16);
+        if (!*end) {
+            *rgb = (uint32_t)v;
+            return true;
+        }
+    }
+    for (size_t i = 0; i < sizeof COLORS / sizeof COLORS[0]; i++) {
+        if (!strcmp(c, COLORS[i].name)) {
+            *rgb = COLORS[i].rgb;
+            return true;
+        }
+    }
+    return false;
+}
+
+static uint32_t check_color(lua_State *L, int idx, uint32_t def)
+{
+    if (lua_isnoneornil(L, idx)) return def;
+    uint32_t rgb;
+    if (!parse_color(lua_tostring(L, idx), &rgb)) luaL_argerror(L, idx, COLOR_HELP);
+    return rgb;
+}
+
+static int l_show(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    if (lua_isnoneornil(L, 1)) {
+        s->held_show = false;
+        if (s->h.show) s->h.show(NULL, 0, 0, s->h.user);
+        return 0;
+    }
+    lua_settop(L, 3);                        /* (luaL_tolstring pushes: keep 1..3 the arguments) */
+    char text[MAX_SHOW];
+    size_t n;
+    const char *t = luaL_tolstring(L, 1, &n);
+    snprintf(text, sizeof text, "%s", t);
+    utf8_clean(text);
+    lua_Integer ms = luaL_optinteger(L, 2, 3000);
+    if (ms < 0) ms = 0;
+    if (ms > MAX_DELAY_MS) ms = MAX_DELAY_MS;
+    uint32_t rgb = check_color(L, 3, 0xffffff);
+    s->held_show = true;                     /* (hidden when the script goes) */
+    if (s->h.show) s->h.show(text, (int)ms, rgb, s->h.user);
+    return 0;
+}
+
+/* draw(shapes): the script's own picture instead of the face; draw(nil) gives the screen back.
+   shapes: a list of {"circle", x, y, r, color [, filled]}, {"rect", x, y, w, h, color [, filled]},
+   {"line", x1, y1, x2, y2, color [, width]}, {"arc", x, y, r, from_deg, to_deg, color [, width]},
+   {"text", x, y, text, color}; x, y in 0..239 (the screen's safe square), "background" first
+   shape {"fill", color}. Checked here, drawn by the screen's task. */
+static int l_draw(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    if (lua_isnoneornil(L, 1)) {
+        s->held_draw = false;
+        if (s->h.draw) s->h.draw(NULL, s->h.user);
+        return 0;
+    }
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_Integer n = (lua_Integer)lua_rawlen(L, 1);
+    luaL_argcheck(L, n >= 1 && n <= 64, 1, "a list of 1 to 64 shapes");
+    cJSON *out = cJSON_CreateArray();
+    char err[96] = "";
+    for (lua_Integer i = 1; i <= n && !err[0]; i++) {
+        lua_rawgeti(L, 1, i);
+        if (!lua_istable(L, -1)) {
+            snprintf(err, sizeof err, "shape %d is not a table", (int)i);
+            lua_pop(L, 1);
+            break;
+        }
+        int t = lua_gettop(L);
+        lua_rawgeti(L, t, 1);
+        const char *kind = lua_tostring(L, -1);
+        static const struct { const char *kind; int nums; } KINDS[] = {
+            {"fill", 0}, {"circle", 3}, {"rect", 4}, {"line", 4}, {"arc", 5}, {"text", 2}};
+        int nums = -1;
+        for (size_t k = 0; kind && k < sizeof KINDS / sizeof KINDS[0]; k++)
+            if (!strcmp(kind, KINDS[k].kind)) nums = KINDS[k].nums;
+        if (nums < 0) {
+            snprintf(err, sizeof err, "shape %d: kind is fill, circle, rect, line, arc or text", (int)i);
+            lua_pop(L, 2);
+            break;
+        }
+        cJSON *sh = cJSON_CreateArray();
+        cJSON_AddItemToArray(sh, cJSON_CreateString(kind));
+        lua_pop(L, 1);
+        for (int k = 0; k < nums && !err[0]; k++) {
+            lua_rawgeti(L, t, k + 2);
+            if (!lua_isnumber(L, -1)) snprintf(err, sizeof err, "shape %d (%s): number %d missing", (int)i, kind, k + 1);
+            else cJSON_AddItemToArray(sh, cJSON_CreateNumber(lua_tonumber(L, -1)));
+            lua_pop(L, 1);
+        }
+        int at = nums + 2;
+        if (!err[0] && !strcmp(kind, "text")) {
+            lua_rawgeti(L, t, at++);
+            char text[MAX_SHOW];
+            snprintf(text, sizeof text, "%s", lua_isstring(L, -1) ? lua_tostring(L, -1) : "");
+            utf8_clean(text);
+            cJSON_AddItemToArray(sh, cJSON_CreateString(text));
+            lua_pop(L, 1);
+        }
+        if (!err[0]) {
+            lua_rawgeti(L, t, at++);
+            uint32_t rgb = 0xffffff;
+            if (!lua_isnil(L, -1) && !(lua_type(L, -1) == LUA_TSTRING && parse_color(lua_tostring(L, -1), &rgb)))
+                snprintf(err, sizeof err, "shape %d (%s): %s", (int)i, kind, "colour: a name or \"#rrggbb\"");
+            lua_pop(L, 1);
+            cJSON_AddItemToArray(sh, cJSON_CreateNumber(rgb));
+            lua_rawgeti(L, t, at);                                  /* filled / width */
+            if (lua_isboolean(L, -1)) cJSON_AddItemToArray(sh, cJSON_CreateNumber(lua_toboolean(L, -1)));
+            else if (lua_isnumber(L, -1)) cJSON_AddItemToArray(sh, cJSON_CreateNumber(lua_tonumber(L, -1)));
+            lua_pop(L, 1);
+        }
+        cJSON_AddItemToArray(out, sh);
+        lua_settop(L, t - 1);
+    }
+    if (err[0]) {
+        cJSON_Delete(out);
+        return luaL_argerror(L, 1, err);
+    }
+    char *json = cJSON_PrintUnformatted(out);
+    cJSON_Delete(out);
+    if (!json) return luaL_error(L, "draw: out of memory");
+    s->held_draw = true;
+    if (s->h.draw) s->h.draw(json, s->h.user);
+    free(json);
+    return 0;
+}
+
+/* tone(freq, ms [, volume]) and melody({{freq, ms [, volume]}, ...}): through the speaker when
+   Jarvis is not speaking; freq 0 is a rest. Returns false when it cannot play now. */
+static int play_notes(lua_State *L, int list)
+{
+    badge_script_t *s = self(L);
+    lua_Integer n = (lua_Integer)lua_rawlen(L, list);
+    luaL_argcheck(L, n >= 1 && n <= MAX_NOTES, 1, "1 to 64 notes");
+    cJSON *out = cJSON_CreateArray();
+    long total = 0;
+    const char *err = NULL;
+    for (lua_Integer i = 1; i <= n && !err; i++) {
+        lua_rawgeti(L, list, i);
+        if (!lua_istable(L, -1)) {
+            err = "each note is {freq, ms [, volume]}";
+        } else {
+            lua_rawgeti(L, -1, 1);
+            lua_rawgeti(L, -2, 2);
+            lua_rawgeti(L, -3, 3);
+            lua_Number f = lua_tonumber(L, -3), ms = lua_tonumber(L, -2);
+            lua_Number v = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : 60;
+            lua_pop(L, 3);
+            if (!(f == 0 || (f >= 50 && f <= 8000))) err = "freq: 0 (a rest) or 50 to 8000 Hz";
+            else if (!(ms >= 10 && ms <= 2000)) err = "ms: 10 to 2000 a note";
+            else if (!(v >= 0 && v <= 100)) err = "volume: 0 to 100";
+            else {
+                total += (long)ms;
+                cJSON *nt = cJSON_CreateArray();
+                cJSON_AddItemToArray(nt, cJSON_CreateNumber((int)f));
+                cJSON_AddItemToArray(nt, cJSON_CreateNumber((int)ms));
+                cJSON_AddItemToArray(nt, cJSON_CreateNumber((int)v));
+                cJSON_AddItemToArray(out, nt);
+            }
+        }
+        lua_pop(L, 1);
+    }
+    if (!err && total > MAX_SOUND_MS) err = "at most 8 s of sound at once";
+    if (err) {
+        cJSON_Delete(out);
+        return luaL_argerror(L, 1, err);
+    }
+    char *json = cJSON_PrintUnformatted(out);
+    cJSON_Delete(out);
+    bool ok = json && s->h.sound && s->h.sound(json, s->h.user);
+    free(json);
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+static int l_tone(lua_State *L)
+{
+    lua_Number f = luaL_checknumber(L, 1), ms = luaL_checknumber(L, 2);
+    lua_Number v = luaL_optnumber(L, 3, 60);
+    lua_settop(L, 0);
+    lua_createtable(L, 1, 0);
+    lua_createtable(L, 3, 0);
+    lua_pushnumber(L, f);
+    lua_rawseti(L, -2, 1);
+    lua_pushnumber(L, ms);
+    lua_rawseti(L, -2, 2);
+    lua_pushnumber(L, v);
+    lua_rawseti(L, -2, 3);
+    lua_rawseti(L, -2, 1);
+    return play_notes(L, 1);
+}
+
+static int l_melody(lua_State *L)
+{
+    luaL_checktype(L, 1, LUA_TTABLE);
+    return play_notes(L, 1);
+}
+
+static int l_battery(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    int b = s->h.battery ? s->h.battery(s->h.user) : -1;
+    if (b < 0) lua_pushnil(L);
+    else lua_pushinteger(L, b);
+    return 1;
+}
+
+/* _call(op, args [, fn]): a request for Jarvis (say, ask, tool, clock, remember, recall: the
+   prelude below wraps them). fn(result) or fn(nil, error) when the answer comes (or after 60 s).
+   Returns false when it could not be sent (offline, or 8 already waiting). */
+static int l_call(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    const char *op = luaL_checkstring(L, 1);
+    luaL_argcheck(L, strlen(op) < 16, 1, "op too long");
+    bool has_fn = !lua_isnoneornil(L, 3);
+    if (has_fn) luaL_checktype(L, 3, LUA_TFUNCTION);
+    int slot = -1;
+    for (int i = 0; i < MAX_CALLS && slot < 0; i++)
+        if (!s->calls[i].id) slot = i;
+    if (has_fn && slot < 0) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    long budget = MAX_JSON;
+    cJSON *j = to_json(L, 2, 0, &budget);
+    char *args = budget >= 0 ? cJSON_PrintUnformatted(j) : NULL;
+    cJSON_Delete(j);
+    if (!args) return luaL_error(L, "%s: the request is too large (at most %d bytes of JSON)", op, MAX_JSON);
+    int id = ++s->next_call;
+    if (id <= 0) id = s->next_call = 1;
+    bool ok = s->h.call && s->h.call(id, op, args, s->h.user);
+    free(args);
+    if (ok && has_fn) {
+        lua_pushvalue(L, 3);
+        s->calls[slot].ref = luaL_ref(L, LUA_REGISTRYINDEX);
+        s->calls[slot].id = id;
+        s->calls[slot].at = now_ms(s);
+    }
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+/* The answers' wrappers: what a script calls. */
+static int l_brightness(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    int pct = -1;
+    if (!lua_isnoneornil(L, 1)) {
+        lua_Integer p = luaL_checkinteger(L, 1);
+        pct = p < 5 ? 5 : p > 100 ? 100 : (int)p;          /* never quite dark */
+    }
+    s->held_brightness = pct >= 0;
+    if (s->h.brightness) s->h.brightness(pct, s->h.user);
+    return 0;
+}
+
+static int l_mic_level(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    int v = s->h.mic_level ? s->h.mic_level(s->h.user) : -1;
+    if (v < 0) lua_pushnil(L);
+    else lua_pushinteger(L, v);
+    return 1;
+}
+
+static int l_hooks(lua_State *L)               /* the prelude hands over its internals, once */
+{
+    badge_script_t *s = self(L);
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_pushvalue(L, 1);
+    s->sys = luaL_ref(L, LUA_REGISTRYINDEX);
+    lua_pushnil(L);
+    lua_setglobal(L, "_hooks");
+    return 0;
+}
+
+static const char PRELUDE[] =
+    "local call = _call _call = nil\n"
+    "function say(text) return call('say', {text = tostring(text)}) end\n"
+    "function ask(prompt, fn) return call('ask', {prompt = tostring(prompt)}, fn) end\n"
+    "function jarvis(tool, args, fn) return call('tool', {name = tostring(tool), args = args or {}}, fn) end\n"
+    "function clock(fn) return call('clock', {}, fn) end\n"
+    "function remember(key, value) return call('remember', {key = tostring(key), value = value}) end\n"
+    "function recall(key, fn) return call('recall', {key = tostring(key)}, fn) end\n"
+    "function fetch(url, fn) return call('fetch', {url = tostring(url)}, fn) end\n"
+    "function tell(text) return call('turn', {text = tostring(text)}) end\n"
+    "function status(text) return call('status', {text = text ~= nil and tostring(text) or nil}) end\n"
+    "function picture(source, fn)\n"
+    "  if source == nil then draw(nil) return true end\n"
+    "  draw({{'fill', 'black'}})\n"                     /* the screen is the script's until draw(nil) */
+    "  return call('picture', {source = tostring(source)}, fn)\n"
+    "end\n"
+    /* command(): a tool for Jarvis's language model, which calls fn(details) and gets its result */
+    "local commands, dirty = {}, true\n"
+    "local function sync()\n"
+    "  if not dirty then return end\n"
+    "  local list = {}\n"
+    "  for name, c in pairs(commands) do list[#list + 1] = {name = name, description = c.d} end\n"
+    "  if call('commands', {list = list}) then dirty = false end\n"
+    "end\n"
+    "function command(name, description, fn)\n"
+    "  if type(name) ~= 'string' or not name:match('^[a-z][a-z0-9_]*$') or #name > 24 then\n"
+    "    error('command name: a-z, 0-9 and _, starting with a letter, 24 at most', 2) end\n"
+    "  if description == nil and fn == nil then commands[name] = nil else\n"
+    "    if type(description) ~= 'string' or type(fn) ~= 'function' then\n"
+    "      error('command(name, description, fn)', 2) end\n"
+    "    local n = 0 for _ in pairs(commands) do n = n + 1 end\n"
+    "    if not commands[name] and n >= 8 then error('8 commands at most', 2) end\n"
+    "    commands[name] = {d = description:sub(1, 300), fn = fn} end\n"
+    "  dirty = true sync()\n"
+    "end\n"
+    "local function invoke(id, name, args)\n"
+    "  local c = commands[name]\n"
+    "  if not c then call('result', {id = id, ok = false, error = 'no such command: ' .. tostring(name)}) return end\n"
+    "  local ok, r = pcall(c.fn, args)\n"
+    "  if ok then call('result', {id = id, ok = true, result = r})\n"
+    "  else call('result', {id = id, ok = false, error = tostring(r)}) end\n"
+    "end\n"
+    "_hooks({sync = function() dirty = true sync() end, invoke = invoke})\n";
+
 /* pcall, xpcall and coroutine.resume catch errors, so a script could catch "ran too long" and
    carry on forever. These versions pass that one error on. */
 static int rethrow_if_over(lua_State *L)
@@ -464,7 +829,10 @@ static int open_sandbox(lua_State *L)
     lua_pop(L, 1);
     static const luaL_Reg api[] = {
         {"print", l_print}, {"now", l_now},   {"after", l_after}, {"every", l_every}, {"cancel", l_cancel},
-        {"on", l_on},       {"face", l_face}, {"light", l_light}, {"send", l_send},   {NULL, NULL},
+        {"on", l_on},       {"face", l_face}, {"light", l_light}, {"send", l_send},   {"show", l_show},
+        {"draw", l_draw},   {"tone", l_tone}, {"melody", l_melody}, {"battery", l_battery}, {"_call", l_call},
+        {"brightness", l_brightness}, {"mic_level", l_mic_level}, {"_hooks", l_hooks},
+        {NULL, NULL},
     };
     lua_pushglobaltable(L);
     luaL_setfuncs(L, api, 0);
@@ -480,6 +848,8 @@ static int open_sandbox(lua_State *L)
     lua_pop(L, 1);
     lua_newtable(L);
     s->handlers = luaL_ref(L, LUA_REGISTRYINDEX);
+    if (luaL_loadbufferx(L, PRELUDE, sizeof PRELUDE - 1, "=prelude", "t") != LUA_OK) return lua_error(L);
+    lua_call(L, 0, 0);
     return 0;
 }
 
@@ -501,9 +871,13 @@ static void unload(badge_script_t *s)
         s->L = NULL;
     }
     memset(s->timers, 0, sizeof s->timers);
+    memset(s->calls, 0, sizeof s->calls);          /* their functions went with the state */
     if (s->held_face && s->h.face) s->h.face(NULL, s->h.user);
     if (s->held_light && s->h.light) s->h.light(BADGE_SCRIPT_NO_STYLE, 0, s->h.user);
-    s->held_face = s->held_light = false;
+    if (s->held_show && s->h.show) s->h.show(NULL, 0, 0, s->h.user);
+    if (s->held_draw && s->h.draw) s->h.draw(NULL, s->h.user);
+    if (s->held_brightness && s->h.brightness) s->h.brightness(-1, s->h.user);
+    s->held_face = s->held_light = s->held_show = s->held_draw = s->held_brightness = false;
     s->name[0] = 0;
 }
 
@@ -513,7 +887,7 @@ const char *badge_script_load(badge_script_t *s, const char *name, const char *c
 {
     unload(s);
     event_t e;
-    while (pop_event(s, &e)) free(e.args);     /* events for the old script */
+    while (pop_event(s, &e)) ev_free(s, e.args);     /* events for the old script */
     s->err[0] = 0;
     if (!code || !*code) return NULL;
     size_t len = strlen(code);
@@ -568,7 +942,7 @@ void badge_script_event(badge_script_t *s, const char *name, const char *args_js
     if (s->q_len < MAX_EVENTS) {
         event_t *e = &s->queue[(s->q_head + s->q_len) % MAX_EVENTS];
         snprintf(e->name, sizeof e->name, "%s", name);
-        e->args = args_json ? strdup(args_json) : NULL;
+        e->args = args_json ? ev_dup(s, args_json) : NULL;
         s->q_len++;
     }
     if (s->h.unlock) s->h.unlock(s->h.user);
@@ -597,6 +971,43 @@ static int dispatch_p(lua_State *L)
     const char *name = lua_touserdata(L, 1);
     const cJSON *a = lua_touserdata(L, 2);
     lua_settop(L, 0);
+    if (!strcmp(name, "_reply")) {                 /* [id, ok, data]: an answer from Jarvis */
+        const cJSON *id = cJSON_GetArrayItem(a, 0), *ok = cJSON_GetArrayItem(a, 1), *data = cJSON_GetArrayItem(a, 2);
+        for (int i = 0; i < MAX_CALLS; i++) {
+            if (!s->calls[i].id || !cJSON_IsNumber(id) || s->calls[i].id != id->valueint) continue;
+            lua_rawgeti(L, LUA_REGISTRYINDEX, s->calls[i].ref);
+            luaL_unref(L, LUA_REGISTRYINDEX, s->calls[i].ref);
+            s->calls[i].id = 0;
+            if (cJSON_IsTrue(ok)) {
+                push_json(L, data, 0);
+                lua_call(L, 1, 0);
+            } else {
+                lua_pushnil(L);
+                lua_pushstring(L, cJSON_IsString(data) ? data->valuestring : "failed");
+                lua_call(L, 2, 0);
+            }
+            break;
+        }
+        return 0;
+    }
+    if (!strcmp(name, "_invoke")) {                /* [id, name, args]: Jarvis runs one of the script's commands */
+        lua_rawgeti(L, LUA_REGISTRYINDEX, s->sys);
+        lua_getfield(L, -1, "invoke");
+        lua_remove(L, -2);
+        int k = 0;
+        for (const cJSON *x = cJSON_IsArray(a) ? a->child : NULL; x && k < 3; x = x->next, k++) push_json(L, x, 0);
+        lua_call(L, k, 0);
+        return 0;
+    }
+    if (!strcmp(name, "link")) {                   /* online again: tell Jarvis the commands */
+        const cJSON *st = cJSON_GetArrayItem(a, 0);
+        if (cJSON_IsString(st) && !strcmp(st->valuestring, "online")) {
+            lua_rawgeti(L, LUA_REGISTRYINDEX, s->sys);
+            lua_getfield(L, -1, "sync");
+            lua_call(L, 0, 0);
+            lua_settop(L, 0);
+        }
+    }
     lua_rawgeti(L, LUA_REGISTRYINDEX, s->handlers);
     lua_getfield(L, -1, name);
     if (!lua_isfunction(L, -1)) return 0;
@@ -628,10 +1039,17 @@ void badge_script_tick(badge_script_t *s)
     event_t e;
     while (pop_event(s, &e)) {
         if (s->L) dispatch(s, &e);
-        free(e.args);
+        ev_free(s, e.args);
     }
     if (!s->L) return;
     uint32_t now = now_ms(s);
+    for (int i = 0; i < MAX_CALLS && s->L; i++) {   /* no answer for a minute: tell the script */
+        if (!s->calls[i].id || now - s->calls[i].at < CALL_TIMEOUT_MS) continue;
+        char args[48];
+        snprintf(args, sizeof args, "[%d,false,\"timeout\"]", s->calls[i].id);
+        event_t e = {.name = "_reply", .args = args};
+        dispatch(s, &e);
+    }
     for (int i = 0; i < MAX_TIMERS && s->L; i++) {
         timer_t_ *t = &s->timers[i];
         if (!t->id || (int32_t)(now - t->due) < 0) continue;
@@ -656,6 +1074,16 @@ void badge_script_free(badge_script_t *s)
     if (!s) return;
     unload(s);
     event_t e;
-    while (pop_event(s, &e)) free(e.args);
+    while (pop_event(s, &e)) ev_free(s, e.args);
     free(s);
+}
+
+void badge_script_reply(badge_script_t *s, int id, bool ok, const char *data_json)
+{
+    size_t n = (data_json ? strlen(data_json) : 4) + 32;
+    char *a = s->h.realloc ? s->h.realloc(NULL, n) : malloc(n);
+    if (!a) return;
+    snprintf(a, n, "[%d,%s,%s]", id, ok ? "true" : "false", data_json && *data_json ? data_json : "null");
+    badge_script_event(s, "_reply", a);
+    ev_free(s, a);
 }

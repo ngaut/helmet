@@ -43,6 +43,9 @@ SIM_IMPORT(audio_flush) void js_audio_flush(void);
 SIM_IMPORT(speaker_level) int js_speaker_level(void);           /* -1: nothing playing */
 SIM_IMPORT(light_tx) void js_light_tx(const uint8_t *frame, int len, int channel);
 SIM_IMPORT(status_tx) void js_status_tx(const uint8_t *frame, int len, int channel);   /* visor status broadcast */
+SIM_IMPORT(backlight) void js_backlight(int percent);
+
+void sdgoods_lcd_set_backlight(uint8_t light) { js_backlight(light); }
 
 int sim_battery = 87;
 static uint16_t fb[W * W];

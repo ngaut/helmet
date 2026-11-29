@@ -41,7 +41,7 @@ from . import protocol as P
 log = logging.getLogger("jarvis.scripts")
 MAX_CODE = 32 * 1024            # BADGE_SCRIPT_MAX_CODE in badge_script.h
 MAX_FRAME = 60000               # the whole script message as sent: the badge takes frames up to 64 KB (RX_CAP)
-MAX_MSG = 4096                  # what the badge's send() allows, used for script_msg too
+MAX_MSG = 16384                 # what the badge's send() allows (MAX_JSON), used for script_msg too
 STATUS_WAIT = 6.0               # the badge answers within its own 5 s load timeout
 _NAME = re.compile(r"^[A-Za-z0-9_-]{1,31}$")
 
@@ -159,6 +159,11 @@ async def sync(sess, ctx):
 
 def handle(sess, ctx, m):
     t = m.get("type")
+    if t == P.SCRIPT_CALL:
+        task = asyncio.create_task(answer_call(sess, ctx, m))
+        ctx.setdefault("script_tasks", set()).add(task)
+        task.add_done_callback(ctx["script_tasks"].discard)
+        return
     if t == P.SCRIPT_STATUS:
         h = m.get("hash")
         sess.script_hash = h if isinstance(h, str) else ""
@@ -281,8 +286,10 @@ def setup(app, ctx_key):
 # ---------------------------------------------------------------- written by Jarvis's LLM
 GEN_MARK = "You write Lua programs for an ear badge"        # (tests/fake_services.py knows this line)
 MOODS = "neutral, happy, sad, angry, surprised, sleepy, thinking, love"
-GEN_SYSTEM = GEN_MARK + """ on a helmet: an ESP32 with a round screen that shows a face, and side
-lighting (reactor art on both ears). Reply with one ```lua code block holding the whole program,
+GEN_SYSTEM = GEN_MARK + """ on a helmet: an ESP32 with a round touch screen that shows a face, a
+speaker, side lighting (reactor art on both ears), and Jarvis (the assistant on a Mac, with its
+language model, voice, camera and the helmet's visor and turret) one request away. Reply with one
+```lua code block holding the whole program,
 and nothing else. Its first line is a comment saying in a few words what it does, in the language
 of the request.
 
@@ -299,12 +306,55 @@ The program runs in a sandbox (Lua 5.4). These are the only things it can use:
       "text"    (kind, text)             kind "transcript" (what the wearer said) or "reply" (Jarvis)
       "visor"   (v)                      v.online, v.open, v.moving (booleans)
       "message" (data)                   data sent to the program by Jarvis
+      "touch"   (kind)                   the wearer tapped the screen: "tap" or "double_tap"
   face(mood)                   hold a face: """ + MOODS + """; face(nil) gives it back
   light(style, glow)           hold the side lighting on both ears: style "core", "ring" or "arcs",
                                glow 0 (dark) .. 255 (bright); light(nil) gives it back to the visor
-  send(name, data)             tell Jarvis something (shows in its log)
+  show(text [, ms [, color]])  a line of text on the screen (3000 ms by default, 0 = until
+                               show(nil)); colours: white, red, green, blue, yellow, orange, cyan,
+                               magenta, purple, pink, gray, black, or "#rrggbb"
+  draw(shapes) / draw(nil)     the program's own picture instead of the face while Jarvis is idle;
+                               a list of shapes, x and y from 0 to 239 (the middle is 120, 120):
+                                 {"fill", color}  {"circle", x, y, r, color [, filled]}
+                                 {"rect", x, y, w, h, color [, filled]}  {"line", x1, y1, x2, y2, color [, width]}
+                                 {"arc", x, y, r, from_deg, to_deg, color [, width]}  {"text", x, y, text, color}
+                               call draw again to change it (e.g. from every() for animation)
+  tone(freq, ms [, volume])    a beep (freq 50..8000 Hz, ms 10..2000, volume 0..100); false while
+                               Jarvis speaks
+  melody(notes)                notes = {{freq, ms [, volume]}, ...}; freq 0 is a rest; 8 s at most
+  battery()                    battery percent, or nil
+  mic_level()                  how loud it is around the wearer now, 0 (quiet) .. 100, or nil
+  brightness(percent)          the screen's backlight, 5..100; brightness(nil) gives it back
+  Through Jarvis (each takes a moment; fn(result) or fn(nil, error); returns false when it cannot
+  be sent, e.g. offline):
+  say(text)                    Jarvis says it aloud (not while it talks with the wearer; 6 a minute)
+  ask(prompt, fn)              fn(answer): a text answer from Jarvis's language model, as long as the
+                               prompt asks for (prompt up to 64000 characters, answer up to 16 KB;
+                               6 a minute)
+  jarvis(tool, args, fn)       a helmet action: "visor_set" {open=true/false}, "turret_aim"
+                               {yaw=-180..180, pitch=-35..60}, "turret_home" {}, "badge_face" {mood=...},
+                               "status_get" {} (battery, visor, ...), "time_now" {}, "look"
+                               {question="..."} (fn(result): result.answer is what the camera sees)
+  clock(fn)                    fn(t): local time t.year, t.month, t.day, t.hour, t.min, t.sec, t.wday
+                               (1 = Sunday)
+  remember(key, value)         keep a value on the Mac across restarts; recall(key, fn): fn(value)
+  fetch(url, fn)               GET a public web page or API through the Mac (12 a minute):
+                               fn(r): r.status, r.type, and r.json (small JSON, as a table) or
+                               r.body (the first 15 KB of text; HTML as plain text)
+  tell(text)                   Jarvis takes text as if the wearer had said it and answers aloud,
+                               using any of its tools (6 a minute)
+  status(text)                 a line in Jarvis's own status note, so it knows what the program is
+                               doing (e.g. "focus timer: 12 min left"); status(nil) clears it
+  picture(source [, fn])       a picture instead of the face: "camera" (what the helmet's camera
+                               sees now) or the URL of a public image; picture(nil) ends it
+  command(name, description, fn)   teach Jarvis a new command: when the wearer asks for it, Jarvis's
+                               language model calls fn(details) (details: a string or nil) and
+                               uses what fn returns (a string or a table) in its answer. name:
+                               a-z, 0-9, _; description: what it does and when to use it.
+                               command(name) removes it; 8 at most
+  send(name, data)             tell Jarvis something (shows in its log); 16 KB of JSON at most
   string, table, math, utf8, coroutine and the safe base functions. There is no io, os,
-  require, load, dofile or debug, and no sound, motors or network.
+  require, load, dofile or debug.
 
 Who is who: "Jarvis" is the assistant; Jarvis speaking is phase "speaking", Jarvis thinking is
 phase "thinking". "The wearer" is the person wearing the helmet; the wearer talking is phase
@@ -320,6 +370,29 @@ memory, 16 timers. An error stops only that call.
 Rules: keep it short (under 60 lines). To restart a timer, cancel(t) first, then t = after(...). When an effect ends, give things back (light(nil),
 face(nil)) unless the request wants it to stay. Keep what the current program does unless the
 request changes it.
+
+Example, "a 25-minute focus timer I can start by voice":
+```lua
+-- a focus timer Jarvis can start and ask about
+local ends, t
+local function stop() if t then cancel(t); t = nil end ends = nil show(nil) end
+command("focus_start", "Start a focus timer; details: the minutes (25 if not said)", function(d)
+  local m = tonumber(d and d:match("%d+")) or 25
+  stop()
+  ends = now() + m * 60000
+  show(m .. " min", 0, "orange")
+  t = every(1000, function()
+    local left = ends - now()
+    if left <= 0 then stop() melody({{880, 200}, {0, 100}, {880, 200}}) say("Time is up.") return end
+    show(string.format("%d:%02d", left // 60000, left // 1000 % 60), 0, "orange")
+  end)
+  return "started for " .. m .. " minutes"
+end)
+command("focus_left", "How long the focus timer still runs", function()
+  if not ends then return "no timer runs" end
+  return string.format("%d minutes left", (ends - now()) // 60000)
+end)
+```
 
 Example, "pulse the side lights while you think":
 ```lua
@@ -379,13 +452,12 @@ async def program(hv, request, reset=False):
     llm = ctx["llm"]
     messages = [{"role": "system", "content": GEN_SYSTEM + "\nThe badge runs this program now:\n```lua\n"
                  + (current.strip() or "-- (none)") + "\n```"},
-                {"role": "user", "content": str(request)[:1000]}]
+                {"role": "user", "content": str(request)[:8000]}]
     t0 = time.monotonic()
     last_err = None
     for attempt in range(GEN_TRIES):
         try:
-            text, _ = await llm.stream(messages, None, lambda s: None,
-                                       overrides={"temperature": 0.2, "max_tokens": 3000})
+            text, _ = await llm.stream(messages, None, lambda s: None, overrides={"temperature": 0.2})
         except Exception as e:                                        # noqa: BLE001
             return {"ok": False, "error": f"could not write it: {e}"}
         code = _code_of(text)
@@ -407,3 +479,324 @@ async def program(hv, request, reset=False):
     if wanted(ctx, helmet, node) == current:
         await try_on(sess, ctx, current)
     return {"ok": False, "error": f"the program did not work: {last_err}"}
+
+
+# ---------------------------------------------------------------- what scripts ask of Jarvis
+# A script's say / ask / jarvis / clock / remember / recall (badge_script.h) arrive as script_call
+# {id, op, args} and get script_reply {id, ok, result | error}. Rates are per badge, a minute.
+SCRIPT_TOOLS = {"visor_set", "turret_aim", "turret_home", "badge_face", "status_get", "time_now", "look"}
+RATES = {"say": 6, "ask": 6, "look": 6, "move": 20, "fetch": 12, "turn": 6, "picture": 12}   # move: visor and turret
+PICTURE = 120                       # pictures go to the badge 120 x 120 (RGB565, 29 KB), shown at 240
+CMD_PREFIX = "cmd_"                 # a script's commands, as Jarvis's tools: cmd_<name>
+INVOKE_WAIT = 8.0
+FETCH_BYTES, FETCH_BODY = 1024 * 1024, 15000     # read at most; bytes of text handed to the script
+ASK_SYSTEM = ("A small program on the helmet's ear badge asks you something. Answer in plain text, in the "
+              "language of the question, as long as the question needs (briefly unless it asks for more); "
+              "no Markdown.")
+ASK_PROMPT, ASK_ANSWER = 64000, 16000      # characters in; bytes back (the badge's frames are 64 KB)
+
+
+def _cut(text, nbytes):
+    """text, at most nbytes of UTF-8 (whole characters)."""
+    b = text.encode()
+    return text if len(b) <= nbytes else b[:nbytes].decode("utf-8", "ignore")
+MEMORY_KEYS, MEMORY_BYTES = 64, 16384
+
+
+def _rate_ok(sess, kind):
+    now = time.monotonic()
+    hits = sess.__dict__.setdefault("script_rates", {}).setdefault(kind, collections.deque())
+    while hits and now - hits[0] > 60:
+        hits.popleft()
+    if len(hits) >= RATES[kind]:
+        return False
+    hits.append(now)
+    return True
+
+
+def _memory_path(ctx, sess):
+    return path_for(ctx, sess.helmet, sess.node).with_suffix(".memory.json")
+
+
+def _memory(ctx, sess):
+    try:
+        d = json.loads(_memory_path(ctx, sess).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+async def speak(sess, ctx, text):
+    """Jarvis says `text` on this badge, outside a turn (a script's say)."""
+    await sess.send(P.REPLY, text=text)
+    async for chunk in ctx["tts"].synth(text):
+        await sess.send_audio(chunk)
+    await sess.send(P.AUDIO_END)
+
+
+async def _do(sess, ctx, op, args):
+    """The result of one call; raises ValueError with what to tell the script."""
+    if op == "clock":
+        t = time.localtime()
+        return {"year": t.tm_year, "month": t.tm_mon, "day": t.tm_mday, "hour": t.tm_hour, "min": t.tm_min,
+                "sec": t.tm_sec, "wday": (t.tm_wday + 1) % 7 + 1, "yday": t.tm_yday}      # wday 1 = Sunday, like Lua
+    if op == "remember":
+        key, value = str(args.get("key", ""))[:64], args.get("value")
+        if not key:
+            raise ValueError("a key is needed")
+        mem = _memory(ctx, sess)
+        if value is None:
+            mem.pop(key, None)
+        else:
+            mem[key] = value
+        text = json.dumps(mem, ensure_ascii=False)
+        if len(mem) > MEMORY_KEYS or len(text.encode()) > MEMORY_BYTES:
+            raise ValueError(f"memory full ({MEMORY_KEYS} keys, {MEMORY_BYTES // 1024} KB)")
+        p = _memory_path(ctx, sess)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        return True
+    if op == "recall":
+        return _memory(ctx, sess).get(str(args.get("key", ""))[:64])
+    if op == "say":
+        text = str(args.get("text", "")).strip()[:300]
+        if not text:
+            raise ValueError("nothing to say")
+        if sess.turn_task and not sess.turn_task.done():
+            raise ValueError("Jarvis is talking with the wearer")
+        if not _rate_ok(sess, "say"):
+            raise ValueError("too many say() a minute")
+        await speak(sess, ctx, text)
+        return {"said": text}
+    if op == "ask":
+        prompt = str(args.get("prompt", "")).strip()[:ASK_PROMPT]
+        if not prompt:
+            raise ValueError("nothing to ask")
+        if not _rate_ok(sess, "ask"):
+            raise ValueError("too many ask() a minute")
+        text, _ = await ctx["llm"].stream([{"role": "system", "content": ASK_SYSTEM}, {"role": "user", "content": prompt}],
+                                         None, lambda s: None, overrides={"temperature": 0.3})
+        return _cut((text or "").strip(), ASK_ANSWER)
+    if op == "tool":
+        from . import tools, turn
+        from .helmet import Helmet
+        name, targs = str(args.get("name", "")), args.get("args") or {}
+        if name not in SCRIPT_TOOLS:
+            raise ValueError(f"not a tool for programs: {name} (they can use {', '.join(sorted(SCRIPT_TOOLS))})")
+        if not isinstance(targs, dict):
+            raise ValueError("args must be a table")
+        kind = "look" if name == "look" else "move" if name in ("visor_set", "turret_aim", "turret_home") else None
+        if kind and not _rate_ok(sess, kind):
+            raise ValueError(f"too many {name} a minute")
+        if name == "look":
+            q = str(targs.get("question") or "What do you see?")[:300]
+            return await turn.look(ctx, sess, q, json.dumps({"question": q}), lambda s: None, {})
+        return await tools.execute(Helmet(ctx, sess), name, json.dumps(targs))
+    if op == "commands":
+        cmds = []
+        for c in (args.get("list") or [])[:8]:
+            name, desc = str(c.get("name", "")), str(c.get("description", ""))[:300]
+            if re.fullmatch(r"[a-z][a-z0-9_]{0,23}", name) and desc:
+                cmds.append({"name": name, "description": desc})
+        sess.script_commands = cmds
+        log.info("%s/%s: script commands: %s", sess.helmet, sess.node, ", ".join(c["name"] for c in cmds) or "none")
+        return len(cmds)
+    if op == "result":
+        fut = sess.script_invokes.pop(args.get("id"), None)
+        if fut and not fut.done():
+            fut.set_result(args)
+        return True
+    if op == "fetch":
+        if not ctx["cfg"].get("scripts", {}).get("fetch", True):
+            raise ValueError("fetch is off ([scripts] fetch in config.toml)")
+        if not _rate_ok(sess, "fetch"):
+            raise ValueError("too many fetch() a minute")
+        return await fetch(ctx, str(args.get("url", "")))
+    if op == "status":
+        text = args.get("text")
+        sess.script_status = (str(text).strip()[:200] or None) if text is not None else None
+        return True
+    if op == "picture":
+        if not _rate_ok(sess, "picture"):
+            raise ValueError("too many picture() a minute")
+        return await picture(sess, ctx, str(args.get("source", "")))
+    if op == "turn":
+        text = str(args.get("text", "")).strip()[:500]
+        if not text:
+            raise ValueError("nothing to tell")
+        if sess.turn_task and not sess.turn_task.done():
+            raise ValueError("Jarvis is busy with a turn")
+        if not _rate_ok(sess, "turn"):
+            raise ValueError("too many tell() a minute")
+        from .gateway import start_turn
+        await start_turn(sess, ctx, text=text)
+        return True
+    raise ValueError(f"unknown request: {op}")
+
+
+async def answer_call(sess, ctx, m):
+    cid, op = m.get("id"), str(m.get("op") or "")
+    args = m.get("args") if isinstance(m.get("args"), dict) else {}
+    try:
+        result = await _do(sess, ctx, op, args)
+        reply = {"ok": True, "result": result}
+    except ValueError as e:
+        reply = {"ok": False, "error": str(e)}
+    except Exception as e:                                            # noqa: BLE001
+        log.warning("%s/%s: script %s failed: %s", sess.helmet, sess.node, op, e)
+        reply = {"ok": False, "error": f"{op} failed: {e}"}
+    log.info("%s/%s: script %s -> %s", sess.helmet, sess.node, op, "ok" if reply["ok"] else reply["error"])
+    if op not in ("commands", "result"):              # (bookkeeping, not the script's doing)
+        _events(ctx).appendleft({"name": f"call:{op}", "data": {"args": args, **reply},
+                                 "t": time.strftime("%H:%M:%S"), "helmet": sess.helmet, "node": sess.node})
+    if isinstance(cid, int):
+        await sess.send(P.SCRIPT_REPLY, id=cid, **reply)
+
+
+# ---------------------------------------------------------------- the web, for scripts
+def _public(host):
+    """Every address `host` resolves to is a public one (not this Mac, the LAN, link-local...)."""
+    import ipaddress
+    import socket
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        raise ValueError(f"cannot resolve {host}")
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        if not ip.is_global or ip.is_multicast:
+            return False
+    return bool(infos)
+
+
+async def fetch(ctx, url):
+    """A script's fetch(url): GET a public web page or API. No addresses on this Mac or the LAN
+    (the admin API, the router, other devices), redirects checked the same way, 256 KB read, the
+    first 4000 characters (or the parsed JSON when it fits) returned."""
+    from urllib.parse import urljoin, urlparse
+    import aiohttp
+    http = ctx["http"]
+    for _ in range(4):                                  # the URL and up to 3 redirects
+        u = urlparse(url)
+        if u.scheme not in ("http", "https") or not u.hostname:
+            raise ValueError("fetch takes an http:// or https:// URL")
+        loop = asyncio.get_running_loop()
+        if not await loop.run_in_executor(None, _public, u.hostname):
+            raise ValueError(f"{u.hostname} is not a public address")
+        async with http.get(url, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=10),
+                            headers={"User-Agent": "helmet-badge/1"}) as r:
+            if r.status in (301, 302, 303, 307, 308) and r.headers.get("Location"):
+                url = urljoin(url, r.headers["Location"])
+                continue
+            raw = await r.content.read(FETCH_BYTES)
+            ctype = r.headers.get("Content-Type", "").split(";")[0].strip()
+            text = raw.decode(r.charset or "utf-8", "replace")
+            out = {"status": r.status, "type": ctype}
+            if "json" in ctype and len(raw) <= FETCH_BODY:
+                try:
+                    out["json"] = json.loads(text)
+                    return out
+                except ValueError:
+                    pass
+            if "html" in ctype:                         # the words, not the markup
+                text = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", text)
+                text = re.sub(r"<[^>]+>", " ", text)
+                text = re.sub(r"\s+", " ", text)
+            out["body"] = _cut(text, FETCH_BODY)
+            return out
+    raise ValueError("too many redirects")
+
+
+# ---------------------------------------------------------------- scripts' commands as Jarvis's tools
+def _command_nodes(hv):
+    return [s for s in hv.nodes() if getattr(s, "script_commands", None)]
+
+
+def command_schemas(hv):
+    """The commands the badges' scripts registered (command()), as LLM tools."""
+    out, seen = [], set()
+    for s in _command_nodes(hv):
+        for c in s.script_commands:
+            name = CMD_PREFIX + c["name"]
+            if name in seen:
+                continue
+            seen.add(name)
+            out.append({"type": "function", "function": {
+                "name": name, "description": c["description"] + " (a command of the badge's program)",
+                "parameters": {"type": "object", "properties": {
+                    "details": {"type": "string", "description": "anything the wearer said that it needs"}}}}})
+    return out
+
+
+async def invoke(hv, name, args):
+    """Jarvis calls a script's command: the badge runs it and answers with its result."""
+    cmd = name[len(CMD_PREFIX):]
+    sess = next((s for s in _command_nodes(hv) if any(c["name"] == cmd for c in s.script_commands)), None)
+    if sess is None:
+        return {"ok": False, "error": f"the badge has no command {cmd} now"}
+    iid = next(_invoke_ids)
+    fut = asyncio.get_running_loop().create_future()
+    sess.script_invokes[iid] = fut
+    details = args.get("details") if isinstance(args, dict) else None
+    await sess.send(P.SCRIPT_INVOKE, id=iid, name=cmd, args=details)
+    try:
+        r = await asyncio.wait_for(fut, INVOKE_WAIT)
+    except asyncio.TimeoutError:
+        return {"ok": False, "error": "the badge did not answer"}
+    finally:
+        sess.script_invokes.pop(iid, None)
+    return {"ok": True, "result": r.get("result")} if r.get("ok") else {"ok": False, "error": str(r.get("error"))}
+
+
+_invoke_ids = __import__("itertools").count(1)
+
+
+# ---------------------------------------------------------------- pictures for the badge's screen
+async def _image_bytes(ctx, sess, source):
+    if source == "camera":
+        from .camera import HelmetCamera
+        from .helmet import Helmet
+        hv = Helmet(ctx, sess)
+        cam = HelmetCamera(hv) if "camera" in hv.caps else (
+            ctx.get("camera") if "camera" in (ctx.get("server_caps") or ()) else None)
+        if cam is None:
+            raise ValueError("no camera")
+        jpg, _ = await cam.capture()
+        return jpg
+    from urllib.parse import urlparse
+    import aiohttp
+    u = urlparse(source)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        raise ValueError('picture takes "camera" or an http(s) URL of an image')
+    if not await asyncio.get_running_loop().run_in_executor(None, _public, u.hostname):
+        raise ValueError(f"{u.hostname} is not a public address")
+    async with ctx["http"].get(source, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=10)) as r:
+        if r.status != 200:
+            raise ValueError(f"the image answered {r.status}")
+        return await r.content.read(4 * 1024 * 1024)
+
+
+async def picture(sess, ctx, source):
+    """A script's picture(source): the camera's view or a public image, fitted into 120 x 120
+    (black bars), sent to the badge as RGB565."""
+    import base64
+    import io
+    from PIL import Image
+    data = await _image_bytes(ctx, sess, source)
+
+    def convert():
+        img = Image.open(io.BytesIO(data)).convert("RGB")
+        img.thumbnail((PICTURE, PICTURE))
+        canvas = Image.new("RGB", (PICTURE, PICTURE))
+        canvas.paste(img, ((PICTURE - img.width) // 2, (PICTURE - img.height) // 2))
+        out = bytearray()
+        for r, g, b in canvas.getdata():
+            v = (r >> 3) << 11 | (g >> 2) << 5 | b >> 3
+            out += bytes((v & 0xFF, v >> 8))
+        return base64.b64encode(bytes(out)).decode()
+    try:
+        b64 = await asyncio.get_running_loop().run_in_executor(None, convert)
+    except Exception as e:                                            # noqa: BLE001
+        raise ValueError(f"not an image: {e}")
+    await sess.send(P.SCRIPT_PICTURE, w=PICTURE, h=PICTURE, data=b64)
+    return {"w": PICTURE, "h": PICTURE}

@@ -67,6 +67,13 @@ async def chat(request):
         else:
             code = "-- happy face and arcs at 99\non('start', function() face('happy') light('arcs', 99) end)\n"
         await say("Here it is:\n```lua\n" + code + "```\n", step=40)
+    elif last["role"] == "tool" and any(n.startswith("cmd_") for n in called):
+        res = json.loads(last["content"])
+        await say(f"The badge says: {res.get('result') if res.get('ok') else res.get('error')}.")
+    elif last["role"] == "user" and "use command" in last["content"] and any(t.startswith("cmd_") for t in tools):
+        name = next(t for t in tools if t.startswith("cmd_"))
+        await r.write(_sse({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_c", "type": "function",
+                                                                   "function": {"name": name, "arguments": '{"details": "until lunch"}'}}]}}]}))
     elif last["role"] == "tool" and "badge_program" in called:
         res = json.loads(last["content"])
         await say(f"Done: {res.get('done')}." if res.get("ok") else f"It did not work: {res.get('error')}.")
@@ -163,12 +170,25 @@ async def speech(request):
     return r
 
 
+def _red_png():
+    out = io.BytesIO()
+    Image.new("RGB", (64, 32), (255, 0, 0)).save(out, "PNG")
+    return out.getvalue()
+
+
 def make_app():
     app = web.Application()
     app["llm_requests"], app["tts_requests"], app["vision_requests"], app["asr_calls"] = [], [], [], []
     app["program_requests"] = []
     app["prefill_requests"] = []
     app.router.add_post("/v1/chat/completions", chat)
+    # a "web" for badge scripts' fetch()
+    app.router.add_get("/web/data.json", lambda r: web.json_response({"temp": 21, "sky": "clear"}))
+    app.router.add_get("/web/page.html", lambda r: web.Response(
+        text="<html><head><style>p{}</style></head><body><h1>News</h1><p>All is <b>well</b>.</p></body></html>",
+        content_type="text/html"))
+    app.router.add_get("/web/red.png", lambda r: web.Response(body=_red_png(), content_type="image/png"))
+    app.router.add_get("/web/to-lan", lambda r: web.HTTPFound(r.query.get("to", "http://127.0.0.1/")))
     app.router.add_post("/v1/audio/transcriptions", transcribe)
     app.router.add_post("/v1/audio/speech", speech)
     return app

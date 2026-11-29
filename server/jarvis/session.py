@@ -52,6 +52,9 @@ class Session:
         self.script_note = None     # hello: why the badge runs none (e.g. stopped after a crash)
         self.script_waiter = None   # a future for the next script_status (scripts.try_on, api_script)
         self.script_failed = None   # (monotonic time, text) of the last script_error
+        self.script_commands = []   # [{name, description}]: tools the script gave Jarvis (scripts.command_schemas)
+        self.script_invokes = {}    # id -> future: commands Jarvis is running on the badge
+        self.script_status = None   # a line the script put in Jarvis's status note (status())
 
     @property
     def history_key(self):

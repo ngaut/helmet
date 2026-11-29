@@ -40,10 +40,14 @@ FACE = "face"              # {mood}
 METRICS = "metrics"        # per-stage latency of this turn (ms)
 SCRIPT = "script"          # {name, code, sig}  a Lua script for the badge (scripts.py); code "" removes it
 SCRIPT_MSG = "script_msg"  # {data}  for the running script's on("message")
+SCRIPT_REPLY = "script_reply"  # {id, ok, result | error}  the answer to a script_call
+SCRIPT_PICTURE = "script_picture"  # {w, h, data}  RGB565 (little endian, base64) for the script's screen
+SCRIPT_INVOKE = "script_invoke"  # {id, name, args}  run a command the script registered (it answers script_call "result")
 
 # helmet -> server, scripts
 SCRIPT_STATUS = "script_status"  # {name, ok, error?, hash}  answer to SCRIPT
 SCRIPT_EVENT = "script_event"    # {name, data}  the script's send(); name "script_error" = it failed
+SCRIPT_CALL = "script_call"      # {id, op, args}  a request from the script (scripts.CALLS): say, ask, tool, ...
 ERROR = "error"            # {message}
 PAIRING = "pairing"        # {state: "waiting"}  the request is on the admin page
 PAIRED = "paired"          # {device, key}  approved; the badge stores both and reconnects with hello

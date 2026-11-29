@@ -59,10 +59,25 @@ The whole list is in `firmware/common/badge_script/include/badge_script.h`:
 |---|---|
 | `print(...)`, `now()` | log; milliseconds since boot |
 | `after(ms, fn)`, `every(ms, fn)`, `cancel(id)` | timers (16; `every` at least 20 ms; a failing `every` stops) |
-| `on(event, fn)` | `start`, `phase` (listening / thinking / speaking / idle), `link`, `text` (transcript / reply), `message` (from Jarvis), `visor` ({online, open, moving}) |
+| `on(event, fn)` | `start`, `phase` (listening / thinking / speaking / idle), `link`, `text` (transcript / reply), `message` (from Jarvis), `visor` ({online, open, moving}), `touch` (tap / double_tap) |
 | `face(mood)` / `face(nil)` | hold a mood on the screen while Jarvis is idle / give it back |
 | `light(style, glow)` / `light(nil)` | hold the side lighting on both ears: `"core"`, `"ring"`, `"arcs"`, glow 0..255 / give it back to the visor |
-| `send(name, data)` | a `script_event` to Jarvis (shows in its log and `/api/scripts`); at most 4 KB of JSON, 20 at once then 10 a second; returns false when not sent |
+| `show(text [, ms [, color]])` | a line of text on the screen |
+| `draw(shapes)` / `draw(nil)` | its own picture instead of the face: fill, circle, rect, line, arc, text (0..239) |
+| `picture(source)` | the camera's view (`"camera"`) or a public image, on the screen |
+| `tone(freq, ms [, vol])`, `melody(notes)` | beeps and tunes through the speaker (not while Jarvis speaks) |
+| `battery()`, `mic_level()`, `brightness(pct)` | the battery, how loud it is around, the backlight |
+| `say(text)` | Jarvis says it aloud |
+| `ask(prompt, fn)` | an answer from Jarvis's language model (prompt up to 64000 characters, answer up to 16 KB) |
+| `jarvis(tool, args, fn)` | a helmet action: visor_set, turret_aim, turret_home, look, badge_face, status_get, time_now |
+| `tell(text)` | a whole conversation turn, as if the wearer had said it |
+| `command(name, description, fn)` | teach Jarvis a new command: its language model calls `fn(details)` as a tool |
+| `status(text)` | a line in Jarvis's status note, so it knows what the program is doing |
+| `fetch(url, fn)` | a public web page or API through the Mac (never the Mac or the LAN) |
+| `clock(fn)`, `remember(key, value)`, `recall(key, fn)` | the local time; values kept on the Mac |
+| `send(name, data)` | a `script_event` to Jarvis (shows in its log and `/api/scripts`); 16 KB of JSON, 20 at once then 10 a second; false when not sent |
+
+The requests through Jarvis are rate-limited per badge (`RATES` in `server/jarvis/scripts.py`).
 
 Plus `string`, `table`, `math`, `utf8`, `coroutine` and the safe base functions. No `io`, `os`,
 `require`, `load` or `debug`: a script cannot touch files, the network, keys or audio.

@@ -266,6 +266,117 @@ async def main():
     check("a script the badge could not take (over 32 KB, or over its 64 KB frame once escaped) is refused up front",
           [x[0] for x in sizes] == [400, 400] and "at most 32768" in sizes[0][1] and "escaped" in sizes[1][1]
           and not (sdir / "main" / "left-badge.lua").exists(), sizes)
+    # the rest of the API: the screen, sound, the battery, and what scripts ask of Jarvis
+    rich = """
+show('Hello', 0, 'cyan')
+draw({{'fill', 'black'}, {'circle', 120, 120, 60, 'orange', true}, {'text', 80, 110, 'Hi', 'white'}})
+tone(880, 100)
+send('battery', battery())
+clock(function(t, err) send('clock', {hour = t and t.hour, err = err}) end)
+remember('count', 41)
+recall('count', function(v) send('recalled', v) end)
+ask('what is 2+2?', function(a, err) send('asked', {a = a, err = err}) end)
+jarvis('status_get', {}, function(r) send('status', r and r.battery) end)
+jarvis('laser_on', {}, function(r, err) send('refused', err) end)
+say('Hello from the badge')
+"""
+    async def rich_run(sess):
+        await asyncio.sleep(0.3)
+        async with http.post(f"http://127.0.0.1:{JV}/api/script",
+                             json={"helmet": "main", "node": "left-badge", "code": rich}) as r:
+            st = r.status
+        await asyncio.sleep(2.5)
+        evs = {e["name"]: e["data"] for e in list(ctx["script_events"])[:40][::-1]}
+        return {"status": st, "events": evs}
+    rr, soutr, serrr = await script_run(6, rich_run)
+    ev = rr.get("events", {})
+    check("the screen, sound and battery from Lua: a text line, a drawing, a beep, the battery level",
+          rr.get("status") == 200 and "SCRIPT_SHOW Hello 64d2ff" in soutr
+          and any(l.startswith("SCRIPT_DRAW [[\"fill\",0],[\"circle\",120,120,60,16752394,1]") for l in soutr)
+          and "SOUND [[880,100,60]]" in soutr and ev.get("battery") == 64, (rr, [l for l in soutr if l.startswith("SCRIPT_") or l.startswith("SOUND")]))
+    check("scripts ask Jarvis: the time, a memory kept on the Mac, its language model, a helmet tool; "
+          "a tool not for programs is refused; say() is spoken",
+          isinstance((ev.get("clock") or {}).get("hour"), int) and ev.get("recalled") == 41
+          and "Jarvis" in str((ev.get("asked") or {}).get("a")) and ev.get("status") == 64
+          and "not a tool for programs" in str(ev.get("refused"))
+          and (ev.get("call:say") or {}).get("ok") is True
+          and json.loads((sdir / "main" / "left-badge.memory.json").read_text()) == {"count": 41},
+          {k: v for k, v in ev.items() if k in ("clock", "recalled", "asked", "status", "refused", "call:say")})
+
+    # more abilities: commands Jarvis's LLM can call, the web through the Mac (never the Mac or the
+    # LAN), a whole turn started by the script, the backlight and the microphone level
+    from jarvis import scripts as jscripts
+    real_public = jscripts._public
+    jscripts._public = lambda h: h == "localhost" or real_public(h)      # the fake "web" on this machine
+    web_url = f"http://localhost:{FAKE}/web"
+    power = f"""
+command('pomodoro', 'Start a focus timer', function(d) show('focus ' .. tostring(d), 0) return {{started = true, note = d}} end)
+fetch('{web_url}/data.json', function(r, err) send('json', r and r.json) end)
+fetch('{web_url}/page.html', function(r, err) send('html', r and r.body) end)
+fetch('http://127.0.0.1:{JV}/api/status', function(r, err) send('lan', err) end)
+fetch('{web_url}/to-lan?to=http://127.0.0.1:{JV}/api/status', function(r, err) send('redirect', err) end)
+fetch('file:///etc/passwd', function(r, err) send('file', err) end)
+brightness(30)
+send('mic', mic_level())
+status('focus timer: 12 min left')
+picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
+"""
+    async def power_run(sess):
+        await asyncio.sleep(0.3)
+        async with http.post(f"http://127.0.0.1:{JV}/api/script",
+                             json={"helmet": "main", "node": "left-badge", "code": power}) as r:
+            st = r.status
+        await asyncio.sleep(1.5)
+        cmds = list(sess.script_commands)
+        from jarvis.turn import live_status
+        from jarvis.helmet import Helmet as _H
+        note = live_status(_H(ctx, sess), sess.caps)
+        t0 = ctx["turn_seq"]
+        async with http.post(f"http://127.0.0.1:{JV}/api/say", json={"session": sess.id, "text": "use command pomodoro"}) as r:
+            pass
+        for _ in range(300):
+            if ctx["turn_seq"] > t0:
+                break
+            await asyncio.sleep(0.05)
+        turn_cmd = ctx["turns"][0] if ctx["turn_seq"] > t0 else {}
+        evs = {e["name"]: e["data"] for e in list(ctx["script_events"])[:60][::-1]}
+        # tell(): the script starts a turn of its own; the old program's command is gone
+        t1 = ctx["turn_seq"]
+        async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"helmet": "main", "node": "left-badge",
+                             "code": "tell('hello from the badge')"}) as r:
+            pass
+        for _ in range(300):
+            if ctx["turn_seq"] > t1:
+                break
+            await asyncio.sleep(0.05)
+        told = ctx["turns"][0] if ctx["turn_seq"] > t1 else {}
+        return {"status": st, "cmds": cmds, "turn": turn_cmd, "events": evs, "told": told, "note": note,
+                "cmds_after": list(sess.script_commands)}
+    pw, soutw, serrw = await script_run(12, power_run)
+    jscripts._public = real_public
+    ev = pw.get("events", {})
+    tc = pw.get("turn", {})
+    check("a script teaches Jarvis a command: its LLM gets the tool, calls it, the badge runs it and answers",
+          pw.get("cmds") == [{"name": "pomodoro", "description": "Start a focus timer"}]
+          and any(t["name"] == "cmd_pomodoro" and t["ok"] for t in tc.get("tools") or [])
+          and "started" in (tc.get("reply") or "") and "SCRIPT_SHOW focus until lunch ffffff" in soutw,
+          (pw.get("cmds"), tc.get("tools"), tc.get("reply")))
+    check("fetch() through the Mac: JSON as a table, HTML as its text; the Mac and the LAN refused, also "
+          "behind a redirect; only http(s)",
+          ev.get("json") == {"temp": 21, "sky": "clear"} and "News All is well ." in str(ev.get("html"))
+          and "not a public address" in str(ev.get("lan")) and "not a public address" in str(ev.get("redirect"))
+          and "http:// or https://" in str(ev.get("file")),
+          {k: ev.get(k) for k in ("json", "html", "lan", "redirect", "file")})
+    check("tell(): the script starts a turn as if the wearer had said it; a new program's commands replace the old",
+          pw.get("told", {}).get("transcript") == "hello from the badge" and pw.get("cmds_after") == [],
+          (pw.get("told", {}).get("transcript"), pw.get("cmds_after")))
+    check("status() puts a line in Jarvis's status note; picture() fits an image into 120 x 120 and the badge shows it",
+          "badge program: focus timer: 12 min left" in pw.get("note", "")
+          and ev.get("pic") == {"w": 120, "h": 120} and "SCRIPT_PICTURE 120x120 f800" in soutw,
+          (pw.get("note"), ev.get("pic"), [l for l in soutw if "PICTURE" in l or "SCRIPT_DRAW" in l]))
+    check("brightness() and mic_level() reach the badge's backlight and microphone",
+          "BRIGHTNESS 30" in soutw and ev.get("mic") == 42, (ev.get("mic"), [l for l in soutw if "BRIGHT" in l]))
+
     # Jarvis writes the program itself (badge_program): the LLM's tool call, the programmer prompt,
     # the badge's check, a fix after an error, giving up and keeping the old one, and reset
     async def programmed(sess):
@@ -275,16 +386,16 @@ async def main():
                           ("broken", "badge: broken first, then love while speaking"),
                           ("fails", "a badge program that fails"),
                           ("reset", "badge back to normal")]:
-            n0, t0 = len(fake["program_requests"]), len(ctx["turns"])
+            n0, t0 = len(fake["program_requests"]), ctx["turn_seq"]
             async with http.post(f"http://127.0.0.1:{JV}/api/say", json={"session": sess.id, "text": text}) as r:
                 assert r.status == 200
             for _ in range(600):
-                if len(ctx["turns"]) > t0:
+                if ctx["turn_seq"] > t0:
                     break
                 await asyncio.sleep(0.05)
             f = sdir / "main" / "left-badge.lua"
-            out[key] = {"tools": ctx["turns"][0].get("tools") if len(ctx["turns"]) > t0 else None,
-                        "reply": ctx["turns"][0].get("reply") if len(ctx["turns"]) > t0 else None,
+            out[key] = {"tools": ctx["turns"][0].get("tools") if ctx["turn_seq"] > t0 else None,
+                        "reply": ctx["turns"][0].get("reply") if ctx["turn_seq"] > t0 else None,
                         "attempts": len(fake["program_requests"]) - n0,
                         "file": f.read_text() if f.exists() else None, "hash": sess.script_hash}
         return out
@@ -308,7 +419,7 @@ async def main():
           rs.get("tools") and rs["tools"][0]["ok"] and rs.get("file") is None and rs.get("hash") == ""
           and len(hist) >= 1, (rs, [h.name for h in hist]))
     check("no memory errors with scripts", all("ERROR: AddressSanitizer" not in e and "runtime error" not in e
-                                               for e in (serr1, serr2, serr3, serrc, serrp)), (serr1 + serr2 + serr3 + serrc + serrp)[-600:])
+                                               for e in (serr1, serr2, serr3, serrc, serrp, serrr, serrw)), (serr1 + serr2 + serr3 + serrc + serrp + serrr + serrw)[-600:])
 
     # revoked on the admin page: the badge says so, keeps its key and does not pair by itself
     async with http.post(f"http://127.0.0.1:{JV}/api/device", json={"device": dev, "revoke": True}) as r:

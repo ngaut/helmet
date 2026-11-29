@@ -311,6 +311,7 @@ export async function loadBadges(leftBytes, rightBytes, hooks, now) {
     audio_out: (ptr, n) => hooks.audio?.(new Int16Array(lx.memory.buffer, ptr, n).slice()),
     audio_flush: () => hooks.flush?.(),
     speaker_level: () => hooks.speaker?.() ?? -1,
+    backlight: (pct) => hooks.backlight?.(pct),
     light_tx: (ptr, len, ch) => {
       const frame = new Uint8Array(lx.memory.buffer, ptr, len).slice();
       const heard = right.x.right_channel() === ch && rand() * 100 >= radioLoss;

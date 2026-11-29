@@ -83,6 +83,17 @@ static void send_packet(const jv_servo_msg_t *m, void *u)
     }
 }
 
+/* The speaker and battery for the script: printed. */
+static bool sim_sound(const char *notes)
+{
+    printf("SOUND %s\n", notes);
+    fflush(stdout);
+    return true;
+}
+static int sim_battery(void) { return 64; }
+static void sim_brightness(int p) { printf("BRIGHTNESS %d\n", p); fflush(stdout); }
+static int sim_mic(void) { return 42; }
+
 /* The screen's task: runs the script and prints what it holds when that changes. */
 static void *screen(void *arg)
 {
@@ -94,6 +105,21 @@ static void *screen(void *arg)
         snprintf(face, sizeof face, "%s", script_face(f) ? f : "-");
         if (script_light(&st, &gl)) snprintf(light, sizeof light, "%d %d", st, gl);
         else snprintf(light, sizeof light, "-");
+        char text[96];
+        uint32_t rgb, seq;
+        static uint32_t last_seq, draw_seq;            /* (print changes only) */
+        bool on = script_show(text, &rgb, &seq);
+        if (seq != last_seq) printf("SCRIPT_SHOW %s %06x\n", on ? text : "-", (unsigned)rgb);
+        last_seq = seq;
+        char *json;
+        uint16_t *pic;
+        int pw = 0, ph = 0;
+        if (script_drawing(&draw_seq, &json, &pic, &pw, &ph)) {
+            if (pic) printf("SCRIPT_PICTURE %dx%d %04x\n", pw, ph, pic[(ph / 2) * pw + pw / 2]);
+            else printf("SCRIPT_DRAW %s\n", json ? json : "-");
+        }
+        free(json);
+        free(pic);
         if (strcmp(face, last_face)) printf("SCRIPT_FACE %s\n", face);
         if (strcmp(light, last_light)) printf("SCRIPT_LIGHT %s\n", light);
         fflush(stdout);
@@ -160,9 +186,11 @@ int main(int argc, char **argv)
         .discovery_addr = argv[1], .discovery_port = (uint16_t)atoi(argv[2]), .preroll_ms = 300,
         .on_link = on_link, .on_phase = on_phase, .on_audio = on_audio, .on_flush = on_flush,
         .on_face = on_face, .on_text = on_text, .on_command = on_command,
-        .on_script = script_on_script, .on_script_msg = script_on_message,
+        .on_script = script_on_script, .on_script_msg = script_on_message, .on_script_reply = script_on_reply, .on_script_invoke = script_on_invoke, .on_script_picture = script_on_picture,
     };
     client = jv_client_new(&cfg);
+    script_hooks_t hooks = {.sound = sim_sound, .battery = sim_battery, .brightness = sim_brightness, .mic_level = sim_mic};
+    script_set_hooks(&hooks);
     script_init(client);
     jv_client_state(client, "battery", "64");
     pthread_t t;

@@ -38,8 +38,15 @@ void voice_talk(bool down);
 
 void voice_snapshot(voice_snapshot_t *out);
 
-/* Battery percentage for Jarvis's status note. */
+/* Battery percentage for Jarvis's status note (and voice_battery_percent, -1 until known). */
 void voice_battery(int percent);
+int voice_battery_percent(void);
+
+/* A Lua script's notes (badge_script "sound": JSON [[freq, ms, volume], ...]), played through the
+   speaker; false while Jarvis speaks. A new melody replaces one that plays. voice_audio_pump()
+   feeds them to the speaker: call it every frame from the screen's task. */
+bool voice_play_notes(const char *notes_json);
+void voice_audio_pump(void);
 
 /* Text for Jarvis as if the wearer had said it (a debug console; the web simulator's text box). */
 void voice_text(const char *text);

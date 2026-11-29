@@ -27,7 +27,25 @@ static bool sd(const char *n, const char *d, void *u)
 }
 static void er(const char *m, void *u) { (void)u; n_errors++; size_t l = strlen(errors); snprintf(errors + l, sizeof errors - l, "%s|", m); }
 
-static void reset(void) { logbuf[0] = face[0] = sent[0] = errors[0] = 0; n_errors = 0; light_style = -9; }
+static char shown[128], drawn[2048], sounded[1024], called[2048];
+static int show_ms, battery_pct = 73, calls_ok = 1, last_call_id;
+static void sh(const char *t, int ms, uint32_t rgb, void *u) { (void)u; snprintf(shown, sizeof shown, "%s|%d|%06x", t ? t : "(none)", ms, (unsigned)rgb); show_ms = ms; }
+static void dr(const char *j, void *u) { (void)u; snprintf(drawn, sizeof drawn, "%s", j ? j : "(none)"); }
+static bool so(const char *j, void *u) { (void)u; snprintf(sounded, sizeof sounded, "%s", j); return true; }
+static int bt(void *u) { (void)u; return battery_pct; }
+static int bright = -9;
+static void br(int p, void *u) { (void)u; bright = p; }
+static int ml(void *u) { (void)u; return 42; }
+static bool ca(int id, const char *op, const char *a, void *u)
+{
+    (void)u;
+    if (!calls_ok) return false;
+    size_t l = strlen(called);
+    snprintf(called + l, sizeof called - l, "%d:%s:%s;", id, op, a);
+    last_call_id = id;
+    return true;
+}
+static void reset(void) { logbuf[0] = face[0] = sent[0] = errors[0] = shown[0] = drawn[0] = sounded[0] = called[0] = 0; n_errors = 0; light_style = -9; }
 
 static void run(badge_script_t *s, uint32_t ms)
 {
@@ -40,6 +58,8 @@ static void run(badge_script_t *s, uint32_t ms)
 int main(void)
 {
     badge_script_host_t h = {.now_ms = now, .log = lg, .face = fc, .light = lt, .send = sd, .error = er,
+                             .show = sh, .draw = dr, .sound = so, .battery = bt, .call = ca,
+                             .brightness = br, .mic_level = ml,
                              .mem_limit = 256 * 1024, .step_limit = 2000000};
     badge_script_t *s = badge_script_new(&h);
 
@@ -203,7 +223,7 @@ int main(void)
                                    "local cyc = {} cyc.me = cyc "
                                    "send('deep', t) send('cyc', cyc) send('fn', {f = print, n = 1}) "
                                    "send('utf', '\\xff\\xfeok \\xe4\\xbd\\xa0') send('key', {['\\xff'] = 1, [2.5] = 2}) "
-                                   "send('big', ('x'):rep(5000))");
+                                   "send('big', ('x'):rep(20000))");
     CHECK(e && strstr(e, "too large"), "big send refused: %s", e ? e : "(none)");
     CHECK(strstr(sent, "deep={\"x\":{\"x\":{\"x\":{\"x\":{\"x\":{\"x\":{\"x\":{\"x\":null}}}}}}}}")
           && strstr(sent, "cyc={\"me\":{\"me\":") && strstr(sent, "fn={") && strstr(sent, "\"n\":1")
@@ -231,6 +251,107 @@ int main(void)
     e = badge_script_load(s, "far", "after(1e12, function() send('fired', 1) end)");
     run(s, 200);
     CHECK(!e && !strstr(sent, "fired"), "far timer: %s", sent);
+
+    /* the screen: text, a picture, given back when the script goes */
+    reset();
+    e = badge_script_load(s, "scr", "show('Hi \\xff', 2000, 'cyan') draw({{'fill', 'black'}, {'circle', 120, 120, 50, '#ff0000', true}, "
+                                    "{'text', 60, 200, 'ok', 'white'}, {'line', 0, 0, 239, 239, 'green', 3}})");
+    CHECK(!e && !strcmp(shown, "Hi ?|2000|64d2ff"), "show: %s %s", e ? e : "", shown);
+    CHECK(strstr(drawn, "[\"fill\",0]") && strstr(drawn, "[\"circle\",120,120,50,16711680,1]") &&
+          strstr(drawn, "[\"text\",60,200,\"ok\",16777215]") && strstr(drawn, "[\"line\",0,0,239,239,3458905,3]"), "draw: %s", drawn);
+    badge_script_load(s, "x", "x = 1");
+    CHECK(!strcmp(drawn, "(none)") && !strncmp(shown, "(none)", 6), "given back: %s / %s", drawn, shown);
+    reset();
+    e = badge_script_load(s, "badshape", "draw({{'star', 1, 2}})");
+    CHECK(e && strstr(e, "kind is fill"), "bad shape: %s", e ? e : "");
+    e = badge_script_load(s, "badcolor", "draw({{'circle', 1, 2, 3, 'mauve'}})");
+    CHECK(e && strstr(e, "colour"), "bad colour: %s", e ? e : "");
+    reset();
+    e = badge_script_load(s, "show2", "show('two args', 0) show(42)");
+    CHECK(!e && !strcmp(shown, "42|3000|ffffff"), "show with fewer arguments: %s %s", e ? e : "", shown);
+    e = badge_script_load(s, "badcolor2", "show('x', 100, 'mauve')");
+    CHECK(e && strstr(e, "colour"), "bad show colour: %s", e ? e : "");
+
+    /* sound and the battery */
+    reset();
+    e = badge_script_load(s, "snd", "print(tone(440, 200), battery()) melody({{523, 100}, {0, 50}, {659, 100, 30}})");
+    CHECK(!e && strstr(logbuf, "true\t73") && !strcmp(sounded, "[[523,100,60],[0,50,60],[659,100,30]]"), "sound: %s / %s", logbuf, sounded);
+    e = badge_script_load(s, "snd2", "tone(20, 100)");
+    CHECK(e && strstr(e, "freq"), "tone range: %s", e ? e : "");
+    e = badge_script_load(s, "snd3", "local n = {} for i = 1, 20 do n[i] = {440, 500} end melody(n)");
+    CHECK(e && strstr(e, "8 s"), "melody length: %s", e ? e : "");
+
+    /* requests to Jarvis: the wrappers, answers, errors, timeouts, the 8 waiting */
+    reset();
+    e = badge_script_load(s, "calls",
+        "say('hello') ask('why?', function(a, err) send('asked', {a = a, err = err}) end) "
+        "jarvis('visor_set', {open = true}, function(r) send('tool', r) end) "
+        "clock(function(t, err) send('clock', {t = t, err = err}) end) remember('k', {1, 2}) "
+        "recall('k', function(v) send('recall', v) end)");
+    CHECK(!e && strstr(called, ":say:{\"text\":\"hello\"}") && strstr(called, ":ask:{\"prompt\":\"why?\"}") &&
+          strstr(called, ":tool:{") && strstr(called, "\"name\":\"visor_set\"") && strstr(called, "\"args\":{\"open\":true}") &&
+          strstr(called, ":clock:") && strstr(called, ":remember:{") && strstr(called, "\"value\":[1,2]") &&
+          strstr(called, ":recall:{\"key\":\"k\"}"),
+          "calls: %s %s", e ? e : "", called);
+    int first = last_call_id - 5;              /* say, ask, tool, clock, remember, recall */
+    badge_script_reply(s, first + 1, true, "\"because\"");
+    badge_script_reply(s, first + 2, true, "{\"ok\":true,\"result\":{\"visor\":\"opening\"}}");
+    badge_script_reply(s, first + 5, true, "[1,2]");
+    badge_script_reply(s, 9999, true, "1");                           /* nobody waits: ignored */
+    run(s, 10);
+    CHECK(strstr(sent, "asked={\"a\":\"because\"}") && strstr(sent, "tool={") && strstr(sent, "\"result\":{\"visor\":\"opening\"}") &&
+          strstr(sent, "recall=[1,2]"), "answers: %s", sent);
+    run(s, 61000);
+    CHECK(strstr(sent, "clock={\"err\":\"timeout\"}"), "timeout after a minute: %s", sent);
+    reset();
+    e = badge_script_load(s, "many", "local n = 0 for i = 1, 12 do if ask('q', function() end) then n = n + 1 end end print('waiting', n)");
+    CHECK(!e && strstr(logbuf, "waiting\t8"), "8 at most: %s", logbuf);
+    reset();
+    e = badge_script_load(s, "err", "ask('q', function(a, err) send('e', err) end)");
+    badge_script_reply(s, last_call_id, false, "\"the model is busy\"");
+    run(s, 10);
+    CHECK(strstr(sent, "e=\"the model is busy\""), "an error answer: %s", sent);
+    reset();
+    calls_ok = 0;
+    e = badge_script_load(s, "off", "print('sent', say('x'))");
+    calls_ok = 1;
+    CHECK(!e && strstr(logbuf, "sent\tfalse"), "offline: %s", logbuf);
+    reset();
+    e = badge_script_load(s, "hidden", "print(_call == nil)");
+    CHECK(!e && strstr(logbuf, "true"), "_call is not left to scripts: %s", logbuf);
+
+    /* commands: new tools for Jarvis, run when Jarvis calls them */
+    reset();
+    e = badge_script_load(s, "cmd",
+        "command('pomodoro', 'Start a 25 minute focus timer', function(d) return {started = true, note = d} end) "
+        "command('fail', 'Always fails', function() error('broken on purpose') end) "
+        "on('link', function(st) send('link', st) end)");
+    CHECK(!e && strstr(called, ":commands:{\"list\":[") && strstr(called, "\"name\":\"pomodoro\"") &&
+          strstr(called, "Start a 25 minute focus timer"), "commands sent: %s %s", e ? e : "", called);
+    reset();
+    badge_script_event(s, "link", "[\"online\",\"\"]");
+    badge_script_event(s, "_invoke", "[77,\"pomodoro\",\"until lunch\"]");
+    badge_script_event(s, "_invoke", "[78,\"fail\",null]");
+    badge_script_event(s, "_invoke", "[79,\"nothing\",null]");
+    run(s, 10);
+    CHECK(strstr(called, ":commands:") && strstr(sent, "link=\"online\""), "online again: sent again, the script's own handler too: %s / %s", called, sent);
+    CHECK(strstr(called, ":result:{") && strstr(called, "\"id\":77") && strstr(called, "\"started\":true") &&
+          strstr(called, "\"note\":\"until lunch\"") && strstr(called, "broken on purpose") && strstr(called, "no such command: nothing"),
+          "invoked: %s", called);
+    reset();
+    e = badge_script_load(s, "badcmd", "command('Bad Name', 'x', function() end)");
+    CHECK(e && strstr(e, "command name"), "bad command name: %s", e ? e : "");
+    e = badge_script_load(s, "toomany", "for i = 1, 9 do command('c' .. i, 'x', function() end) end");
+    CHECK(e && strstr(e, "8 commands"), "8 at most: %s", e ? e : "");
+
+    /* the rest of the wrappers, brightness and the microphone level */
+    reset();
+    e = badge_script_load(s, "more", "fetch('https://example.com/x', function() end) tell('what time is it?') "
+                                     "brightness(150) print('mic', mic_level())");
+    CHECK(!e && strstr(called, ":fetch:{\"url\":\"https://example.com/x\"}") && strstr(called, ":turn:{\"text\":\"what time is it?\"}") &&
+          bright == 100 && strstr(logbuf, "mic\t42"), "fetch/tell/brightness/mic: %s %d %s", called, bright, logbuf);
+    badge_script_load(s, NULL, "");
+    CHECK(bright == -1, "brightness given back: %d", bright);
 
     badge_script_free(s);
     printf("badge_script: %d/%d checks passed\n", checks - fails, checks);

@@ -97,6 +97,8 @@ const badges = await loadBadges(lb, rb, {
   audio: (pcm) => audio.play(pcm),
   flush: () => audio.flush(),
   speaker: () => (audio.playing() ? audio.speakerLevel() : -1),
+  // The badge's backlight (a script's brightness()): the screen dims like the real one.
+  backlight: (pct) => { sim.backlight = pct; $('left').style.filter = pct >= 60 ? '' : `brightness(${Math.max(0.15, pct / 60)})`; },
   tap: (text) => { try { onBadgeMessage(JSON.parse(text)); } catch { /* not JSON */ } },
   tapOut: (text) => {
     let m;

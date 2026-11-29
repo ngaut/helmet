@@ -1,6 +1,7 @@
 /* See voice.h. SPDX-License-Identifier: Apache-2.0 */
 #include "voice.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +10,7 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "sdgoods_lcd.h"
 #include "sugarat_audio.h"
 
 #include "jv_port.h"
@@ -28,6 +30,18 @@ static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static voice_snapshot_t s_snap;
 static float s_gain = 1.0f;
 static int16_t s_prev[2];
+static jv_mutex_t *s_audio_mu;          /* sugarat_audio_stream_write: one writer at a time */
+static volatile int s_battery = -1;
+
+/* A script's melody (voice_play_notes), fed to the speaker by voice_audio_pump(). */
+static struct {
+    struct { uint16_t freq, ms; uint8_t vol; } notes[64];
+    int n, i;                           /* notes, the one playing (i == n: done) */
+    uint32_t at;                        /* samples into it */
+    float phase;
+    int16_t chunk[320];
+    size_t chunk_len, chunk_at;         /* generated, not yet accepted by the stream */
+} s_tune;
 
 static const char *MOODS[] = {"neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", "love"};
 
@@ -94,7 +108,9 @@ static void on_audio(const int16_t *pcm, size_t n, void *user)
         }
         size_t done = 0;
         for (int tries = 0; done < k && tries < 400; tries++) {      /* at most ~2 s waiting for room */
+            jv_lock(s_audio_mu);
             done += sugarat_audio_stream_write(out + done, k - done);
+            jv_unlock(s_audio_mu);
             if (done < k) jv_sleep_ms(5);
         }
         pcm += k;
@@ -136,9 +152,26 @@ static bool on_command(uint32_t id, const char *name, const char *args_json, voi
     return visor_command(id, name, args_json);
 }
 
+static volatile int s_mic_level = -1;
+
+/* How loud it is: 0 (below -60 dBFS) .. 100 (full scale), quick up and slow down, for scripts. */
 static void on_mic(const int16_t *samples, size_t count, void *user)
 {
     jv_client_mic(s_client, samples, count);
+    if (!count) return;
+    double sum = 0;
+    for (size_t i = 0; i < count; i++) sum += (double)samples[i] * samples[i];
+    double db = 10.0 * log10(sum / count / (32768.0 * 32768.0) + 1e-12);
+    int level = db <= -60 ? 0 : db >= 0 ? 100 : (int)((db + 60) * 100 / 60);
+    int was = s_mic_level < 0 ? 0 : s_mic_level;
+    s_mic_level = level > was ? level : was - (was - level + 7) / 8;
+}
+
+static int mic_level(void) { return s_mic_level; }
+
+static void set_brightness(int percent)
+{
+    sdgoods_lcd_set_backlight((uint8_t)(percent < 0 ? 60 : percent));     /* 60: the badge's default */
 }
 
 static void network_task(void *arg)
@@ -166,6 +199,7 @@ esp_err_t voice_start(void)
     }
     cJSON_Hooks hooks = {.malloc_fn = json_malloc, .free_fn = free};
     cJSON_InitHooks(&hooks);
+    s_audio_mu = jv_mutex_new();
     jv_config_t cfg = {
         .node = "left-badge",
         .fw = "ear-voice-0.1",
@@ -175,12 +209,16 @@ esp_err_t voice_start(void)
         .preroll_ms = 300,
         .on_link = on_link, .on_phase = on_phase, .on_audio = on_audio, .on_flush = on_flush,
         .on_face = on_face, .on_text = on_text, .on_command = on_command,
-        .on_script = script_on_script, .on_script_msg = script_on_message,
+        .on_script = script_on_script, .on_script_msg = script_on_message, .on_script_reply = script_on_reply,
+        .on_script_invoke = script_on_invoke, .on_script_picture = script_on_picture,
     };
     s_client = jv_client_new(&cfg);
     if (!s_client) {
         return ESP_ERR_NO_MEM;
     }
+    script_hooks_t hooks2 = {.sound = voice_play_notes, .battery = voice_battery_percent,
+                             .brightness = set_brightness, .mic_level = mic_level};
+    script_set_hooks(&hooks2);
     script_init(s_client);
     esp_err_t verr = visor_start(s_client, BASE_CAPS);
     if (verr != ESP_OK) {
@@ -218,8 +256,85 @@ void voice_snapshot(voice_snapshot_t *out)
     out->speaker_level = sugarat_audio_get_status(&st) && st.out_active ? st.out_level_percent : 0;
 }
 
+bool voice_play_notes(const char *notes_json)
+{
+    if (!s_client || !s_audio_mu) return false;
+    taskENTER_CRITICAL(&s_lock);
+    bool speaking = s_snap.phase == VOICE_SPEAKING;
+    taskEXIT_CRITICAL(&s_lock);
+    if (speaking) return false;                        /* Jarvis's voice goes first */
+    cJSON *a = cJSON_Parse(notes_json);
+    if (!cJSON_IsArray(a)) {
+        cJSON_Delete(a);
+        return false;
+    }
+    jv_lock(s_audio_mu);
+    int n = 0;
+    for (const cJSON *x = a->child; x && n < 64; x = x->next, n++) {
+        s_tune.notes[n].freq = (uint16_t)cJSON_GetArrayItem(x, 0)->valueint;
+        s_tune.notes[n].ms = (uint16_t)cJSON_GetArrayItem(x, 1)->valueint;
+        s_tune.notes[n].vol = (uint8_t)cJSON_GetArrayItem(x, 2)->valueint;
+    }
+    s_tune.n = n;                                      /* a new melody replaces one playing */
+    s_tune.i = 0;
+    s_tune.at = 0;
+    s_tune.chunk_len = s_tune.chunk_at = 0;
+    jv_unlock(s_audio_mu);
+    cJSON_Delete(a);
+    return true;
+}
+
+static bool tune_busy(void) { return s_tune.i < s_tune.n || s_tune.chunk_at < s_tune.chunk_len; }
+
+void voice_audio_pump(void)
+{
+    if (!s_audio_mu || !tune_busy()) return;
+    taskENTER_CRITICAL(&s_lock);
+    bool speaking = s_snap.phase == VOICE_SPEAKING;
+    taskEXIT_CRITICAL(&s_lock);
+    jv_lock(s_audio_mu);
+    if (speaking) {                                    /* Jarvis started talking: stop */
+        s_tune.i = s_tune.n;
+        s_tune.chunk_at = s_tune.chunk_len;
+    }
+    for (int chunks = 0; chunks < 25 && tune_busy(); chunks++) {      /* up to 0.5 s a call */
+        if (s_tune.chunk_at == s_tune.chunk_len) {      /* the next 20 ms */
+            size_t k = 0;
+            while (k < 320 && s_tune.i < s_tune.n) {
+                const uint16_t f = s_tune.notes[s_tune.i].freq;
+                const uint32_t len = s_tune.notes[s_tune.i].ms * 16u, ramp = 80;      /* 5 ms fades */
+                const float amp = PEAK * s_tune.notes[s_tune.i].vol / 100.0f;
+                for (; k < 320 && s_tune.at < len; k++, s_tune.at++) {
+                    float env = 1.0f;
+                    if (s_tune.at < ramp) env = (float)s_tune.at / ramp;
+                    else if (len - s_tune.at < ramp) env = (float)(len - s_tune.at) / ramp;
+                    s_tune.chunk[k] = f ? (int16_t)(amp * env * sinf(s_tune.phase)) : 0;
+                    s_tune.phase += 2.0f * 3.14159265f * f / 16000.0f;
+                    if (s_tune.phase > 6.2831853f) s_tune.phase -= 6.2831853f;
+                }
+                if (s_tune.at >= len) {
+                    s_tune.i++;
+                    s_tune.at = 0;
+                }
+            }
+            s_tune.chunk_len = k;
+            s_tune.chunk_at = 0;
+        }
+        size_t w = sugarat_audio_stream_write(s_tune.chunk + s_tune.chunk_at, s_tune.chunk_len - s_tune.chunk_at);
+        s_tune.chunk_at += w;
+        if (s_tune.chunk_at < s_tune.chunk_len) break;  /* the queue is full: more next time */
+    }
+    jv_unlock(s_audio_mu);
+}
+
+int voice_battery_percent(void)
+{
+    return s_battery;
+}
+
 void voice_battery(int percent)
 {
+    s_battery = percent;
     if (!s_client) return;
     char v[8];
     snprintf(v, sizeof v, "%d", percent);

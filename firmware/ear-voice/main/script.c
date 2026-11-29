@@ -25,6 +25,17 @@ static jv_mutex_t *s_qmu;       /* small shared state: face, sticky events (a le
 static bool s_threaded;         /* the script task runs; otherwise script_tick() comes from outside */
 static char s_face[16];
 static bool s_face_on;
+static script_hooks_t s_hooks;
+/* What the screen shows for the script (s_qmu): a text line, a drawing (JSON, heap), changes counted. */
+static struct {
+    char text[96];
+    uint32_t rgb, until, seq;           /* until: jv_now_ms, 0 = until hidden */
+    bool on;
+} s_show;
+static char *s_drawing;
+static uint16_t *s_pic;                 /* or a picture (script_picture), RGB565 */
+static int s_pic_w, s_pic_h;
+static uint32_t s_draw_seq;
 static volatile int s_style = BADGE_SCRIPT_NO_STYLE, s_glow;
 
 /* A load handed to the script task. code: heap, freed by the task; done/err set by it. */
@@ -61,6 +72,86 @@ static void h_light(int style, int glow, void *u)
 static bool h_send(const char *name, const char *data_json, void *u)
 {
     return s_client && jv_client_event(s_client, name, data_json);
+}
+
+static void h_show(const char *text, int ms, uint32_t rgb, void *u)
+{
+    jv_lock(s_qmu);
+    s_show.on = text != NULL;
+    snprintf(s_show.text, sizeof s_show.text, "%s", text ? text : "");
+    s_show.rgb = rgb;
+    s_show.until = text && ms ? (jv_now_ms() + (uint32_t)ms) | 1 : 0;
+    s_show.seq++;
+    jv_unlock(s_qmu);
+}
+
+static void h_draw(const char *json, void *u)
+{
+    char *copy = NULL;
+    if (json) {
+        size_t n = strlen(json) + 1;
+        copy = jv_alloc_big(n);
+        if (!copy) return;
+        memcpy(copy, json, n);
+    }
+    jv_lock(s_qmu);
+    free(s_drawing);
+    s_drawing = copy;
+    if (!json) {                                       /* draw(nil): no picture either */
+        free(s_pic);
+        s_pic = NULL;
+    }
+    s_draw_seq++;
+    jv_unlock(s_qmu);
+}
+
+static int b64val(int ch)
+{
+    return ch >= 'A' && ch <= 'Z' ? ch - 'A' : ch >= 'a' && ch <= 'z' ? ch - 'a' + 26 : ch >= '0' && ch <= '9' ? ch - '0' + 52
+           : ch == '+' ? 62 : ch == '/' ? 63 : -1;
+}
+
+void script_on_picture(int w, int h, const char *b64, void *user)
+{
+    if (w < 1 || h < 1 || w > 240 || h > 240) return;
+    size_t want = (size_t)w * h * 2, n = 0;
+    uint8_t *px = jv_alloc_big(want);
+    if (!px) return;
+    uint32_t acc = 0;
+    int bits = 0;
+    for (const char *p = b64; *p && n < want; p++) {
+        int v = b64val((unsigned char)*p);
+        if (v < 0) continue;
+        acc = acc << 6 | (uint32_t)v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            px[n++] = (uint8_t)(acc >> bits);
+        }
+    }
+    if (n != want) {
+        free(px);
+        return;
+    }
+    jv_lock(s_qmu);
+    free(s_drawing);
+    s_drawing = NULL;
+    free(s_pic);
+    s_pic = (uint16_t *)px;
+    s_pic_w = w;
+    s_pic_h = h;
+    s_draw_seq++;
+    jv_unlock(s_qmu);
+}
+
+static bool h_sound(const char *notes, void *u) { return s_hooks.sound && s_hooks.sound(notes); }
+static void h_brightness(int pct, void *u) { if (s_hooks.brightness) s_hooks.brightness(pct); }
+static int h_mic_level(void *u) { return s_hooks.mic_level ? s_hooks.mic_level() : -1; }
+static int h_battery(void *u) { return s_hooks.battery ? s_hooks.battery() : -1; }
+
+static bool h_call(int id, const char *op, const char *args, void *u)
+{
+    return s_client && jv_client_script_call(s_client, id, op, args);
 }
 
 static void h_error(const char *message, void *u)
@@ -185,6 +276,8 @@ void script_init(jv_client_t *client)
     /* 200k VM instructions per call: a few tens of ms on the S3; the Lua state in PSRAM. */
     badge_script_host_t h = {.now_ms = h_now, .log = h_log, .lock = h_lock, .unlock = h_unlock, .face = h_face,
                              .light = h_light, .send = h_send, .error = h_error, .realloc = jv_realloc_slow,
+                             .show = h_show, .draw = h_draw, .sound = h_sound, .battery = h_battery, .call = h_call,
+                             .brightness = h_brightness, .mic_level = h_mic_level,
                              .mem_limit = 256 * 1024, .step_limit = 200000};
     s_bs = badge_script_new(&h);
     if (!s_bs) return;
@@ -240,6 +333,76 @@ const char *script_on_script(const char *name, const char *code, void *user)
         set_hash("");
     }
     return err;
+}
+
+void script_set_hooks(const script_hooks_t *hooks)
+{
+    s_hooks = *hooks;
+}
+
+void script_on_reply(int id, bool ok, const char *data_json, void *user)
+{
+    if (s_bs) badge_script_reply(s_bs, id, ok, data_json);
+}
+
+void script_on_invoke(int id, const char *name, const char *args_json, void *user)
+{
+    if (!s_bs) return;
+    cJSON *a = cJSON_CreateArray();
+    cJSON_AddItemToArray(a, cJSON_CreateNumber(id));
+    cJSON_AddItemToArray(a, cJSON_CreateString(name));
+    cJSON *d = cJSON_Parse(args_json);
+    cJSON_AddItemToArray(a, d ? d : cJSON_CreateNull());
+    char *s = cJSON_PrintUnformatted(a);
+    cJSON_Delete(a);
+    if (s) badge_script_event(s_bs, "_invoke", s);
+    free(s);
+}
+
+bool script_show(char text[96], uint32_t *rgb, uint32_t *seq)
+{
+    if (!s_qmu) return false;
+    jv_lock(s_qmu);
+    if (s_show.on && s_show.until && (int32_t)(jv_now_ms() - s_show.until) >= 0) {
+        s_show.on = false;                             /* its time is up */
+        s_show.seq++;
+    }
+    bool on = s_show.on;
+    snprintf(text, 96, "%s", s_show.text);
+    *rgb = s_show.rgb;
+    *seq = s_show.seq;
+    jv_unlock(s_qmu);
+    return on;
+}
+
+bool script_drawing(uint32_t *seq, char **json, uint16_t **pic, int *w, int *h)
+{
+    if (!s_qmu) return false;
+    jv_lock(s_qmu);
+    bool changed = *seq != s_draw_seq;
+    *seq = s_draw_seq;
+    *json = NULL;
+    *pic = NULL;
+    if (changed && s_drawing) {
+        size_t n = strlen(s_drawing) + 1;
+        *json = jv_alloc_big(n);
+        if (*json) memcpy(*json, s_drawing, n);
+    } else if (changed && s_pic) {
+        size_t n = (size_t)s_pic_w * s_pic_h * 2;
+        *pic = jv_alloc_big(n);
+        if (*pic) memcpy(*pic, s_pic, n);
+        *w = s_pic_w;
+        *h = s_pic_h;
+    }
+    jv_unlock(s_qmu);
+    return changed;
+}
+
+void script_touch(const char *kind)
+{
+    char a[40];
+    snprintf(a, sizeof a, "[\"%s\"]", kind);
+    script_event("touch", a);
 }
 
 void script_on_message(const char *data_json, void *user)

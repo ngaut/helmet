@@ -4,6 +4,9 @@ import tomllib
 from pathlib import Path
 
 DEFAULTS = {
+    "scripts": {
+        "fetch": True,              # badge scripts may GET public web pages and APIs (never the Mac or the LAN)
+    },
     "server": {
         "host": "0.0.0.0",          # the helmet connects over the LAN
         "port": 8765,
@@ -21,7 +24,11 @@ DEFAULTS = {
         "temperature": 0.6,
         "max_tokens": 16384,        # includes reasoning tokens
         "timeout": 120,
-        "history_messages": 40,
+        # What Jarvis remembers of the conversation: about this many tokens (Splash serves Inkling with
+        # a 1,010,000-token context). Past it the history drops to the newest half at once (the
+        # prompt cache is lost once; the prewarm between turns usually refills it unnoticed).
+        "history_tokens": 32000,
+        "history_messages": 0,      # also at most this many messages; 0 = no count limit
         "extra": {},                # merged verbatim into the request body (e.g. reasoning switches)
         # A finished thought handed to Inkling 2 so it answers without reasoning first (needs Splash
         # started with server/jarvis/templates/inkling2_jarvis.jinja; config.example.toml). "" = off.

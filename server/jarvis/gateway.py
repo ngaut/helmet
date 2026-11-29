@@ -265,7 +265,7 @@ async def ws_helmet(request):
 
 async def handle(sess, ctx, m):
     t = m.get("type")
-    if t in (P.SCRIPT_STATUS, P.SCRIPT_EVENT):
+    if t in (P.SCRIPT_STATUS, P.SCRIPT_EVENT, P.SCRIPT_CALL):
         scripts.handle(sess, ctx, m)
         return
     if t == P.ACK:

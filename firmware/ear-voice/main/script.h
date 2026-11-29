@@ -32,6 +32,29 @@ void script_init(jv_client_t *client);
 /* jv_config_t callbacks. */
 const char *script_on_script(const char *name, const char *code, void *user);
 void script_on_message(const char *data_json, void *user);
+void script_on_reply(int id, bool ok, const char *data_json, void *user);
+void script_on_invoke(int id, const char *name, const char *args_json, void *user);
+void script_on_picture(int w, int h, const char *rgb565_base64, void *user);
+
+/* What only the platform has: the speaker (notes JSON [[freq, ms, volume], ...], false = not now)
+   and the battery (percent, -1 unknown). Either may be NULL. */
+typedef struct {
+    bool (*sound)(const char *notes_json);
+    int (*battery)(void);
+    void (*brightness)(int percent);     /* the backlight, -1 = the firmware's own */
+    int (*mic_level)(void);              /* 0..100, -1 unknown */
+} script_hooks_t;
+void script_set_hooks(const script_hooks_t *hooks);
+
+/* The screen's side (any task, cheap). script_show: the script's line of text (and its colour);
+   seq changes whenever it does. script_drawing: true when the drawing changed since *seq (updated);
+   then *json is a heap copy of the shapes, or *pic a heap copy of a w x h RGB565 picture, to
+   render and free(); both NULL: no drawing any more. */
+bool script_show(char text[96], uint32_t *rgb, uint32_t *seq);
+bool script_drawing(uint32_t *seq, char **json, uint16_t **pic, int *w, int *h);
+
+/* A touch on the face for the script: "tap", "double_tap". */
+void script_touch(const char *kind);
 
 /* An event for the script: args_json is a JSON array of its arguments. Any thread. */
 void script_event(const char *event, const char *args_json);
