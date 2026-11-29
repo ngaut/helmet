@@ -567,7 +567,18 @@ static const char *match_capture (MatchState *ms, const char *s, int l) {
 }
 
 
+/* badge (firmware/common/badge_script, LUA_BADGE): every step of pattern matching counts against
+   the script's instruction limit, so a backtracking pattern cannot hang the badge in C code where
+   the count hook never runs. */
+#if defined(LUA_BADGE)
+void badge_script_match_step (lua_State *L);
+#define match_step(L)	badge_script_match_step(L)
+#else
+#define match_step(L)	((void)0)
+#endif
+
 static const char *match (MatchState *ms, const char *s, const char *p) {
+  match_step(ms->L);
   if (l_unlikely(ms->matchdepth-- == 0))
     luaL_error(ms->L, "pattern too complex");
   init: /* using goto to optimize tail recursion */

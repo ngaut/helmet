@@ -5,11 +5,11 @@ set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"; FW="$HERE/../.."; COMMON="$FW/../common"
 CJSON="${IDF_PATH:-$HOME/esp/esp-idf}/components/json/cJSON"
 SAN="-fsanitize=address,undefined"
-O=/tmp/badge_sim_lua; mkdir -p "$O"
+O=/tmp/badge_sim_lua_b; mkdir -p "$O"
 for f in "$COMMON"/lua/*.c; do                       # Lua itself: built once, its warnings are not ours
-  o="$O/$(basename "$f" .c).o"; [ "$o" -nt "$f" ] || cc -O1 -g -w $SAN -I"$COMMON/lua" -c "$f" -o "$o"
+  o="$O/$(basename "$f" .c).o"; [ "$o" -nt "$f" ] || cc -O1 -g -w $SAN -DLUAI_MAXCCALLS=40 -DLUA_BADGE -I"$COMMON/lua" -c "$f" -o "$o"
 done
-cc -O1 -g -Wall -Wextra -Wno-unused-parameter $SAN -pthread \
+cc -O1 -g -Wall -Wextra -Wno-unused-parameter $SAN -pthread -DLUAI_MAXCCALLS=40 -DLUA_BADGE \
   -I"$FW/main/jarvis" -I"$FW/main" -I"$CJSON" -I"$COMMON/badge_script/include" -I"$COMMON/lua" \
   "$FW/main/jarvis/jv_ws.c" "$FW/main/jarvis/jv_client.c" "$FW/main/jarvis/jv_crypto.c" \
   "$FW/main/jarvis/jv_visor.c" "$FW/main/jarvis/jv_visor_link.c" "$FW/main/jarvis/jv_visor_status.c" "$HERE/fake_receiver.c" \

@@ -113,3 +113,39 @@ bool jv_script_store_save(const char *code)
     bool ok = fputs(code, f) >= 0;
     return fclose(f) == 0 && ok;
 }
+
+static void *thread_main(void *a)
+{
+    void **p = a;
+    void (*fn)(void *) = (void (*)(void *))p[0];
+    void *arg = p[1];
+    free(p);
+    fn(arg);
+    return NULL;
+}
+
+bool jv_thread_start(const char *name, void (*fn)(void *arg), void *arg, size_t stack)
+{
+    (void)name;
+    void **p = malloc(2 * sizeof(void *));
+    if (!p) return false;
+    p[0] = (void *)fn;
+    p[1] = arg;
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, stack < 65536 ? 65536 : stack);
+    pthread_t t;
+    bool ok = pthread_create(&t, &at, thread_main, p) == 0;
+    pthread_attr_destroy(&at);
+    if (ok) pthread_detach(t);
+    else free(p);
+    return ok;
+}
+
+/* The crash guard: JV_SCRIPT_CRASHED=1 plays a restart after a crash while the script ran. */
+void jv_script_running(bool on) { (void)on; }
+bool jv_script_crashed(void)
+{
+    const char *e = getenv("JV_SCRIPT_CRASHED");
+    return e && *e == '1';
+}

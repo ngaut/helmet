@@ -343,7 +343,7 @@ void ui_helloapp_poll(void)
         return;
     }
     s_next_frame_us = now + FRAME_US;
-    script_tick();                                    /* the script's events and timers, then draw */
+    script_tick();                    /* the script's events and timers (only where it has no task) */
     voice_snapshot_t v;
     voice_snapshot(&v);
     show_state(&v);

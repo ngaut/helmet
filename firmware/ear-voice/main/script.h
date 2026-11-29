@@ -5,8 +5,12 @@
  *     again after a restart. hello tells Jarvis which script runs (its SHA-256).
  *   - The firmware's events go to the script (phase, link, text, visor, Jarvis's script_msg); the
  *     script's send() goes to Jarvis as script_event.
- *   - What the script asks for (face, side lighting) is read by the screen (ui_helloapp.c), which
- *     also runs the script's timers (script_tick).
+ *   - What the script asks for is read by the screen (face, ui_helloapp.c) and by the side
+ *     lighting's leader (light, visor.c), so both ears show it.
+ *   - It runs on its own task with a 96 KB PSRAM stack (jv_thread_start); where there is none (the
+ *     web simulator) the screen's step runs it (script_tick). A failed new script leaves the kept
+ *     one running. A kept script is removed after a crash while it ran (jv_script_crashed), and
+ *     Jarvis is told not to resend it by itself.
  *
  * Portable: the badge, the PC test badge (tests/host/badge_sim.c) and the web simulator.
  * SPDX-License-Identifier: Apache-2.0
@@ -21,7 +25,8 @@
 extern "C" {
 #endif
 
-/* Before jv_client_run: the kept script (if any) is loaded at the first script_tick. */
+/* Before jv_client_run (from a task with an internal-RAM stack): starts the script task and runs
+   the kept script, if any, so hello names it. */
 void script_init(jv_client_t *client);
 
 /* jv_config_t callbacks. */
@@ -34,7 +39,8 @@ void script_event(const char *event, const char *args_json);
 /* The visor as the receiver reports it: an event for the script when it changes. Any thread. */
 void script_visor(bool online, bool open, bool moving);
 
-/* Run the script's events and timers: every ~10-50 ms, from the screen's task. */
+/* Run the script's events and timers: every ~10-50 ms from the screen's step. Does nothing when
+   the script has its own task. */
 void script_tick(void);
 
 /* What the script holds. false = it leaves it to the firmware. */

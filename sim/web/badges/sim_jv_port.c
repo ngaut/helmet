@@ -67,3 +67,12 @@ bool jv_script_store_load(char **code)
     return true;
 }
 bool jv_script_store_save(const char *code) { return js_script_save(code ? code : "") != 0; }
+
+/* One thread in the page: the screen's step runs the script (script_tick). */
+bool jv_thread_start(const char *name, void (*fn)(void *arg), void *arg, size_t stack)
+{
+    (void)name, (void)fn, (void)arg, (void)stack;
+    return false;
+}
+void jv_script_running(bool on) { (void)on; }
+bool jv_script_crashed(void) { return false; }

@@ -25,13 +25,18 @@
  *   light(style, glow)          the side lighting: style "core" / "ring" / "arcs", glow 0..255 (both
  *                               ears, with the reactor's fades; a reactor controller still wins);
  *                               light(nil) gives it back to the visor
- *   send(name, data)            a script_event to Jarvis (data: any table / number / string / bool)
+ *   send(name, data) -> ok      a script_event to Jarvis (data: a table / number / string / bool,
+ *                               at most 4 KB of JSON; what JSON cannot hold, or nested deeper than
+ *                               8, becomes null). At most 20 at once, then 10 a second: false when
+ *                               over that, or when the link's queue is full
  *   string, table, math, utf8, coroutine and the safe base functions
  *
- * Limits: memory (default 256 KB), VM instructions per call (default 2 million, a few ms on the
- * S3), timers (16). A script over a limit gets a Lua error in that call; errors are logged and
- * reported, the badge carries on. Not thread-safe except badge_script_event(): one task (the UI
- * task on the badge) owns the script and calls badge_script_tick().
+ * Limits: memory (default 256 KB), VM instructions per call (default 2 million; pattern-matching
+ * steps count too, with Lua built with LUA_BADGE), nested C calls (LUAI_MAXCCALLS, 40 on the
+ * badge: each can take over 1 KB of C stack), timers (16). A script over a limit gets a Lua error
+ * in that call; errors are logged and reported, the badge carries on. Not thread-safe except
+ * badge_script_event(): one task owns the script (on the badge, one with a large stack) and calls
+ * badge_script_load() and badge_script_tick().
  *
  * Portable (tested on a PC, run by the web simulator). SPDX-License-Identifier: Apache-2.0
  */
@@ -58,7 +63,7 @@ typedef struct {
     /* Output. mood NULL / style BADGE_SCRIPT_NO_STYLE = give it back to the firmware. */
     void (*face)(const char *mood, void *user);
     void (*light)(int style, int glow, void *user);
-    void (*send)(const char *name, const char *data_json, void *user);
+    bool (*send)(const char *name, const char *data_json, void *user);   /* false: not queued */
     /* A script error (load or runtime), already logged: e.g. to tell Jarvis. */
     void (*error)(const char *message, void *user);
     void *(*realloc)(void *p, size_t size);   /* NULL = realloc / free; size 0 frees */

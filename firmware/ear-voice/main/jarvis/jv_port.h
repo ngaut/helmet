@@ -35,9 +35,19 @@ void jv_key_erase(void);
 bool jv_net_up(void);
 
 /* The badge's script (Lua source, badge_script.h), kept across restarts. load: a heap copy in
-   *code (free it), false if there is none. save: "" removes it. */
+   *code (free it), false if there is none. save: "" removes it. Not from a task whose stack is in
+   PSRAM (jv_thread_start): flash writes need an internal-RAM stack. */
 bool jv_script_store_load(char **code);
 bool jv_script_store_save(const char *code);
+
+/* A task with a `stack`-byte stack that may be in slow memory (PSRAM on the badge: such a task
+   must not touch flash). false when the platform has none (the web simulator). */
+bool jv_thread_start(const char *name, void (*fn)(void *arg), void *arg, size_t stack);
+
+/* The script crash guard: jv_script_running(true) while a script runs. jv_script_crashed() is
+   true (once, at start) when the badge restarted after a crash (panic, watchdog) while one ran. */
+void jv_script_running(bool on);
+bool jv_script_crashed(void);
 
 /* Large buffers (PSRAM on the badge). */
 void *jv_alloc_big(size_t size);

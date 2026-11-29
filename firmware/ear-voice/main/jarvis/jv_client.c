@@ -43,6 +43,7 @@ struct jv_client {
     char typed[512];                 /* text typed for Jarvis (jv_client_text), "" if none */
     struct { char name[48]; char *data; } events[8];   /* script_event, heap data; name "" = free */
     char script_hash[65];            /* of the running script, "" = none (hello) */
+    char script_note[96];            /* why none runs, for Jarvis (hello "script_note"), "" = nothing */
     char cnonce[33], snonce[33];     /* this connection's handshake: script signatures name them */
     /* Commands taken by on_command and not yet answered, with the connection they came on: an
        answer for an earlier connection is dropped (the server numbers commands per connection). */
@@ -179,17 +180,26 @@ void jv_client_script_hash(jv_client_t *c, const char *hex)
     jv_unlock(c->mu);
 }
 
-void jv_client_event(jv_client_t *c, const char *name, const char *data_json)
+void jv_client_script_note(jv_client_t *c, const char *note)
 {
     jv_lock(c->mu);
-    for (int i = 0; i < 8; i++) {
+    snprintf(c->script_note, sizeof c->script_note, "%s", note ? note : "");
+    jv_unlock(c->mu);
+}
+
+bool jv_client_event(jv_client_t *c, const char *name, const char *data_json)
+{
+    bool queued = false;
+    jv_lock(c->mu);
+    for (int i = 0; i < 8 && !queued; i++) {
         if (c->events[i].name[0]) continue;
-        snprintf(c->events[i].name, sizeof c->events[i].name, "%s", name);
         c->events[i].data = strdup(data_json && *data_json ? data_json : "null");
-        if (!c->events[i].data) c->events[i].name[0] = 0;
-        break;
+        if (!c->events[i].data) break;
+        snprintf(c->events[i].name, sizeof c->events[i].name, "%s", name);
+        queued = true;
     }
     jv_unlock(c->mu);
+    return queued;
 }
 
 void jv_client_text(jv_client_t *c, const char *text)
@@ -498,6 +508,7 @@ static int on_script(jv_client_t *c, const cJSON *j)
     else if (!jv_equal(mac, sig)) err = "bad signature";
     else if (!c->c.on_script) err = "this badge runs no scripts";
     else err = c->c.on_script(name, code, c->c.user);
+    if (!err) jv_client_script_note(c, NULL);
     jv_log("jarvis: script %s (%u bytes) %s", name, (unsigned)strlen(code), err ? err : "running");
     cJSON *a = msg_new("script_status");
     cJSON_AddStringToObject(a, "name", name);
@@ -648,6 +659,7 @@ static session_end_t handshake(jv_client_t *c)
     if (c->c.on_script) {                          /* a node that runs scripts names the one it keeps */
         jv_lock(c->mu);
         cJSON_AddStringToObject(h, "script", c->script_hash);
+        if (c->script_note[0]) cJSON_AddStringToObject(h, "script_note", c->script_note);
         jv_unlock(c->mu);
     }
     if (send_json(c, h) < 0) return S_UNREACHABLE;

@@ -6,18 +6,38 @@
 #include <string.h>
 
 #include "badge_script.h"
+#include "cJSON.h"
 #include "jv_crypto.h"
 #include "jv_port.h"
 
+/* The script runs on its own task: nested C calls in Lua (pcall, gsub callbacks, metamethods) take
+   up to ~1.3 KB of C stack each, and 40 are allowed (LUAI_MAXCCALLS), far more than the screen's
+   or the network task's 16 / 8 KB. The stack is in PSRAM, so that task never touches flash: the
+   network task loads and saves the kept script and hands the code over. */
+#define TASK_STACK (96 * 1024)
+#define TICK_MS 20
+#define LOAD_WAIT_MS 5000
+
 static badge_script_t *s_bs;
 static jv_client_t *s_client;
-static jv_mutex_t *s_mu;        /* the Lua state: the network task loads, the screen's task ticks */
-static jv_mutex_t *s_qmu;       /* the script's event queue */
-static char *s_kept;            /* the kept script, loaded at the first tick */
-static bool s_kept_pending;
+static jv_mutex_t *s_mu;        /* the Lua state and the load request */
+static jv_mutex_t *s_qmu;       /* small shared state: face, sticky events (a leaf lock) */
+static bool s_threaded;         /* the script task runs; otherwise script_tick() comes from outside */
 static char s_face[16];
 static bool s_face_on;
-static int s_style = BADGE_SCRIPT_NO_STYLE, s_glow;
+static volatile int s_style = BADGE_SCRIPT_NO_STYLE, s_glow;
+
+/* A load handed to the script task. code: heap, freed by the task; done/err set by it. */
+static struct {
+    char name[32];
+    char *code;
+    bool pending, done;
+    char err[256];
+} s_req;
+
+/* The last state of the events a script needs from its start (they are sent only on changes). */
+static const char *const STICKY[] = {"link", "phase", "visor"};
+static char *s_sticky[3];
 
 static uint32_t h_now(void *u) { return jv_now_ms(); }
 static void h_log(const char *line, void *u) { jv_log("%s", line); }
@@ -26,35 +46,31 @@ static void h_unlock(void *u) { jv_unlock(s_qmu); }
 
 static void h_face(const char *mood, void *u)
 {
+    jv_lock(s_qmu);
     s_face_on = mood != NULL;
     snprintf(s_face, sizeof s_face, "%s", mood ? mood : "");
+    jv_unlock(s_qmu);
 }
 
 static void h_light(int style, int glow, void *u)
 {
-    s_style = style;
     s_glow = glow;
+    s_style = style;
 }
 
-static void h_send(const char *name, const char *data_json, void *u)
+static bool h_send(const char *name, const char *data_json, void *u)
 {
-    if (s_client) jv_client_event(s_client, name, data_json);
+    return s_client && jv_client_event(s_client, name, data_json);
 }
 
 static void h_error(const char *message, void *u)
 {
     if (!s_client) return;
-    char *esc = malloc(strlen(message) * 2 + 3), *o = esc;     /* as a JSON string */
-    if (!esc) return;
-    *o++ = '"';
-    for (const char *p = message; *p; p++) {
-        if (*p == '"' || *p == '\\') *o++ = '\\';
-        *o++ = (*p == '\n' || *p == '\t') ? ' ' : *p;
-    }
-    *o++ = '"';
-    *o = 0;
-    jv_client_event(s_client, "script_error", esc);
-    free(esc);
+    cJSON *j = cJSON_CreateString(message);               /* badge_script gives valid UTF-8 */
+    char *text = j ? cJSON_PrintUnformatted(j) : NULL;
+    cJSON_Delete(j);
+    if (text) jv_client_event(s_client, "script_error", text);
+    free(text);
 }
 
 static void set_hash(const char *code)
@@ -68,34 +84,138 @@ static void set_hash(const char *code)
     if (s_client) jv_client_script_hash(s_client, hex);
 }
 
+/* On the task that owns the script, with s_mu held. */
+static const char *load_here(const char *name, const char *code)
+{
+    const char *err = badge_script_load(s_bs, name, code);
+    jv_script_running(badge_script_running(s_bs));
+    if (!err && badge_script_running(s_bs)) {
+        char *now[3];                                      /* where things stand now */
+        jv_lock(s_qmu);
+        for (int i = 0; i < 3; i++) now[i] = s_sticky[i] ? strdup(s_sticky[i]) : NULL;
+        jv_unlock(s_qmu);                                  /* (the event queue takes it too) */
+        for (int i = 0; i < 3; i++) {
+            if (now[i]) badge_script_event(s_bs, STICKY[i], now[i]);
+            free(now[i]);
+        }
+    }
+    return err;
+}
+
+static void tick_here(void)
+{
+    if (s_req.pending) {
+        const char *err = load_here(s_req.name, s_req.code);
+        snprintf(s_req.err, sizeof s_req.err, "%s", err ? err : "");
+        free(s_req.code);
+        s_req.code = NULL;
+        s_req.pending = false;
+        s_req.done = true;
+    }
+    badge_script_tick(s_bs);
+}
+
+static void script_task(void *arg)
+{
+    for (;;) {
+        jv_lock(s_mu);
+        tick_here();
+        jv_unlock(s_mu);
+        jv_sleep_ms(TICK_MS);
+    }
+}
+
+/* Load `code` on the task that owns the script and wait for it. Returns NULL or the error (a
+   static buffer, valid until the next load). */
+static const char *load(const char *name, const char *code)
+{
+    static char err[256];
+    if (!s_threaded) {
+        jv_lock(s_mu);
+        const char *e = load_here(name, code);
+        snprintf(err, sizeof err, "%s", e ? e : "");
+        jv_unlock(s_mu);
+        return err[0] ? err : NULL;
+    }
+    jv_lock(s_mu);
+    free(s_req.code);                                      /* one left by a load we gave up on */
+    s_req.code = strdup(code ? code : "");
+    snprintf(s_req.name, sizeof s_req.name, "%s", name ? name : "main");
+    s_req.done = false;
+    s_req.pending = s_req.code != NULL;
+    jv_unlock(s_mu);
+    if (!s_req.pending) return "no memory for the script";
+    for (uint32_t waited = 0; waited < LOAD_WAIT_MS; waited += 5) {
+        jv_sleep_ms(5);
+        jv_lock(s_mu);
+        bool done = s_req.done;
+        if (done) snprintf(err, sizeof err, "%s", s_req.err);
+        jv_unlock(s_mu);
+        if (done) return err[0] ? err : NULL;
+    }
+    return "the script task does not answer";
+}
+
 void script_init(jv_client_t *client)
 {
     s_client = client;
     s_mu = jv_mutex_new();
     s_qmu = jv_mutex_new();
-    /* 200k VM instructions: a few tens of ms on the S3 (the screen's frame is 33 ms); the Lua
-       state in PSRAM. */
+    /* 200k VM instructions per call: a few tens of ms on the S3; the Lua state in PSRAM. */
     badge_script_host_t h = {.now_ms = h_now, .log = h_log, .lock = h_lock, .unlock = h_unlock, .face = h_face,
                              .light = h_light, .send = h_send, .error = h_error, .realloc = jv_realloc_slow,
                              .mem_limit = 256 * 1024, .step_limit = 200000};
     s_bs = badge_script_new(&h);
-    if (jv_script_store_load(&s_kept)) {
-        set_hash(s_kept);                 /* hello already names it, so Jarvis does not resend it */
-        s_kept_pending = true;
+    if (!s_bs) return;
+    s_threaded = jv_thread_start("script", script_task, NULL, TASK_STACK);
+
+    char *kept = NULL;
+    if (!jv_script_store_load(&kept)) return;
+    if (jv_script_crashed()) {
+        /* It may be what crashed the badge: not again. Jarvis is told and does not resend it. */
+        static const char note[] = "the badge restarted after a crash while its script ran; it was removed";
+        jv_log("script: %s", note);
+        jv_script_store_save("");
+        jv_client_script_note(client, note);
+        h_error(note, NULL);
+    } else {
+        const char *err = load("kept", kept);
+        if (err) {
+            jv_log("script: the kept script does not run (%s); removed", err);
+            jv_script_store_save("");
+        } else {
+            set_hash(kept);                                /* hello names it, so Jarvis does not resend it */
+        }
     }
+    free(kept);
 }
 
 const char *script_on_script(const char *name, const char *code, void *user)
 {
     if (!s_bs) return "no script runtime";
-    jv_lock(s_mu);
-    s_kept_pending = false;
-    const char *err = badge_script_load(s_bs, name, code);
-    if (!err) {
+    static char err[256];
+    const char *e = load(name, code);
+    if (!e) {
         if (!jv_script_store_save(code)) jv_log("script: could not keep it (it runs until the next restart)");
         set_hash(code);
+        return NULL;
     }
-    jv_unlock(s_mu);
+    /* Refused (or it failed at its top level): the kept script runs again, so the badge goes on
+       doing what its hash says. */
+    snprintf(err, sizeof err, "%s", e);
+    char *kept = NULL;
+    if (jv_script_store_load(&kept)) {
+        const char *e2 = load("kept", kept);
+        if (e2) {
+            jv_script_store_save("");
+            set_hash("");
+        } else {
+            set_hash(kept);
+        }
+        free(kept);
+    } else {
+        set_hash("");
+    }
     return err;
 }
 
@@ -111,7 +231,16 @@ void script_on_message(const char *data_json, void *user)
 
 void script_event(const char *event, const char *args_json)
 {
-    if (s_bs) badge_script_event(s_bs, event, args_json);
+    if (!s_bs) return;
+    for (int i = 0; i < 3; i++) {
+        if (strcmp(event, STICKY[i]) != 0) continue;
+        char *copy = args_json ? strdup(args_json) : NULL;
+        jv_lock(s_qmu);
+        free(s_sticky[i]);
+        s_sticky[i] = copy;
+        jv_unlock(s_qmu);
+    }
+    badge_script_event(s_bs, event, args_json);
 }
 
 void script_visor(bool online, bool open, bool moving)
@@ -128,34 +257,27 @@ void script_visor(bool online, bool open, bool moving)
 
 void script_tick(void)
 {
-    if (!s_bs) return;
+    if (!s_bs || s_threaded) return;
     jv_lock(s_mu);
-    if (s_kept_pending) {
-        s_kept_pending = false;
-        const char *err = badge_script_load(s_bs, "kept", s_kept);
-        if (err) {
-            jv_log("script: the kept script does not run (%s); removed", err);
-            jv_script_store_save("");
-            set_hash("");
-        }
-        free(s_kept);
-        s_kept = NULL;
-    }
-    badge_script_tick(s_bs);
+    tick_here();
     jv_unlock(s_mu);
 }
 
 bool script_face(char mood[16])
 {
-    if (!s_face_on) return false;
-    snprintf(mood, 16, "%s", s_face);
-    return true;
+    if (!s_qmu) return false;
+    jv_lock(s_qmu);
+    bool on = s_face_on;
+    if (on) snprintf(mood, 16, "%s", s_face);
+    jv_unlock(s_qmu);
+    return on;
 }
 
 bool script_light(int *style, int *glow)
 {
-    if (s_style == BADGE_SCRIPT_NO_STYLE) return false;
-    *style = s_style;
+    int st = s_style;
+    if (st == BADGE_SCRIPT_NO_STYLE) return false;
+    *style = st;
     *glow = s_glow;
     return true;
 }

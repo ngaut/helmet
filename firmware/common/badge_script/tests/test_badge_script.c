@@ -16,7 +16,15 @@ static uint32_t now(void *u) { (void)u; return clock_ms; }
 static void lg(const char *l, void *u) { (void)u; strncat(logbuf, l, sizeof logbuf - strlen(logbuf) - 2); strcat(logbuf, "\n"); }
 static void fc(const char *m, void *u) { (void)u; snprintf(face, sizeof face, "%s", m ? m : "(none)"); }
 static void lt(int s, int g, void *u) { (void)u; light_style = s; light_glow = g; }
-static void sd(const char *n, const char *d, void *u) { (void)u; size_t l = strlen(sent); snprintf(sent + l, sizeof sent - l, "%s=%s;", n, d); }
+static bool send_refuses;
+static bool sd(const char *n, const char *d, void *u)
+{
+    (void)u;
+    if (send_refuses) return false;
+    size_t l = strlen(sent);
+    snprintf(sent + l, sizeof sent - l, "%s=%s;", n, d);
+    return true;
+}
 static void er(const char *m, void *u) { (void)u; n_errors++; size_t l = strlen(errors); snprintf(errors + l, sizeof errors - l, "%s|", m); }
 
 static void reset(void) { logbuf[0] = face[0] = sent[0] = errors[0] = 0; n_errors = 0; light_style = -9; }
@@ -159,6 +167,70 @@ int main(void)
     badge_script_event(s, "link", "[\"online\", \"\"]");
     run(s, 10);
     CHECK(strstr(sent, "n=15;"), "queue cap (16 incl. start): %s", sent);
+
+    /* a backtracking pattern runs in C, where the count hook does not: its steps count too */
+    reset();
+    e = badge_script_load(s, "pat", "local s = ('a'):rep(3000) return s:find('.-.-.-.-b')");
+    CHECK(e && strstr(e, "too long") && strstr(e, "pattern"), "pattern stopped: %s", e ? e : "(none)");
+
+    /* nested C calls stop at the C-call limit with an error, not a stack overflow */
+    reset();
+    e = badge_script_load(s, "cs", "local function f(n) local ok, m = pcall(f, n + 1) return ok and m or n end "
+                                   "local d = f(1) local g = 0 "
+                                   "local function h(x) g = g + 1 return (string.gsub('a', 'a', h)) end "
+                                   "local ok, m = pcall(h, 1) send('cs', {d = d, ok = ok, m = tostring(m):match('stack overflow') ~= nil})");
+    CHECK(!e && strstr(sent, "\"ok\":false") && strstr(sent, "\"m\":true"), "C stack: %s %s", e ? e : "", sent);
+
+    /* an event when the script's memory is full: an error for that event, the badge carries on */
+    reset();
+    e = badge_script_load(s, "full", "t = {} on('message', function(d) send('got', #d) end) "
+                                     "on('link', function() t = nil send('freed', 1) end) "
+                                     "pcall(function() for i = 1, 1e7 do t[i] = ('x'):rep(200) .. i end end)");
+    CHECK(!e, "full load: %s", e ? e : "");
+    char big_arg[6000] = "[\"";
+    memset(big_arg + 2, 'y', 5000);
+    strcpy(big_arg + 5002, "\"]");
+    badge_script_event(s, "message", big_arg);
+    badge_script_event(s, "link", "[\"online\", \"\"]");
+    badge_script_event(s, "message", "[\"abc\"]");
+    run(s, 10);
+    CHECK(n_errors >= 1 && strstr(errors, "on message") && strstr(errors, "memory") && strstr(sent, "freed=1;")
+          && strstr(sent, "got=3;"), "memory full: %s / %s", errors, sent);
+
+    /* send(): what JSON cannot hold becomes null, no Lua error (no leak), valid UTF-8, a size cap */
+    reset();
+    e = badge_script_load(s, "js", "local t = {} local c = t for i = 1, 20 do c.x = {} c = c.x end "
+                                   "local cyc = {} cyc.me = cyc "
+                                   "send('deep', t) send('cyc', cyc) send('fn', {f = print, n = 1}) "
+                                   "send('utf', '\\xff\\xfeok \\xe4\\xbd\\xa0') send('key', {['\\xff'] = 1, [2.5] = 2}) "
+                                   "send('big', ('x'):rep(5000))");
+    CHECK(e && strstr(e, "too large"), "big send refused: %s", e ? e : "(none)");
+    CHECK(strstr(sent, "deep={\"x\":{\"x\":{\"x\":{\"x\":{\"x\":{\"x\":{\"x\":{\"x\":null}}}}}}}}")
+          && strstr(sent, "cyc={\"me\":{\"me\":") && strstr(sent, "fn={") && strstr(sent, "\"n\":1")
+          && strstr(sent, "utf=\"??ok \xe4\xbd\xa0\"") && strstr(sent, "\"?\":1") && strstr(sent, "\"2.5\":2"),
+          "json: %s", sent);
+    reset();
+    e = badge_script_load(s, "e8", "error('bad \\xff byte')");
+    CHECK(e && strstr(errors, "bad ? byte"), "error text is valid UTF-8: %s", errors);
+
+    /* send(): 20 at once, then 10 a second; false when refused */
+    reset();
+    e = badge_script_load(s, "rate", "local n = 0 for i = 1, 30 do if send('r', i) then n = n + 1 end end "
+                                     "after(1000, function() local m = 0 for i = 1, 30 do if send('s', i) then m = m + 1 end end "
+                                     "print('rate', n, m) end)");
+    run(s, 1010);
+    CHECK(!e && strstr(logbuf, "rate\t20\t10"), "rate: %s", logbuf);
+    reset();
+    send_refuses = true;
+    e = badge_script_load(s, "refused", "print('queued', send('x', 1))");
+    send_refuses = false;
+    CHECK(!e && strstr(logbuf, "queued\tfalse"), "host refuses: %s", logbuf);
+
+    /* a delay too long for the 32-bit clock is clamped, not wrapped to "now" */
+    reset();
+    e = badge_script_load(s, "far", "after(1e12, function() send('fired', 1) end)");
+    run(s, 200);
+    CHECK(!e && !strstr(sent, "fired"), "far timer: %s", sent);
 
     badge_script_free(s);
     printf("badge_script: %d/%d checks passed\n", checks - fails, checks);

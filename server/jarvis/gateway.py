@@ -221,6 +221,7 @@ async def ws_helmet(request):
     sess.device = device
     sess.nonces = (cnonce, snonce)
     sess.script_hash = hello.get("script") if isinstance(hello.get("script"), str) else None   # None: no scripts
+    sess.script_note = str(hello["script_note"])[:200] if hello.get("script_note") else None
     sess.helmet = ctx["devices"].helmet_for(device)
     if device == auth.SHARED and isinstance(hello.get("helmet"), str) and HELMET_ID.match(hello["helmet"]):
         sess.helmet = hello["helmet"]          # clients on the shared key may name their helmet

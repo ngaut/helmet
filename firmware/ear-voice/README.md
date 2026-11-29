@@ -85,15 +85,25 @@ The Sugarat Reactor's side lighting (three styles of reactor art) runs on both e
 ## Lua scripts
 
 Jarvis can send this badge one Lua 5.4 script (`../../badge_scripts/`, `PROTOCOL.md` "Badge
-scripts"), signed with the badge's own key over the connection's nonces. The badge keeps it in
-`app_data_store/script.lua` (the 16 MB data partition; NVS when that is missing) and runs it at
+scripts"), signed with the badge's own key over the connection's nonces. The badge keeps it in NVS
+(an 8 KB blob; the app data partition is not mounted, see `main/app_data_store.c`) and runs it at
 every start, so new face and lighting behaviour needs no reflashing. `main/script.c` connects it:
-phases, link, texts and the visor state go in as events; `face()` overrides the idle mood,
-`light()` the side lighting, `send()` goes to Jarvis as a `script_event`. The sandbox
-(`../common/badge_script`) has no files, network or keys, keeps the source-only loader, and
-limits memory (256 KB, in PSRAM) and VM instructions (200 000 per call); an error is reported to
-Jarvis and the badge carries on. A kept script that fails at start is removed. Lua and the sandbox add about 105 KB
-to the firmware; the main and Jarvis tasks have 16 KB stacks for it.
+phases, link, texts and the visor state go in as events (the current ones again after a load);
+`face()` overrides the idle mood, `light()` the side lighting, `send()` goes to Jarvis as a
+`script_event`.
+
+- The script runs on its own task with a 96 KB stack in PSRAM: a nested C call in Lua (a `pcall`,
+  a `gsub` callback, a metamethod) takes up to ~1.3 KB of C stack on the S3 (measured with
+  `-fstack-usage`), and 40 are allowed. That task never touches flash; the network task loads and
+  saves the kept script.
+- The sandbox (`../common/badge_script`) has no files, network or keys, keeps the source-only
+  loader, and limits memory (256 KB, in PSRAM), VM instructions (200 000 per call, pattern
+  matching included) and nested C calls (40). Errors are reported to Jarvis; the badge carries on.
+- A refused new script leaves the kept one running. A kept script that fails at start is removed;
+  so is one that was running when the badge crashed (panic or watchdog, an RTC mark), and hello
+  tells Jarvis why (`script_note`), so it does not send it again by itself.
+
+Lua and the sandbox add about 105 KB to the firmware.
 
 ## On the Mac
 

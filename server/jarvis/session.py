@@ -49,6 +49,8 @@ class Session:
         self.nonces = ("", "")      # (cnonce, snonce) of this connection's handshake: scripts are signed over them
         self.script_hash = None     # SHA-256 of the badge's Lua script, "" none, None: it runs no scripts (scripts.py)
         self.script_error = None
+        self.script_note = None     # hello: why the badge runs none (e.g. stopped after a crash)
+        self.script_waiter = None   # a future for the next script_status (scripts.api_script)
 
     @property
     def history_key(self):

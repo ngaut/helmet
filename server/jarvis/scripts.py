@@ -13,10 +13,13 @@ left alone.
 
 The admin API (local-only, like the rest of /api):
     POST /api/script      {"helmet": "main", "node": "left-badge", "code": "..."}  save + push now
-                          ("code": "" removes the script)
+                          ("code": "" removes the script). When the online badge refuses it, the
+                          previous file is put back (the badge keeps running the previous script)
+                          and the answer is 422 with the badge's error.
     POST /api/script-msg  {"helmet": "main", "node": "left-badge", "data": {...}}  to on("message")
     GET  /api/scripts     the files, what each online badge runs, and recent script events
 """
+import asyncio
 import collections
 import hashlib
 import json
@@ -32,7 +35,9 @@ from . import protocol as P
 
 log = logging.getLogger("jarvis.scripts")
 MAX_CODE = 32 * 1024            # BADGE_SCRIPT_MAX_CODE in badge_script.h
+MAX_FRAME = 60000               # the whole script message as sent: the badge takes frames up to 64 KB (RX_CAP)
 MAX_MSG = 4096                  # what the badge's send() allows, used for script_msg too
+STATUS_WAIT = 6.0               # the badge answers within its own 5 s load timeout
 _NAME = re.compile(r"^[A-Za-z0-9_-]{1,31}$")
 
 
@@ -49,9 +54,20 @@ def path_for(ctx, helmet, node):
 def wanted(ctx, helmet, node):
     """The code this badge should run ("" for none)."""
     try:
-        return path_for(ctx, helmet, node).read_text(encoding="utf-8")
+        return path_for(ctx, helmet, node).read_text(encoding="utf-8-sig")    # an editor's BOM is not Lua
     except (OSError, ValueError, UnicodeDecodeError):
         return ""
+
+
+def check(code):
+    """Why the badge could not take `code` at all, or None."""
+    if len(code.encode()) > MAX_CODE:
+        return f"the script is {len(code.encode())} bytes, the badge takes at most {MAX_CODE}"
+    frame = json.dumps({"v": P.VERSION, "type": P.SCRIPT, "name": "x" * 31, "code": code, "sig": "0" * 64},
+                       ensure_ascii=False)
+    if len(frame.encode()) > MAX_FRAME:
+        return f"the script is {len(frame.encode())} bytes once escaped for sending, at most {MAX_FRAME}"
+    return None
 
 
 def sha(code):
@@ -68,6 +84,11 @@ async def push(sess, ctx, code):
     """Send `code` to this badge (it answers script_status). False if it cannot take scripts."""
     if getattr(sess, "script_hash", None) is None:
         return False
+    why = check(code)
+    if why:
+        sess.script_error = why
+        log.warning("%s/%s: script not sent: %s", sess.helmet, sess.node, why)
+        return False
     key = ctx["devices"].key_for(sess.device)
     cnonce, snonce = sess.nonces
     name = sess.node[:31]
@@ -80,6 +101,13 @@ async def sync(sess, ctx):
     """On connect: make the badge run what the file says."""
     have = getattr(sess, "script_hash", None)
     if have is None:
+        return
+    note = getattr(sess, "script_note", None)
+    if note:            # e.g. it stopped its script after a crash: only an explicit /api/script sends one
+        sess.script_error = note
+        log.warning("%s/%s: no script: %s (POST /api/script to send it again)", sess.helmet, sess.node, note)
+        _events(ctx).appendleft({"name": "script_note", "data": note, "t": time.strftime("%H:%M:%S"),
+                                 "helmet": sess.helmet, "node": sess.node})
         return
     code = wanted(ctx, sess.helmet, sess.node)
     if sha(code) != have:
@@ -97,6 +125,10 @@ def handle(sess, ctx, m):
         else:
             log.info("%s/%s: script running (%s)", sess.helmet, sess.node, sess.script_hash[:12] or "none")
         ev = {"name": "script_status", "data": {"ok": bool(m.get("ok")), "error": sess.script_error}}
+        sess.script_note = None
+        w = getattr(sess, "script_waiter", None)
+        if w is not None and not w.done():
+            w.set_result(ev["data"])
     else:
         ev = {"name": str(m.get("name") or "?")[:47], "data": m.get("data")}
         if ev["name"] == "script_error":
@@ -132,14 +164,40 @@ def setup(app, ctx_key):
         code = b.get("code")
         if not isinstance(code, str) or len(code.encode()) > MAX_CODE:
             return web.json_response({"ok": False, "error": f"code is text, at most {MAX_CODE} bytes"}, status=400)
+        why = check(code)
+        if why:
+            return web.json_response({"ok": False, "error": why}, status=400)
         p = path_for(ctx, helmet, node)
+        old = p.read_text(encoding="utf-8") if p.is_file() else None
         if code:
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(code, encoding="utf-8")
         else:
             p.unlink(missing_ok=True)
-        sent = [s.id for s in _sessions(ctx, helmet, node) if await push(s, ctx, code)]
-        return web.json_response({"ok": True, "hash": sha(code), "sent": sent})
+        # Send it to the badge if it is online and wait for its answer: when it refuses the script
+        # (a syntax error, an error at its top level) the badge keeps running the old one, and so
+        # does the file, so the next connection does not send the broken one again.
+        loop = asyncio.get_running_loop()
+        waits = {}
+        for s in _sessions(ctx, helmet, node):
+            s.script_waiter = loop.create_future()
+            if await push(s, ctx, code):
+                waits[s.id] = s.script_waiter
+        answers = {}
+        for sid, fut in waits.items():
+            try:
+                answers[sid] = await asyncio.wait_for(fut, STATUS_WAIT)
+            except asyncio.TimeoutError:
+                answers[sid] = {"ok": False, "error": "the badge did not answer"}
+        refused = [a["error"] for a in answers.values() if not a.get("ok")]
+        if refused:
+            if old is None:
+                p.unlink(missing_ok=True)
+            else:
+                p.write_text(old, encoding="utf-8")
+            return web.json_response({"ok": False, "error": refused[0], "kept": "the previous script",
+                                      "sent": list(answers)}, status=422)
+        return web.json_response({"ok": True, "hash": sha(code), "sent": list(answers)})
 
     async def api_script_msg(request):
         ctx = request.app[ctx_key]

@@ -32,6 +32,10 @@ static void on_link(jv_link_t l, const char *d, void *u)
     static const char *N[] = {"FINDING", "PAIRING", "CONNECTING", "ONLINE", "OFFLINE"};
     printf("LINK %s %s\n", N[l], d);
     fflush(stdout);
+    static const char *L[] = {"finding", "pairing", "connecting", "online", "offline"};
+    char a[160];
+    snprintf(a, sizeof a, "[\"%s\",\"%.100s\"]", L[l], strchr(d, '"') ? "" : d);
+    script_event("link", a);
     if (l == JV_OFFLINE && strstr(d, "does not know") && getenv("JV_AUTO_FORGET")) {
         jv_client_forget(client);            /* the wearer holding the dot */
     }

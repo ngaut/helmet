@@ -69,7 +69,7 @@ for f in "$LUA"/*.c; do       # not the libraries the sandbox never opens (os, i
   case $(basename "$f") in loslib.c|liolib.c|loadlib.c|ldblib.c|linit.c) continue;; esac
   NOFILE=; [ "$(basename "$f")" = lbaselib.c ] && NOFILE=-DluaL_loadfilex=badge_no_loadfilex
   o="$WORK/lua_$(basename "${f%.c}").o"; LUA_O+=("$o")
-  $CC -target wasm32-wasi -O2 -w -mcpu=generic+exception_handling -mllvm -wasm-enable-sjlj -DLUAI_MAXCCALLS=60 -Dl_signalT=int $NOFILE \
+  $CC -target wasm32-wasi -O2 -w -mcpu=generic+exception_handling -mllvm -wasm-enable-sjlj -DLUAI_MAXCCALLS=40 -DLUA_BADGE -Dl_signalT=int $NOFILE \
     -c "$f" -o "$o" &
 done
 $CC -target wasm32-wasi -mcpu=generic+exception_handling -c "$WORK/lua_sjlj.s" -o "$WORK/lua_sjlj.o"
@@ -84,7 +84,7 @@ asyncify() {  # <in.wasm> <out.wasm> <entry export>
     -O2 --strip-debug --strip-producers -o "$2"
 }
 left() {
-  STRIP= EXTRA_I="-I$BS/include -I$LUA -DLUAI_MAXCCALLS=60 -Dl_signalT=int -mcpu=generic+exception_handling" build left ear-voice stub_left left_badge.c "$WORK/left.wasm" "$FW/ear-voice/main/voice.c" "$WORK/jv_client.o" \
+  STRIP= EXTRA_I="-I$BS/include -I$LUA -DLUAI_MAXCCALLS=40 -DLUA_BADGE -Dl_signalT=int -mcpu=generic+exception_handling" build left ear-voice stub_left left_badge.c "$WORK/left.wasm" "$FW/ear-voice/main/voice.c" "$WORK/jv_client.o" \
     "$VJ/jv_crypto.c" "$VJ/jv_visor.c" "$VJ/jv_visor_link.c" "$VJ/jv_visor_status.c" "$HERE/sim_jv_port.c" "$HERE/sim_ws.c" "$HERE/sim_net.c" \
     "$HERE/sim_receiver.c" "$CJSON/cJSON.c" "$FW/ear-voice/main/script.c" "$BS/badge_script.c" "${LUA_O[@]}"
   [ -n "$KEEP_RAW" ] && cp "$WORK/left.wasm" "$KEEP_RAW"

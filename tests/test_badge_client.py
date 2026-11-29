@@ -143,8 +143,8 @@ async def main():
     (sdir / "main").mkdir(parents=True)
     (sdir / "main" / "left-badge.lua").write_text(demo)
 
-    async def script_run(seconds, during=None):
-        task = asyncio.create_task(run_badge(seconds))
+    async def script_run(seconds, during=None, env=None):
+        task = asyncio.create_task(run_badge(seconds, env=env))
         got = {}
         for _ in range(int(seconds * 20)):
             sess = next((s for s in ctx["sessions"].values() if s.node == "left-badge"), None)
@@ -201,8 +201,39 @@ async def main():
           [s.get("error") for s in statuses] == ["bad signature", "bad signature"] and s2.get("hash") == s1.get("hash")
           and "SCRIPT_FACE sad" not in sout2, statuses)
 
+    # a crash while the script ran (JV_SCRIPT_CRASHED plays the restart): the badge drops its kept
+    # script, says why in hello, and Jarvis does not send it again by itself
+    async def crashed(sess):
+        await asyncio.sleep(1.0)
+        return {"hash": sess.script_hash, "note": sess.script_note,
+                "events": [e for e in list(ctx["script_events"])[:6]]}
+    n_before = len(ctx["script_events"])
+    sc, soutc, serrc = await script_run(3, crashed, env={"JV_SCRIPT_CRASHED": "1"})
+    new = [e["name"] for e in list(ctx["script_events"])[:len(ctx["script_events"]) - n_before]]
+    check("after a crash while the script ran: the badge removes it, tells Jarvis why, and Jarvis does not resend it",
+          sc.get("hash") == "" and "crash" in str(sc.get("note")) and "script_status" not in new
+          and "script_note" in new and "script_error" in new
+          and not Path(str(key_file) + ".lua").exists() and "SCRIPT_FACE happy" not in soutc, (sc, new))
+
     async def remove(sess):
         await asyncio.sleep(0.3)
+        # refused (a syntax error): 422, the file goes back, the badge goes on with its script
+        async with http.post(f"http://127.0.0.1:{JV}/api/script",
+                             json={"helmet": "main", "node": "left-badge", "code": "face('sad')"}) as r:
+            first_ok = r.status == 200
+        async with http.post(f"http://127.0.0.1:{JV}/api/script",
+                             json={"helmet": "main", "node": "left-badge", "code": "this is not lua"}) as r:
+            syntax = (r.status, await r.json())
+        await asyncio.sleep(0.3)
+        kept_file = (sdir / "main" / "left-badge.lua").read_text()
+        kept_hash = sess.script_hash
+        # a new script learns where things stand at its start (link, phase, visor), not only on changes
+        async with http.post(f"http://127.0.0.1:{JV}/api/script",
+                             json={"helmet": "main", "node": "left-badge",
+                                   "code": "on('link', function(s) send('link_now', s) end)"}) as r:
+            sticky_ok = r.status == 200
+        await asyncio.sleep(0.4)
+        link_now = next((e["data"] for e in ctx["script_events"] if e["name"] == "link_now"), None)
         async with http.post(f"http://127.0.0.1:{JV}/api/script",
                              json={"helmet": "main", "node": "left-badge", "code": "every(50, function() oops() end)"}) as r:
             bad = await r.json()
@@ -212,15 +243,31 @@ async def main():
                              json={"helmet": "main", "node": "left-badge", "code": ""}) as r:
             gone = await r.json()
         await asyncio.sleep(0.4)
-        return {"bad": bad, "err": err, "gone": gone, "hash": sess.script_hash}
-    s3, sout3, serr3 = await script_run(3, remove)
+        return {"bad": bad, "err": err, "gone": gone, "hash": sess.script_hash, "first_ok": first_ok,
+                "syntax": syntax, "kept_file": kept_file, "kept_hash": kept_hash, "sticky_ok": sticky_ok,
+                "link_now": link_now}
+    s3, sout3, serr3 = await script_run(5, remove)
+    check("a script the badge refuses (syntax error): 422 with its error, the file and the badge keep the previous one",
+          s3.get("first_ok") and s3["syntax"][0] == 422 and "syntax error" in s3["syntax"][1].get("error", "")
+          and s3["kept_file"] == "face('sad')" and s3["kept_hash"] == hashlib.sha256(b"face('sad')").hexdigest()
+          and "SCRIPT_FACE sad" in sout3 and sout3.count("SCRIPT_FACE sad") >= 1, (s3.get("syntax"), s3.get("kept_file")))
+    check("a new script gets the current link state at its start", s3.get("sticky_ok") and s3.get("link_now") == "online",
+          s3.get("link_now"))
     check("a script that fails at run time reports the error to Jarvis (script_error, with the line)",
           s3.get("bad", {}).get("sent") and "oops" in str(s3.get("err")) and ":1:" in str(s3.get("err")), s3.get("err"))
     check("POST /api/script with empty code removes it: the file goes, the badge stops and forgets it",
           s3.get("gone", {}).get("ok") and s3.get("hash") == "" and not (sdir / "main" / "left-badge.lua").exists()
           and "SCRIPT_FACE -" in sout3, (s3, sout3[-4:]))
+    sizes = []
+    for code in ("x = 1 " * 6000, "s = '" + "\x01" * 20000 + "'"):     # 36 KB; 20 KB that escapes to 120 KB
+        async with http.post(f"http://127.0.0.1:{JV}/api/script",
+                             json={"helmet": "main", "node": "left-badge", "code": code}) as r:
+            sizes.append((r.status, (await r.json()).get("error", "")))
+    check("a script the badge could not take (over 32 KB, or over its 64 KB frame once escaped) is refused up front",
+          [x[0] for x in sizes] == [400, 400] and "at most 32768" in sizes[0][1] and "escaped" in sizes[1][1]
+          and not (sdir / "main" / "left-badge.lua").exists(), sizes)
     check("no memory errors with scripts", all("ERROR: AddressSanitizer" not in e and "runtime error" not in e
-                                               for e in (serr1, serr2, serr3)), (serr1 + serr2 + serr3)[-600:])
+                                               for e in (serr1, serr2, serr3, serrc)), (serr1 + serr2 + serr3 + serrc)[-600:])
 
     # revoked on the admin page: the badge says so, keeps its key and does not pair by itself
     async with http.post(f"http://127.0.0.1:{JV}/api/device", json={"device": dev, "revoke": True}) as r:

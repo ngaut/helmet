@@ -52,7 +52,9 @@ WebSocket: `ws://<Mac address>:8765/helmet`. Defined in `server/jarvis/protocol.
      not take turns kicking each other out.
    - An old `hello` carrying `key` is refused.
    - A badge that runs Lua scripts adds `"script": "<sha256 hex of the script it keeps, or \"\">"`
-     (see Badge scripts). Without the field Jarvis sends it no scripts.
+     (see Badge scripts). Without the field Jarvis sends it no scripts. `"script_note": "<text>"`
+     says why it runs none (it removed its script after a crash): Jarvis then does not send one
+     by itself.
 2. The server proves it knows the key: `challenge {snonce, proof}` with a fresh `snonce` (32 hex) and
    `proof = HMAC-SHA256(key, "jarvis-server:" + cnonce + ":" + snonce)` as lowercase hex. An unknown
    device gets `error {message: "unknown device"}` instead. The client checks `proof` (constant
@@ -136,7 +138,9 @@ again whenever the file changes through `POST /api/script`:
   script, and a captured one does not verify on a later connection. `name` is 1-31 characters.
 - `code` is Lua source (never bytecode), at most 32 KB; `""` removes the script.
 - The badge answers `script_status {name, ok, error?, hash}`. `hash` is what it runs and keeps
-  now (unchanged after a refusal). It keeps the script across restarts and runs it at once.
+  now: after a refusal (a syntax error, an error at the top level) it runs the script it had. It
+  keeps the script across restarts and runs it at once.
+- The whole `script` message must fit the badge's 64 KB frame limit; Jarvis checks before sending.
 - `script_msg {data}` (Jarvis → badge): any JSON value for the script's `on("message")`.
 - `script_event {name, data}` (badge → Jarvis): the script's `send(name, data)` (at most 4 KB of
   JSON). `name` `script_error` carries a run-time error as text; the badge carries on.

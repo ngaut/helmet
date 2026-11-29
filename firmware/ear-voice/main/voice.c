@@ -177,10 +177,10 @@ esp_err_t voice_start(void)
     if (verr != ESP_OK) {
         ESP_LOGE(TAG, "visor: %s (Jarvis works without it)", esp_err_to_name(verr));
     }
-    /* Internal-RAM stack: this task writes the device key to NVS (flash), which a PSRAM stack
-       must not do. About 4 KB is used at most (two 640-sample buffers, JSON, a frame), plus a
-       script from Jarvis, which loads (parses and runs its top level) here: 16 KB. */
-    if (xTaskCreatePinnedToCore(network_task, "jarvis", 16384, NULL, 5, NULL, 1) != pdPASS) {
+    /* Internal-RAM stack: this task writes the device key and the script to NVS (flash), which a
+       PSRAM stack must not do. About 4 KB is used at most (two 640-sample buffers, JSON, a frame,
+       a script's signature check); the script itself runs on its own task (script.c). */
+    if (xTaskCreatePinnedToCore(network_task, "jarvis", 8192, NULL, 5, NULL, 1) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;

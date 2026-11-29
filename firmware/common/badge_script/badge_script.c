@@ -18,6 +18,9 @@ enum {
     HOOK_EVERY = 1000,          /* VM instructions between step checks */
     MAX_DEPTH = 8,              /* JSON nesting */
     MAX_JSON = 4096,            /* bytes a send() may produce */
+    SEND_BURST = 20,            /* send(): at most 20 at once, then 10 a second */
+    SEND_PER_S = 10,
+    MAX_DELAY_MS = 0x3fffffff,  /* timers: about 12 days, so the wrapping clock compares right */
 };
 
 typedef struct {
@@ -45,6 +48,8 @@ struct badge_script {
     char name[32];
     char err[256];
     bool held_face, held_light;
+    uint32_t send_tokens_ms;    /* send() rate: SEND_BURST tokens, one per 1000/SEND_PER_S ms */
+    int send_tokens;
 };
 
 static uint32_t now_ms(badge_script_t *s) { return s->h.now_ms ? s->h.now_ms(s->h.user) : 0; }
@@ -94,6 +99,35 @@ static void hook(lua_State *L, lua_Debug *ar)
     }
 }
 
+/* lstrlib.c's match() (LUA_BADGE): pattern matching runs in C, where the count hook does not. */
+void badge_script_match_step(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    if (++s->steps > s->h.step_limit) {
+        s->over_steps = true;
+        luaL_error(L, "script ran too long (a pattern match over %d steps in one call)", (int)s->h.step_limit);
+    }
+}
+
+/* Text for Jarvis: the WebSocket carries only valid UTF-8 (the server drops the connection on
+   anything else), so other bytes become '?'. In place. */
+static void utf8_clean(char *t)
+{
+    unsigned char *p = (unsigned char *)t;
+    while (*p) {
+        int n = *p < 0x80 ? 0 : (*p & 0xe0) == 0xc0 ? 1 : (*p & 0xf0) == 0xe0 ? 2 : (*p & 0xf8) == 0xf0 ? 3 : -1;
+        bool ok = n >= 0 && !(n == 1 && *p < 0xc2) && !(n == 3 && *p > 0xf4);
+        for (int i = 1; ok && i <= n; i++) ok = (p[i] & 0xc0) == 0x80;
+        if (ok && n == 2) ok = !(*p == 0xe0 && p[1] < 0xa0) && !(*p == 0xed && p[1] > 0x9f);  /* overlong, surrogates */
+        if (ok && n == 3) ok = !(*p == 0xf0 && p[1] < 0x90) && !(*p == 0xf4 && p[1] > 0x8f);
+        if (!ok) {
+            *p++ = '?';
+            continue;
+        }
+        p += n + 1;
+    }
+}
+
 static int traceback(lua_State *L)
 {
     const char *msg = lua_tostring(L, 1);
@@ -115,6 +149,7 @@ static bool call(badge_script_t *s, int nargs, const char *what)
     if (r != LUA_OK) {
         const char *m = lua_tostring(L, -1);
         snprintf(s->err, sizeof s->err, "%s: %s", what, m ? m : "error");
+        utf8_clean(s->err);
         logf_(s, "script %s: %s", s->name, s->err);
         if (s->h.error) s->h.error(s->err, s->h.user);
         lua_pop(L, 1);
@@ -124,8 +159,10 @@ static bool call(badge_script_t *s, int nargs, const char *what)
 }
 
 /* ------------------------------------------------------------------ JSON <-> Lua */
+/* Only inside a protected call (it allocates, and may raise). */
 static void push_json(lua_State *L, const cJSON *j, int depth)
 {
+    luaL_checkstack(L, 3, "event data nested too deep");
     if (depth > MAX_DEPTH || !j || cJSON_IsNull(j)) {
         lua_pushnil(L);
     } else if (cJSON_IsBool(j)) {
@@ -154,15 +191,28 @@ static void push_json(lua_State *L, const cJSON *j, int depth)
     }
 }
 
-static cJSON *to_json(lua_State *L, int idx, int depth)
+/* A Lua value as JSON, for send(). Raises no Lua error (a longjmp would leak the cJSON tree): what
+   cannot be sent becomes null (functions, nesting deeper than MAX_DEPTH, a cycle). *budget counts
+   down the bytes the text will take; below 0 the caller refuses it, and the rest is not built. */
+static cJSON *to_json(lua_State *L, int idx, int depth, long *budget)
 {
     idx = lua_absindex(L, idx);
+    if (*budget < 0 || !lua_checkstack(L, 3)) return cJSON_CreateNull();
+    *budget -= 8;
     switch (lua_type(L, idx)) {
     case LUA_TBOOLEAN: return cJSON_CreateBool(lua_toboolean(L, idx));
     case LUA_TNUMBER: return cJSON_CreateNumber(lua_tonumber(L, idx));
-    case LUA_TSTRING: return cJSON_CreateString(lua_tostring(L, idx));
+    case LUA_TSTRING: {
+        size_t n;
+        const char *str = lua_tolstring(L, idx, &n);      /* a string already: no conversion */
+        *budget -= (long)n;
+        if (*budget < 0) return cJSON_CreateNull();
+        cJSON *j = cJSON_CreateString(str);
+        if (j) utf8_clean(j->valuestring);
+        return j;
+    }
     case LUA_TTABLE: {
-        if (depth > MAX_DEPTH) luaL_error(L, "send: data nested too deep");
+        if (depth >= MAX_DEPTH) return cJSON_CreateNull();
         lua_Integer n = (lua_Integer)lua_rawlen(L, idx);
         bool array = n > 0;
         if (array) {                     /* a sequence and nothing else */
@@ -175,23 +225,34 @@ static cJSON *to_json(lua_State *L, int idx, int depth)
             array = count == n;
         }
         cJSON *out = array ? cJSON_CreateArray() : cJSON_CreateObject();
+        if (!out) return NULL;
         if (array) {
-            for (lua_Integer i = 1; i <= n; i++) {
+            for (lua_Integer i = 1; i <= n && *budget >= 0; i++) {
                 lua_rawgeti(L, idx, i);
-                cJSON_AddItemToArray(out, to_json(L, -1, depth + 1));
+                cJSON_AddItemToArray(out, to_json(L, -1, depth + 1, budget));
                 lua_pop(L, 1);
             }
         } else {
             lua_pushnil(L);
             while (lua_next(L, idx)) {
+                char k[48];
+                const char *key = NULL;
                 if (lua_type(L, -2) == LUA_TSTRING) {
-                    cJSON_AddItemToObject(out, lua_tostring(L, -2), to_json(L, -1, depth + 1));
+                    key = lua_tostring(L, -2);
+                } else if (lua_isinteger(L, -2)) {             /* formatted here: no allocation */
+                    snprintf(k, sizeof k, LUA_INTEGER_FMT, (LUAI_UACINT)lua_tointeger(L, -2));
+                    key = k;
                 } else if (lua_type(L, -2) == LUA_TNUMBER) {
-                    char k[32];
-                    lua_pushvalue(L, -2);
-                    snprintf(k, sizeof k, "%s", lua_tostring(L, -1));
-                    lua_pop(L, 1);
-                    cJSON_AddItemToObject(out, k, to_json(L, -1, depth + 1));
+                    snprintf(k, sizeof k, "%.14g", (double)lua_tonumber(L, -2));
+                    key = k;
+                }
+                if (key && *budget >= 0) {
+                    *budget -= (long)strlen(key);
+                    cJSON *v = to_json(L, -1, depth + 1, budget);
+                    char *clean = strdup(key);                    /* cJSON copies the key */
+                    if (clean) utf8_clean(clean);
+                    if (!clean || !cJSON_AddItemToObject(out, clean, v)) cJSON_Delete(v);
+                    free(clean);
                 }
                 lua_pop(L, 1);
             }
@@ -231,6 +292,7 @@ static int add_timer(lua_State *L, bool repeat)
     lua_Integer ms = luaL_checkinteger(L, 1);
     luaL_checktype(L, 2, LUA_TFUNCTION);
     if (ms < 0) ms = 0;
+    if (ms > MAX_DELAY_MS) ms = MAX_DELAY_MS;
     if (repeat && ms < MIN_PERIOD_MS) ms = MIN_PERIOD_MS;
     for (int i = 0; i < MAX_TIMERS; i++) {
         if (s->timers[i].id) continue;
@@ -302,20 +364,37 @@ static int l_light(lua_State *L)
 static int l_send(lua_State *L)
 {
     badge_script_t *s = self(L);
-    const char *name = luaL_checkstring(L, 1);
-    luaL_argcheck(L, strlen(name) < 48, 1, "name too long");
-    cJSON *j = to_json(L, 2, 0);
-    char *text = cJSON_PrintUnformatted(j);
-    cJSON_Delete(j);
-    if (!text) return luaL_error(L, "send: out of memory");
-    size_t len = strlen(text);
-    if (len > MAX_JSON) {
-        free(text);
-        return luaL_error(L, "send: data too large (%d bytes, at most %d)", (int)len, MAX_JSON);
+    char name[48];
+    size_t nlen;
+    const char *n = luaL_checklstring(L, 1, &nlen);
+    luaL_argcheck(L, nlen > 0 && nlen < sizeof name, 1, "name: 1 to 47 bytes");
+    memcpy(name, n, nlen + 1);
+    utf8_clean(name);
+    /* At most SEND_BURST at once, then SEND_PER_S a second: false when over (or the link's queue is full). */
+    uint32_t now = now_ms(s), step = 1000 / SEND_PER_S;
+    while (s->send_tokens < SEND_BURST && now - s->send_tokens_ms >= step) {
+        s->send_tokens++;
+        s->send_tokens_ms += step;
     }
-    if (s->h.send) s->h.send(name, text, s->h.user);
+    if (s->send_tokens >= SEND_BURST) s->send_tokens_ms = now;
+    if (s->send_tokens == 0) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    long budget = MAX_JSON;
+    cJSON *j = to_json(L, 2, 0, &budget);
+    char *text = budget >= 0 ? cJSON_PrintUnformatted(j) : NULL;
+    cJSON_Delete(j);
+    if (budget < 0 || (text && strlen(text) > MAX_JSON)) {
+        free(text);
+        return luaL_error(L, "send: data too large (at most %d bytes of JSON)", MAX_JSON);
+    }
+    if (!text) return luaL_error(L, "send: out of memory");
+    s->send_tokens--;
+    bool ok = s->h.send ? s->h.send(name, text, s->h.user) : false;
     free(text);
-    return 0;
+    lua_pushboolean(L, ok);
+    return 1;
 }
 
 /* pcall, xpcall and coroutine.resume catch errors, so a script could catch "ran too long" and
@@ -361,9 +440,10 @@ static int l_resume(lua_State *L)
     return lua_gettop(L);
 }
 
-static void open_sandbox(badge_script_t *s)
+/* In a protected call: it allocates. */
+static int open_sandbox(lua_State *L)
 {
-    lua_State *L = s->L;
+    badge_script_t *s = self(L);
     static const luaL_Reg libs[] = {
         {LUA_GNAME, luaopen_base},          {LUA_STRLIBNAME, luaopen_string}, {LUA_TABLIBNAME, luaopen_table},
         {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},  {LUA_COLIBNAME, luaopen_coroutine},
@@ -400,6 +480,7 @@ static void open_sandbox(badge_script_t *s)
     lua_pop(L, 1);
     lua_newtable(L);
     s->handlers = luaL_ref(L, LUA_REGISTRYINDEX);
+    return 0;
 }
 
 /* ------------------------------------------------------------------ lifecycle */
@@ -448,7 +529,16 @@ const char *badge_script_load(badge_script_t *s, const char *name, const char *c
     }
     snprintf(s->name, sizeof s->name, "%s", name && *name ? name : "main");
     lua_sethook(s->L, hook, LUA_MASKCOUNT, HOOK_EVERY);
-    open_sandbox(s);
+    s->send_tokens = SEND_BURST;
+    s->send_tokens_ms = now_ms(s);
+    lua_pushcfunction(s->L, open_sandbox);
+    if (!call(s, 0, "start")) {
+        char keep[256];
+        snprintf(keep, sizeof keep, "%s", s->err);
+        unload(s);
+        snprintf(s->err, sizeof s->err, "%s", keep);
+        return s->err;
+    }
     /* Source text only ("t"): never precompiled bytecode, which can break the VM's safety. */
     if (luaL_loadbufferx(s->L, code, len, s->name, "t") != LUA_OK) {
         snprintf(s->err, sizeof s->err, "%s", lua_tostring(s->L, -1));
@@ -498,25 +588,39 @@ static bool pop_event(badge_script_t *s, event_t *out)
     return got;
 }
 
+/* The event's handler with its arguments, in a protected call: looking it up and turning the JSON
+   into Lua allocate, and the script's memory may be full. Arguments: the event name, the parsed
+   JSON array (or NULL), as light userdata; the caller frees the JSON. */
+static int dispatch_p(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    const char *name = lua_touserdata(L, 1);
+    const cJSON *a = lua_touserdata(L, 2);
+    lua_settop(L, 0);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, s->handlers);
+    lua_getfield(L, -1, name);
+    if (!lua_isfunction(L, -1)) return 0;
+    lua_remove(L, 1);
+    int n = 0;
+    if (cJSON_IsArray(a)) {
+        n = cJSON_GetArraySize(a);
+        luaL_checkstack(L, n + 3, "too many event arguments");
+        for (const cJSON *x = a->child; x; x = x->next) push_json(L, x, 0);
+    }
+    lua_call(L, n, 0);
+    return 0;
+}
+
 static void dispatch(badge_script_t *s, const event_t *e)
 {
-    lua_State *L = s->L;
-    lua_rawgeti(L, LUA_REGISTRYINDEX, s->handlers);
-    lua_getfield(L, -1, e->name);
-    lua_remove(L, -2);
-    if (!lua_isfunction(L, -1)) {
-        lua_pop(L, 1);
-        return;
-    }
-    int n = 0;
-    cJSON *a = e->args ? cJSON_Parse(e->args) : NULL;
-    if (cJSON_IsArray(a)) {
-        for (const cJSON *x = a->child; x; x = x->next, n++) push_json(L, x, 0);
-    }
-    cJSON_Delete(a);
     char what[32];
     snprintf(what, sizeof what, "on %s", e->name);
-    call(s, n, what);
+    cJSON *a = e->args ? cJSON_Parse(e->args) : NULL;
+    lua_pushcfunction(s->L, dispatch_p);
+    lua_pushlightuserdata(s->L, (void *)e->name);
+    lua_pushlightuserdata(s->L, a);
+    call(s, 2, what);
+    cJSON_Delete(a);
 }
 
 void badge_script_tick(badge_script_t *s)

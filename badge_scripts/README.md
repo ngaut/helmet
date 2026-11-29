@@ -12,8 +12,14 @@ badge_scripts/examples/                scripts to copy (not sent anywhere)
 The file is the truth. When a badge connects, its hello names the SHA-256 of the script it
 keeps; if that is not this file, Jarvis sends the file, signed with that badge's own key over
 this connection's nonces (so nobody else can send one, and an old one cannot be replayed). The
-badge keeps it in flash and runs it at once, and after every restart. No file means no script: a
-badge that keeps one is told to remove it.
+badge keeps it in flash (NVS, up to 8 KB; a larger one runs but is sent again after a restart)
+and runs it at once, and after every restart. No file means no script: a badge that keeps one is
+told to remove it.
+
+When the badge refuses a script (a syntax error, an error at its top level), it goes on running
+the one it had, and `/api/script` answers 422 with the error and puts the previous file back.
+If the badge restarts after a crash while a script ran, it removes the script and says so in its
+hello; Jarvis then does not send it by itself (send it again with `/api/script` once it is fixed).
 
 Change a script while Jarvis runs (local admin API):
 
@@ -38,13 +44,18 @@ The whole list is in `firmware/common/badge_script/include/badge_script.h`:
 | `on(event, fn)` | `start`, `phase` (listening / thinking / speaking / idle), `link`, `text` (transcript / reply), `message` (from Jarvis), `visor` ({online, open, moving}) |
 | `face(mood)` / `face(nil)` | hold a mood on the screen while Jarvis is idle / give it back |
 | `light(style, glow)` / `light(nil)` | hold the side lighting on both ears: `"core"`, `"ring"`, `"arcs"`, glow 0..255 / give it back to the visor |
-| `send(name, data)` | a `script_event` to Jarvis (shows in its log and `/api/scripts`) |
+| `send(name, data)` | a `script_event` to Jarvis (shows in its log and `/api/scripts`); at most 4 KB of JSON, 20 at once then 10 a second; returns false when not sent |
 
 Plus `string`, `table`, `math`, `utf8`, `coroutine` and the safe base functions. No `io`, `os`,
 `require`, `load` or `debug`: a script cannot touch files, the network, keys or audio.
 
-Limits on the badge: 32 KB of source, 256 KB of memory, 200 000 VM instructions per call (a few
-ms), errors reported to Jarvis as `script_error` and the badge carries on.
+A new script gets the current `link`, `phase` and `visor` right after `start` (they are otherwise
+sent only when they change).
+
+Limits on the badge: 32 KB of source, 256 KB of memory, 200 000 VM instructions per call (pattern
+matching counts too), 40 nested C calls (`pcall`, callbacks from `gsub` or `table.sort`,
+metamethods), 16 timers. Over a limit the call gets a Lua error; errors are reported to Jarvis as
+`script_error` and the badge carries on. The script runs on its own task (96 KB stack in PSRAM).
 
 Which badges run scripts: the left badge (ear-voice firmware) and the web simulator's left badge.
 The right badge (ear-motion) does not yet; it follows the left badge's side lighting, so `light()`

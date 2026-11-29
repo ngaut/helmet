@@ -89,9 +89,13 @@ void jv_client_forget(jv_client_t *c);
    to send its own. Any thread. */
 void jv_client_script_hash(jv_client_t *c, const char *hex);
 
+/* Why no script runs (e.g. it was stopped after a crash), for Jarvis in hello ("script_note"): it
+   then does not send its script by itself. Cleared when a script is accepted. Any thread. */
+void jv_client_script_note(jv_client_t *c, const char *note);
+
 /* A script_event for Jarvis (name, data as JSON), sent from the network task when online; up to 8
-   wait, more are dropped. Any thread. */
-void jv_client_event(jv_client_t *c, const char *name, const char *data_json);
+   wait. false when it was dropped. Any thread. */
+bool jv_client_event(jv_client_t *c, const char *name, const char *data_json);
 
 bool jv_client_online(jv_client_t *c);
 
