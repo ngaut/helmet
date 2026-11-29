@@ -55,8 +55,9 @@ SPECS = {
                        "while you think' or 'show a happy face whenever the visor opens'. reset = back to "
                        "normal. It takes several seconds.",
         "parameters": {"type": "object", "properties": {
-            "request": {"type": "string", "description": "the behaviour wanted, in the wearer's words, with "
-                                                         "any details they gave"},
+            "request": {"type": "string", "description": "the behaviour wanted, with every detail the wearer "
+                                                         "gave; say 'Jarvis' for yourself and 'the wearer' "
+                                                         "for the user, never 'you' or 'I'"},
             "reset": {"type": "boolean", "description": "true = remove the program, back to normal"}},
             "required": ["request"]},
     },

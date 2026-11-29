@@ -306,13 +306,18 @@ The program runs in a sandbox (Lua 5.4). These are the only things it can use:
   string, table, math, utf8, coroutine and the safe base functions. There is no io, os,
   require, load, dofile or debug, and no sound, motors or network.
 
+Who is who: "Jarvis" is the assistant; Jarvis speaking is phase "speaking", Jarvis thinking is
+phase "thinking". "The wearer" is the person wearing the helmet; the wearer talking is phase
+"listening" (and their words then arrive as text "transcript"). In a request written by the wearer,
+"you" means Jarvis and "I" / "me" means the wearer.
+
 How the badge behaves: the face shows while Jarvis is idle and the side lighting is dark (the
 visor open); otherwise the screen shows the side lighting, which the visor drives (bright when it
 is closed) unless a program holds light(). After start, the program gets the current link, phase
 and visor events. Limits: 200000 instructions per call (no busy loops: use timers), 256 KB of
 memory, 16 timers. An error stops only that call.
 
-Rules: keep it short (under 60 lines). When an effect ends, give things back (light(nil),
+Rules: keep it short (under 60 lines). To restart a timer, cancel(t) first, then t = after(...). When an effect ends, give things back (light(nil),
 face(nil)) unless the request wants it to stay. Keep what the current program does unless the
 request changes it.
 
