@@ -220,13 +220,9 @@ int jv_file_list(char names[][JV_FILE_NAME_MAX + 1], int max)
    flash window; reads asked from a task whose stack is in PSRAM (the script's) run on a small
    task of their own with an internal-RAM stack, since reading flash turns off the cache that
    PSRAM is reached through. */
-const char *jv_app_fs_root(void)
-{
-    static char root[64];
-    if (!root[0] && app_data_store_open() && app_data_store_dir()[0])
-        snprintf(root, sizeof root, "%s/apps", app_data_store_dir());
-    return root;
-}
+static char s_app_root[64];                    /* "" until jv_app_open */
+
+const char *jv_app_fs_root(void) { return s_app_root; }
 
 void jv_app_fs_writing(bool on)
 {
@@ -249,6 +245,20 @@ static void reader_task(void *u)
     }
 }
 
+bool jv_app_open(void)
+{
+    if (s_app_root[0]) return true;
+    if (!app_data_store_open() || !app_data_store_dir()[0]) return false;
+    s_reader.lock = xSemaphoreCreateMutex();
+    s_reader.go = xSemaphoreCreateBinary();
+    s_reader.done = xSemaphoreCreateBinary();
+    if (!s_reader.lock || !s_reader.go || !s_reader.done ||
+        xTaskCreatePinnedToCore(reader_task, "app_read", 4096, NULL, 5, NULL, tskNO_AFFINITY) != pdPASS)
+        return false;
+    snprintf(s_app_root, sizeof s_app_root, "%s/apps", app_data_store_dir());
+    return true;
+}
+
 bool jv_app_fs_call(void (*fn)(void *arg), void *arg)
 {
     int here = 0;                                  /* (a local: where this task's stack is) */
@@ -256,22 +266,8 @@ bool jv_app_fs_call(void (*fn)(void *arg), void *arg)
         fn(arg);
         return true;
     }
-    static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
-    taskENTER_CRITICAL(&mux);
-    bool first = !s_reader.lock;
-    if (first) s_reader.lock = xSemaphoreCreateMutex();
-    taskEXIT_CRITICAL(&mux);
-    if (!s_reader.lock) return false;
+    if (!s_app_root[0]) return false;              /* not opened */
     xSemaphoreTake(s_reader.lock, portMAX_DELAY);
-    if (!s_reader.go) {
-        s_reader.go = xSemaphoreCreateBinary();
-        s_reader.done = xSemaphoreCreateBinary();
-        if (!s_reader.go || !s_reader.done ||
-            xTaskCreatePinnedToCore(reader_task, "app_read", 4096, NULL, 5, NULL, tskNO_AFFINITY) != pdPASS) {
-            xSemaphoreGive(s_reader.lock);
-            return false;                          /* (a later call tries again with the same semaphores) */
-        }
-    }
     s_reader.fn = fn;
     s_reader.arg = arg;
     xSemaphoreGive(s_reader.go);

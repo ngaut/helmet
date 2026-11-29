@@ -396,7 +396,9 @@ def setup(app, ctx_key):
 
     async def api_apps(request):
         ctx = request.app[ctx_key]
-        return web.json_response({"dir": str(apps.apps_dir(ctx)), **apps.describe(ctx, ctx["sessions"].values())})
+        info = await asyncio.get_running_loop().run_in_executor(None, apps.describe, ctx,
+                                                                list(ctx["sessions"].values()))
+        return web.json_response({"dir": str(apps.apps_dir(ctx)), **info})
 
     async def api_app(request):
         """{"helmet", "node", "name", "action": "install" | "remove" | "run"}: run = install it and make
@@ -455,8 +457,9 @@ async def app_action(ctx, sess, name, action):
         why = await try_on(sess, ctx, code, settle=1.0)
         if not why:
             _write(ctx, helmet, node, code, history=True)
-        elif current != code and wanted(ctx, helmet, node) == current:
-            await try_on(sess, ctx, current)             # it failed: what ran before runs again
+        elif current != code and wanted(ctx, helmet, node) == current \
+                and sess.script_hash != sha(compose(ctx, sess, current)):
+            await try_on(sess, ctx, current)             # it failed after the badge left it: back to it
     if why:
         return {"ok": False, "error": why}
     done = {"install": f"the app {name} is on the badge", "remove": f"the app {name} is gone from the badge",

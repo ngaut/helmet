@@ -19,14 +19,14 @@ badge_apps/<name>/          name: a-z, 0-9 and _ (24 at most)
 - The first install sends everything (a few seconds for a few hundred KB); an update sends only
   the files that changed. Changing a file here is enough: the next time the badge connects, or the
   next run, it gets the new version and the program starts again.
-- Pictures are converted on the Mac and keep their names: an opaque one becomes a JPEG, one with
+- Pictures are converted on the Mac and keep their names (a phone photo is turned upright first): an opaque one becomes a JPEG, one with
   transparent parts the badge's sprite format (RGB565 with alpha). One larger than `max_side`
   (default 240, the screen) on both sides is scaled down to fit; a strip or sprite sheet with one
   short side keeps its size (up to 1024 a side). gfx.image draws a part of one with
   `gfx.image(path, x, y, sx, sy, sw, sh)`; transparent parts let what is below show. Pictures stay
   decoded once drawn (2 MB of them); `gfx.load(path)` at the start avoids a pause later.
 - Memory: Lua gets `memory_kb` (default 256 KB, at most 2048); pictures have their own 2 MB.
-- Limits: 256 files, 12 MB a file, 14 MB an app. The badge keeps apps in its 16 MB appdata partition.
+- Limits: 256 files, 12 MB a file, 14 MB an app, 32 apps on a badge. The badge keeps apps in its 16 MB appdata partition.
 - The folders here are local data and not in git (like `badge_scripts/<helmet>/`), except `demo`.
 
 `demo/` is a small game: drag the ship (or tilt your head) to dodge the rocks.

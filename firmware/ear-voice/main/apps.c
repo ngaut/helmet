@@ -18,12 +18,14 @@
 #define ROOM_SPARE (128 * 1024)             /* left free on the partition (FAT and wear levelling need some) */
 #define LIST_BYTES (64 * 1024)
 #define BLOB_NAME 32                        /* hex digits of the SHA-256 in a file's name (FAT names stop at 64) */
+#define EMPTY_SHA "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"   /* of no bytes */
 
 typedef char app_name_t[25];
 
 static jv_client_t *s_client;
 static jv_mutex_t *s_mu;                    /* s_cur and s_gen: the running program reads, the network task installs */
 static uint32_t s_gen = 1;                  /* changes with every install or removal */
+static bool s_store;                        /* jv_app_open() worked */
 
 /* The app the running program reads from: its manifest as a table. */
 typedef struct {
@@ -92,13 +94,16 @@ static cJSON *manifest_parse(const char *name, const char *text, const char **wh
     else if (mem && (!cJSON_IsNumber(mem) || mem->valuedouble < 0 || mem->valuedouble * 1024 > BADGE_SCRIPT_MAX_APP_MEMORY))
         *why = "memory_kb: 0 to 2048";
     else if (cJSON_GetArraySize(files) > MAX_FILES) *why = "more than 256 files";
-    else if (!cJSON_GetObjectItem(files, "main.lua")) *why = "the app has no main.lua";
+    else if (!cJSON_GetObjectItemCaseSensitive(files, "main.lua")) *why = "the app has no main.lua";
     double total = 0;
     for (const cJSON *f = *why ? NULL : files->child; f && !*why; f = f->next) {
         const cJSON *size = cJSON_GetObjectItem(f, "size"), *sha = cJSON_GetObjectItem(f, "sha256");
         if (!badge_script_path_ok(f->string)) *why = "a file path is not letters, digits, _ - . and / (63 at most)";
-        else if (!cJSON_IsNumber(size) || size->valuedouble < 0 || size->valuedouble > MAX_FILE) *why = "a file is over 12 MB";
+        else if (!cJSON_IsNumber(size) || size->valuedouble < 0 || size->valuedouble != (double)(uint32_t)size->valuedouble)
+            *why = "a file's size is not a whole number of bytes";
+        else if (size->valuedouble > MAX_FILE) *why = "a file is over 12 MB";
         else if (!cJSON_IsString(sha) || !hex64(sha->valuestring)) *why = "a file's sha256 is not 64 hex digits";
+        else if (size->valuedouble == 0 && strcmp(sha->valuestring, EMPTY_SHA)) *why = "an empty file's sha256 is not that of no bytes";
         else total += size->valuedouble;
     }
     if (!*why && total > MAX_TOTAL) *why = "the app is over 14 MB";
@@ -137,20 +142,32 @@ static cJSON *manifest_kept(const char *name, char hash[65])
     return m;
 }
 
-/* The names of the apps kept ("<name>.json" in the root). Returns how many. */
+/* The names of the apps kept ("<name>.json" in the root), the first max of them. Returns how many
+   there are (more than max when they did not all fit), -1 when the list could not be read whole. */
 static int app_names(app_name_t names[], int max)
 {
-    char *list = jv_alloc_big(4096);
-    int k = 0, n = list ? jv_app_list("", list, 4096) : -1;
-    for (char *p = list, *e; n > 0 && k < max && (e = strchr(p, '\n')); p = e + 1) {
+    char *list = jv_alloc_big(LIST_BYTES);
+    if (!list) return -1;
+    int k = 0, n = jv_app_list("", list, LIST_BYTES);         /* -1: no folder yet, no apps */
+    bool whole = n < 0 || strlen(list) + 2 + 64 <= LIST_BYTES;   /* (jv_app_list stops at a name that does not fit) */
+    for (char *p = list, *e; n > 0 && (e = strchr(p, '\n')); p = e + 1) {
         *e = 0;
         size_t l = strlen(p);
         if (l <= 5 || strcmp(p + l - 5, ".json")) continue;
         p[l - 5] = 0;
-        if (badge_script_name_ok(p)) snprintf(names[k++], sizeof names[0], "%s", p);
+        if (!badge_script_name_ok(p)) continue;
+        if (k < max) snprintf(names[k], sizeof names[0], "%s", p);
+        k++;
     }
     free(list);
-    return k;
+    return whole ? k : -1;
+}
+
+static bool kept(const char *name)
+{
+    char path[48];
+    manifest_path(name, "", path);
+    return jv_app_size(path) >= 0;
 }
 
 /* hello's "apps": {name: SHA-256 of its manifest} */
@@ -160,7 +177,7 @@ static void tell_apps(void)
     static app_name_t names[MAX_APPS];
     int n = app_names(names, MAX_APPS);
     cJSON *o = cJSON_CreateObject();
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < n && i < MAX_APPS; i++) {
         char hash[65];
         cJSON *m = manifest_kept(names[i], hash);
         if (m) cJSON_AddStringToObject(o, names[i], hash);
@@ -200,11 +217,12 @@ static bool set_has(const blob_set_t *set, const char *blob)
     return false;
 }
 
-/* The files the kept manifests name. false: a manifest could not be read (then nothing may go). */
+/* The files the kept manifests name. false: not every manifest could be read (then nothing may go). */
 static bool referenced(blob_set_t *set)
 {
     static app_name_t names[MAX_APPS];
     int n = app_names(names, MAX_APPS);
+    if (n < 0 || n > MAX_APPS) return false;
     for (int a = 0; a < n; a++) {
         cJSON *m = manifest_kept(names[a], NULL);
         if (!m) return false;
@@ -362,6 +380,10 @@ static int plan(const cJSON *m, need_t *need, double *missing)
         char p[64];
         blob_path(sha, "", p);
         if (dup || jv_app_size(p) == (long)size) continue;     /* kept already (this app or another) */
+        if (!size) {                               /* empty: nothing to send, made here */
+            jv_app_write(p, 0, "", 0);
+            continue;
+        }
         blob_path(sha, ".part", p);
         long have = jv_app_size(p);
         if (have < 0 || have > (long)size) {
@@ -382,7 +404,12 @@ char *apps_on_app(const char *name, const char *manifest, void *user)
     (void)user;
     if (!badge_script_name_ok(name)) return status(name, "bad app name", "");
     if (s_in.active) install_end();                /* a new install replaces one left unfinished */
+    if (!s_store) return status(name, "this badge has no room for apps (no appdata partition)", "");
     if (!*manifest) return remove_app(name);
+    if (!kept(name)) {
+        static app_name_t names[MAX_APPS];
+        if (app_names(names, MAX_APPS) >= MAX_APPS) return status(name, "the badge keeps 32 apps at most: remove one first", "");
+    }
     if (strlen(manifest) > MAX_MANIFEST) return status(name, "the manifest is over 48 KB", "");
     const char *why;
     cJSON *m = manifest_parse(name, manifest, &why);
@@ -547,9 +574,11 @@ void apps_init(jv_client_t *client)
 {
     s_client = client;
     if (!s_mu) s_mu = jv_mutex_new();
+    s_store = jv_app_open();
+    if (!s_store) jv_log("apps: no storage for apps");
     /* A restart between removing "<name>.json" and renaming "<name>.json.new" over it. */
-    char *list = jv_alloc_big(4096);
-    int n = list ? jv_app_list("", list, 4096) : -1;
+    char *list = s_store ? jv_alloc_big(LIST_BYTES) : NULL;
+    int n = list ? jv_app_list("", list, LIST_BYTES) : -1;
     for (char *p = list, *e; n > 0 && (e = strchr(p, '\n')); p = e + 1) {
         *e = 0;
         size_t l = strlen(p);

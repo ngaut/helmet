@@ -44,7 +44,14 @@ log = logging.getLogger("jarvis.apps")
 
 NAME = re.compile(r"^[a-z][a-z0-9_]{0,23}$")                   # badge_script_name_ok
 PATH = re.compile(r"^(?!/)(?!.*//)(?!.*/$)(?!\.)(?!.*/\.)[A-Za-z0-9_.\-/]{1,63}$")    # badge_script_path_ok
-APP_IN_CODE = re.compile(r"""\bapp\s*\(?\s*["']([a-z][a-z0-9_]{0,23})["']""")
+_LUA_TOKEN = re.compile(r"""
+      --\[(?P<ce>=*)\[.*?\](?P=ce)\]          # a long comment
+    | --[^\n]*                               # a comment
+    | \[(?P<se>=*)\[.*?\](?P=se)\]            # a long string
+    | "(?:\\.|[^"\\\n])*" | '(?:\\.|[^'\\\n])*'   # a string
+    | [A-Za-z_][A-Za-z0-9_]*                 # a name
+    | \S                                     # anything else
+    """, re.S | re.X)
 PICTURES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}
 MAX_FILES, MAX_FILE, MAX_APP, MAX_MANIFEST = 256, 12 * 1024 * 1024, 14 * 1024 * 1024, 48 * 1024   # apps.c
 MAX_MEMORY_KB, MAX_SIDE, MAX_PIXELS = 2048, 1024, 256 * 1024     # badge_script.h, media_image.h
@@ -64,8 +71,17 @@ def names(ctx):
 
 
 def uses(code):
-    """The apps a program runs (app "name")."""
-    return sorted(set(APP_IN_CODE.findall(code or "")))
+    """The apps a program runs: calls app "name" / app("name") / app 'name', not words in its
+    comments or strings, nor a field or a function of its own called app."""
+    toks = [m.group(0) for m in _LUA_TOKEN.finditer(code or "") if not m.group(0).startswith("--")]
+    found = set()
+    for i, t in enumerate(toks):
+        if t != "app" or (i and toks[i - 1] in (".", ":", "function", "local")):
+            continue
+        arg = toks[i + 2] if i + 2 < len(toks) and toks[i + 1] == "(" else toks[i + 1] if i + 1 < len(toks) else ""
+        if len(arg) >= 2 and arg[0] in "'\"" and arg[-1] == arg[0] and NAME.match(arg[1:-1]):
+            found.add(arg[1:-1])
+    return sorted(found)
 
 
 # ---------------------------------------------------------------- building
@@ -101,6 +117,10 @@ def _picture(data, max_side):
         im.load()
     except Exception as e:                  # noqa: BLE001 (Pillow raises many kinds)
         raise ValueError(f"not a picture Pillow reads ({e})") from None
+    turned = im.getexif().get(0x0112, 1) not in (0, 1)      # a phone photo's orientation
+    if turned:
+        from PIL import ImageOps
+        im = ImageOps.exif_transpose(im)
     w, h = im.size
     scale = 1.0
     if w > max_side and h > max_side:
@@ -118,8 +138,8 @@ def _picture(data, max_side):
         if size != (w, h):
             rgba = rgba.resize(size, Image.LANCZOS)
         return _sprite(rgba), f"sprite {size[0]}x{size[1]}"
-    if im.format == "JPEG" and size == (w, h) and not im.info.get("progressive") and not im.info.get("progression") \
-            and im.mode in ("RGB", "L"):
+    if im.format == "JPEG" and size == (w, h) and not turned and not im.info.get("progressive") \
+            and not im.info.get("progression") and im.mode in ("RGB", "L"):
         return data, f"JPEG {w}x{h} (as it is)"
     rgb = im.convert("RGB")
     if size != (w, h):
@@ -162,10 +182,10 @@ def _files(folder):
 def _converted(ctx, rel, p, max_side):
     """The bytes the badge gets for one file, and a note on what was converted (cached by the
     file's time and size). Raises ValueError."""
-    cache = ctx.setdefault("app_build_cache", {})
+    cache = ctx.setdefault("app_build_cache", {})            # path -> (signature, bytes, note)
     st = p.stat()
-    key = (str(p), st.st_mtime_ns, st.st_size, max_side)
-    if key not in cache:
+    sig = (st.st_mtime_ns, st.st_size, max_side)
+    if cache.get(str(p), (None,))[0] != sig:
         data, note = p.read_bytes(), None
         if p.suffix.lower() in PICTURES:
             data, note = _picture(data, max_side)
@@ -174,8 +194,8 @@ def _converted(ctx, rel, p, max_side):
                 data.decode("utf-8")
             except UnicodeDecodeError:
                 raise ValueError("Lua source is UTF-8 text") from None
-        cache[key] = (data, note)
-    return cache[key]
+        cache[str(p)] = (sig, data, note)
+    return cache[str(p)][1:]
 
 
 def build(ctx, name):

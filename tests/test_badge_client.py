@@ -542,6 +542,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     (game / "blob.bin").write_bytes(os.urandom(100 * 1024))                             # 4 pieces of 32 KB
     (game / "words.lua").write_text("return {hello = 'hi'}\n")
     (game / "level.txt").write_text("#..#")
+    (game / "empty.txt").write_text("")                                                # nothing to send: made on the badge
     (game / "app.json").write_text('{"memory_kb": 1024, "version": "1"}')
     (game / "main.lua").write_text(
         "local w = use 'words'\n"
@@ -550,7 +551,8 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         "big = ('x'):rep(400 * 1024)\n"
         "gfx.image('img/bg.png', 0, 0) gfx.image('img/ship.png', 0, 0) gfx.present()\n"
         "on('start', function() send('app', {w = w.hello, level = readfile('level.txt'), bg = {bw, bh}, ship = {sw, sh},"
-        " blob = #readfile('blob.bin'), mem = perf().memory_kb, img = perf().image_kb}) end)\n")
+        " blob = #readfile('blob.bin'), empty = readfile('empty.txt'), mem = perf().memory_kb, img = perf().image_kb}) end)\n"
+        "-- not an app to install: the app 'nothing' in a comment, nor say('app \"none\"')\n")
     (sdir / "main" / "left-badge.lua").write_text('app "game"\n')
 
     def fetched(err):
@@ -569,12 +571,14 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     built = japps.build(ctx, "game")
     blobs = sorted(p.name for p in (apps_store / "blobs").iterdir()) if (apps_store / "blobs").exists() else []
     screens = [l for l in aout1 if l.startswith("SCRIPT_SCREEN")]
-    check("an app: Jarvis installs it before the program that runs it (6 files, a 100 KB one in pieces), "
-          "and the program runs it: modules, readfile, a 1 MB memory limit, pictures converted on the Mac "
+    check("an app: Jarvis installs it before the program that runs it (6 files, a 100 KB one in pieces, and an "
+          "empty one the badge makes itself), and the program runs it: modules, readfile, a 1 MB memory limit, "
+          "pictures converted on the Mac; `app` in a comment or a string is not an app to install "
           "(a 400 x 300 PNG to a 240 x 180 JPEG, a sprite with transparent parts)",
           a1.get("apps", {}).get("game") == built.hash and a1.get("ev") is not None
           and a1["ev"].get("w") == "hi" and a1["ev"].get("level") == "#..#" and a1["ev"].get("bg") == [240, 180]
           and a1["ev"].get("ship") == [16, 8] and a1["ev"].get("blob") == 100 * 1024 and a1["ev"].get("mem", 0) > 400
+          and a1["ev"].get("empty") == ""
           and fetched(aerr1) == ["game: 6 files to fetch (" + str(sum(f["size"] for f in built.files.values()) // 1024) + " KB)"]
           and (apps_store / "game.json").read_text() == built.manifest
           and blobs == sorted(f["sha256"][:32] for f in built.files.values()),
@@ -582,12 +586,20 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     check("the app's pictures on the screen: the sprite's solid red over the blue JPEG",
           any(l.endswith(" f800") for l in screens), screens[:3])
     a2, aout2, aerr2 = await script_run(4, app_settle, env=aenv)
+    # an update whose only new file is empty (the empty file's copy gone): nothing to send, made there
+    empty_blob = apps_store / "blobs" / hashlib.sha256(b"").hexdigest()[:32]
+    empty_blob.unlink()
+    (game / "blank.txt").write_text("")
+    a2b, _, aerr2b = await script_run(4, app_settle, env=aenv)
+    check("an update that adds only an empty file completes: the badge makes it, nothing is sent",
+          a2b.get("apps", {}).get("game") == japps.build(ctx, "game").hash and empty_blob.exists()
+          and fetched(aerr2b) == [], (a2b.get("apps"), fetched(aerr2b), aerr2b[-500:]))
     (game / "words.lua").write_text("return {hello = 'hello again'}\n")
     a3, aout3, aerr3 = await script_run(6, app_settle, env=aenv)
     check("again: nothing is sent; a changed module is the only file sent, and the program loads again",
           fetched(aerr2) == [] and "jarvis: app game" not in aerr2 and fetched(aerr3) == ["game: 1 files to fetch (0 KB)"]
           and (a3.get("ev") or {}).get("w") == "hello again"
-          and len(list((apps_store / "blobs").iterdir())) == 6, (fetched(aerr2), fetched(aerr3), a3.get("ev")))
+          and len(list((apps_store / "blobs").iterdir())) == 7, (fetched(aerr2), fetched(aerr3), a3.get("ev")))
     # An install picks up where it stopped: the first 64 KB of a file already on the badge
     (game / "blob.bin").write_bytes(os.urandom(200 * 1024))
     nb = japps.build(ctx, "game")
@@ -597,7 +609,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     check("an install picks up where it stopped (64 KB of a 200 KB file kept: 136 KB sent)",
           fetched(aerr4) == ["game: 1 files to fetch (136 KB)"] and (a4.get("ev") or {}).get("blob") == 200 * 1024
           and not any(p.suffix == ".part" for p in (apps_store / "blobs").iterdir())
-          and len(list((apps_store / "blobs").iterdir())) == 6, (fetched(aerr4), a4.get("ev")))
+          and len(list((apps_store / "blobs").iterdir())) == 7, (fetched(aerr4), a4.get("ev")))
 
     # Refused: not enough room; a forged manifest; the tool: list, run (the repo's demo), remove
     async def room(sess):
@@ -617,10 +629,31 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     check("the badge refuses an app it has no room for, and a manifest not signed with its key",
           "not enough room on the badge" in str(r5.get("room")) and r5.get("forged", {}).get("error") == "bad signature",
           r5)
+    # The badge keeps 32 apps at most; collecting files never touches an app it keeps
+    for k in range(32):
+        (adir / f"tiny{k:02d}").mkdir()
+        (adir / f"tiny{k:02d}" / "main.lua").write_text(f"x = {k}\n")
+
+    async def many(sess):
+        for _ in range(100):
+            if sess.apps is not None and getattr(sess, "sync_task", None) is not None and sess.sync_task.done():
+                break
+            await asyncio.sleep(0.05)
+        out = {"errors": [w for k in range(32) if (w := await japps.install(sess, ctx, f"tiny{k:02d}"))]}
+        out["kept"] = sorted(sess.apps)
+        return out
+    r33, _, err33 = await script_run(12, many, env=aenv)
+    tiny_left = sorted(p.stem for p in apps_store.glob("tiny*.json"))
+    check("the badge keeps 32 apps at most: the 33rd is refused, and the 32 it keeps keep their files",
+          len(r33.get("errors", [])) == 1 and "32 apps at most" in r33["errors"][0] and len(r33.get("kept", [])) == 32
+          and len(tiny_left) == 31 and all((apps_store / "blobs" / japps.build(ctx, n).files["main.lua"]["sha256"][:32]).exists()
+                                          for n in tiny_left), (r33, len(tiny_left)))
+    for k in range(32):
+        shutil.rmtree(adir / f"tiny{k:02d}")
     shutil.copytree(ROOT / "badge_apps" / "demo", adir / "demo")
 
     async def tool_run(sess):
-        for _ in range(100):
+        for _ in range(300):
             if sess.apps is not None and getattr(sess, "sync_task", None) is not None and sess.sync_task.done():
                 break                                       # (after the connection's own sync: the game's update)
             await asyncio.sleep(0.05)
@@ -636,7 +669,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         api = await (await http.get(f"http://127.0.0.1:{JV}/api/apps")).json()
         out["api"] = [a["name"] for a in api.get("apps", [])]
         return out
-    t6, tout6, terr6 = await script_run(10, tool_run, env=aenv)
+    t6, tout6, terr6 = await script_run(20, tool_run, env=aenv)
     demo_screens = [l for l in tout6 if l.startswith("SCRIPT_SCREEN")]
     check("badge_app: list names the apps; run installs the demo and makes `app \"demo\"` the program (its "
           "frames reach the screen); an unknown app is refused; remove takes the app and its program away",

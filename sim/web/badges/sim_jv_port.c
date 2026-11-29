@@ -219,3 +219,4 @@ int jv_app_list(const char *dir, char *buf, size_t size)
 }
 
 long long jv_app_free(void) { return -1; }
+bool jv_app_open(void) { return true; }

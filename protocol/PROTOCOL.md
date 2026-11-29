@@ -186,7 +186,9 @@ badge connects, and removes one whose folder is gone. An install:
      for files (a-z, 0-9, `_`, at most 24); `memory_kb` the Lua memory the app may use (0 = the
      default 256 KB, at most 2048); paths are letters, digits, `_ - .` and `/` (no hidden parts, at
      most 63); at most 256 files, 12 MB a file, 14 MB in all, 48 KB of manifest; `main.lua` is one.
-     `manifest` `""` removes the app.
+     Sizes are whole bytes; an empty file has the SHA-256 of no bytes and is never asked for (the
+     badge makes it). A badge keeps 32 apps at most and refuses a new one beyond that. `manifest`
+     `""` removes the app.
    - `sig = HMAC-SHA256(key, "jarvis-script:" + snonce + ":" + cnonce + ":app:" + name + ":" + sha256hex(manifest))`.
 2. Badge → Jarvis: `app_need {name, files: [{sha, size, have}]}`, the files it does not keep. It
    keeps files by SHA-256 (shared between apps, kept across versions), so an update needs only the

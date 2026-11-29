@@ -65,9 +65,11 @@ int jv_file_list(char names[][JV_FILE_NAME_MAX + 1], int max);
    `offset`, returns how many, -1 when there is no such file. size: -1 when none. remove: a file.
    rename: `from` becomes `to`, replacing it. list: the names in a folder, each followed by '\n',
    returns how many, -1 when there is no such folder. free: bytes free, -1 unknown.
+   open: mount the storage and get ready (the badge: its reading task); call it before the rest.
    Writes, removes and renames: not from a PSRAM-stack task (the network task does them). Reads,
    sizes and lists: from any task (the badge hands those to a small task of its own when asked
    from a PSRAM stack, which cannot touch flash). */
+bool jv_app_open(void);       /* once, at start, from a task that may touch flash: false = no storage */
 bool jv_app_write(const char *path, size_t offset, const void *data, size_t n);
 long jv_app_read(const char *path, size_t offset, void *buf, size_t n);
 long jv_app_size(const char *path);

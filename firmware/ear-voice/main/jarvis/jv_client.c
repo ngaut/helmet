@@ -680,7 +680,8 @@ static int on_app_data(jv_client_t *c, const cJSON *j)
 {
     const char *name = str_of(j, "name");
     const cJSON *off = cJSON_GetObjectItem(j, "offset");
-    if (!c->c.on_app_data || !cJSON_IsNumber(off) || off->valuedouble < 0) return app_refused(c, name, "bad app_data");
+    if (!c->c.on_app_data || !cJSON_IsNumber(off) || off->valuedouble < 0 || off->valuedouble > 0x7fffffff)
+        return app_refused(c, name, "bad app_data");
     size_t len = 0;
     uint8_t *bytes = decode_b64(str_of(j, "b64"), &len);
     if (!bytes) return app_refused(c, name, "no memory for app_data");

@@ -1111,6 +1111,10 @@ static int l_gfx_image(lua_State *L)
     const media_image_t *g = &im->img;
     lua_Integer sx = luaL_optinteger(L, 4, 0), sy = luaL_optinteger(L, 5, 0);
     lua_Integer sw = luaL_optinteger(L, 6, g->w - sx), sh = luaL_optinteger(L, 7, g->h - sy);
+    lua_Integer far = 1 << 20;                             /* (no overflow in what follows) */
+    if (x < -far || x > far || y < -far || y > far || sx < -far || sx > far || sy < -far || sy > far ||
+        sw < -far || sw > far || sh < -far || sh > far)
+        return luaL_error(L, "gfx.image: a number out of range");
     if (sx < 0) sw += sx, x -= sx, sx = 0;                 /* the part inside the picture */
     if (sy < 0) sh += sy, y -= sy, sy = 0;
     if (sx + sw > g->w) sw = g->w - sx;

@@ -256,3 +256,4 @@ long long jv_app_free(void)
     const char *p = getenv("JV_APPS_FREE");          /* tests: a badge that is nearly full */
     return p ? atoll(p) : -1;
 }
+bool jv_app_open(void) { return true; }
