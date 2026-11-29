@@ -24,3 +24,6 @@ firmware/*/sdkconfig.old
 badge_scripts/*/
 !badge_scripts/examples/
 !badge_scripts/lib/
+# badge apps (your own: local data, like badge_scripts); the demo is in git
+badge_apps/*/
+!badge_apps/demo/

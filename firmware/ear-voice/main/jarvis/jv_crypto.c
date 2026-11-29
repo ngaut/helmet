@@ -18,12 +18,7 @@ static const uint32_t K[64] = {
 
 #define ROR(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
 
-typedef struct {
-    uint32_t h[8];
-    uint8_t buf[64];
-    size_t used;
-    uint64_t total;
-} sha256_t;
+typedef jv_sha256_t sha256_t;
 
 static void block(sha256_t *s, const uint8_t *p)
 {
@@ -86,6 +81,20 @@ static void final(sha256_t *s, uint8_t out[32])
         out[4 * i + 2] = (uint8_t)(s->h[i] >> 8);
         out[4 * i + 3] = (uint8_t)s->h[i];
     }
+}
+
+void jv_sha256_init(jv_sha256_t *s) { init(s); }
+void jv_sha256_update(jv_sha256_t *s, const void *data, size_t len) { update(s, data, len); }
+void jv_sha256_final(jv_sha256_t *s, uint8_t out[32]) { final(s, out); }
+
+void jv_sha256_hex(const uint8_t h[32], char out[65])
+{
+    static const char D[] = "0123456789abcdef";
+    for (int i = 0; i < 32; i++) {
+        out[2 * i] = D[h[i] >> 4];
+        out[2 * i + 1] = D[h[i] & 15];
+    }
+    out[64] = 0;
 }
 
 void jv_sha256(const uint8_t *data, size_t len, uint8_t out[32])

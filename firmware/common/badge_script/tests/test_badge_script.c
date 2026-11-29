@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "badge_script.h"
+#include "test_images.h"
 
 static int fails, checks;
 #define CHECK(cond, ...) do { checks++; if (!(cond)) { fails++; printf("FAIL %s:%d ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -100,6 +101,43 @@ static char *lb(const char *name, size_t *len, void *u)
     return NULL;
 }
 
+
+/* An app on the "badge": app name -> files */
+static unsigned char sprite[12 + 4 * 2 * 2 + 4 * 2];
+static int app_reads;
+static int ai(const char *name, void *u)
+{
+    (void)u;
+    return !strcmp(name, "game") ? 1024 : !strcmp(name, "tiny") ? 0 : -1;
+}
+static char *af(const char *app, const char *path, size_t *len, void *u)
+{
+    (void)u;
+    static const struct { const char *app, *path, *src; } F[] = {
+        {"game", "main.lua", "local e = use 'enemies' local p = use 'lib/path' local g = use 'greet' "
+                             "print('main', e.n, p.step(), g.hi('app'), readfile('level.txt')) return 'main value'"},
+        {"game", "enemies.lua", "return {n = 3}"},
+        {"game", "lib/path.lua", "return {step = function() return 7 end}"},
+        {"game", "level.txt", "#..#"},
+        {"game", "bad.png", "not a picture"},
+        {"tiny", "main.lua", "big = ('x'):rep(400 * 1024)"},
+    };
+    app_reads++;
+    const unsigned char *data = NULL;
+    size_t n = 0;
+    if (!strcmp(app, "game") && !strcmp(path, "ship.png")) data = sprite, n = sizeof sprite;
+    if (!strcmp(app, "game") && !strcmp(path, "bg.jpg")) data = JPG, n = sizeof JPG;
+    if (!strcmp(app, "game") && !strcmp(path, "prog.jpg")) data = JPG_PROG, n = sizeof JPG_PROG;
+    for (size_t i = 0; !data && i < sizeof F / sizeof F[0]; i++)
+        if (!strcmp(F[i].app, app) && !strcmp(F[i].path, path)) data = (const unsigned char *)F[i].src, n = strlen(F[i].src);
+    if (!data) return NULL;
+    char *out = malloc(n + 1);
+    memcpy(out, data, n);
+    out[n] = 0;
+    *len = n;
+    return out;
+}
+
 static void reset(void) { logbuf[0] = face[0] = sent[0] = errors[0] = shown[0] = drawn[0] = sounded[0] = called[0] = 0; n_errors = 0; light_style = -9; }
 
 static void run(badge_script_t *s, uint32_t ms)
@@ -114,7 +152,7 @@ int main(void)
 {
     badge_script_host_t h = {.now_ms = now, .log = lg, .face = fc, .light = lt, .send = sd, .error = er,
                              .show = sh, .draw = dr, .sound = so, .battery = bt, .call = ca,
-                             .brightness = br, .mic_level = ml, .lib = lb, .present = pr, .text = tx, .now_us = nus, .imu = im,
+                             .brightness = br, .mic_level = ml, .lib = lb, .app_info = ai, .app_file = af, .present = pr, .text = tx, .now_us = nus, .imu = im,
                              .frame_step_limit = 50000,
                              .mem_limit = 256 * 1024, .step_limit = 2000000};
     badge_script_t *s = badge_script_new(&h);
@@ -438,6 +476,74 @@ int main(void)
     reset();
     e = badge_script_load(s, "fresh", "print(counter, use('greet') ~= nil, counter)");
     CHECK(!e && strstr(logbuf, "nil\ttrue\t1"), "a new program starts with no library loaded: %s", logbuf);
+
+
+    /* apps: app() runs the app's main.lua; use() finds its modules first; readfile; memory */
+    reset();
+    lib_loads = 0;
+    e = badge_script_load(s, "app", "print(app 'game', app 'game')");
+    CHECK(!e && strstr(logbuf, "main\t3\t7\thi app\t#..#") && strstr(logbuf, "main value\tmain value"),
+          "app(): main.lua with its modules (a folder too), the badge's libraries, its files; once: %s %s", e ? e : "", logbuf);
+    e = badge_script_load(s, "app2", "app 'game' app 'other'");
+    CHECK(e && strstr(e, "the app game already"), "one app per program: %s", e ? e : "");
+    e = badge_script_load(s, "noapp", "app 'missing'");
+    CHECK(e && strstr(e, "no app missing"), "an app the badge lacks: %s", e ? e : "");
+    e = badge_script_load(s, "nomod", "app 'game' use 'nothing_here'");
+    CHECK(e && strstr(e, "no library nothing_here"), "a module neither in the app nor a library: %s", e ? e : "");
+    e = badge_script_load(s, "badpath", "app 'game' readfile('../x')");
+    CHECK(e && strstr(e, "a path in the app"), "paths stay in the app: %s", e ? e : "");
+    e = badge_script_load(s, "rfnoapp", "readfile('level.txt')");
+    CHECK(e && strstr(e, "only in an app"), "readfile outside an app: %s", e ? e : "");
+    reset();
+    e = badge_script_load(s, "rfmiss", "app 'game' print(readfile('none.txt'))");
+    CHECK(!e && strstr(logbuf, "nil\tno none.txt in the app game"), "a missing file: %s", logbuf);
+    e = badge_script_load(s, "memdef", "big = ('x'):rep(400 * 1024)");
+    CHECK(e && strstr(e, "memory"), "400 KB is over the default 256 KB: %s", e ? e : "(none)");
+    e = badge_script_load(s, "memapp", "app 'game' big = ('x'):rep(400 * 1024) print(perf().memory_kb > 400)");
+    CHECK(!e, "an app's manifest asks for 1 MB: %s", e ? e : "");
+    e = badge_script_load(s, "memtiny", "app 'tiny'");
+    CHECK(e && strstr(e, "memory"), "an app that asks for nothing has the default: %s", e ? e : "(none)");
+    e = badge_script_load(s, "memback", "big = ('x'):rep(400 * 1024)");
+    CHECK(e && strstr(e, "memory"), "the next program is back to the default: %s", e ? e : "(none)");
+
+    /* pictures: a sprite with alpha over what is there, a JPEG, a part of a sheet, the cache */
+    {
+        unsigned char *p = sprite;
+        memcpy(p, "SPR1", 4);
+        p[4] = 4, p[5] = 0, p[6] = 2, p[7] = 0, p[8] = 1;
+        uint16_t px[8] = {0xf800, 0xf800, 0x07e0, 0x07e0, 0x001f, 0x001f, 0xffff, 0xffff};
+        for (int i = 0; i < 8; i++) p[12 + 2 * i] = (unsigned char)px[i], p[13 + 2 * i] = (unsigned char)(px[i] >> 8);
+        unsigned char a[8] = {255, 0, 128, 255, 255, 255, 255, 0};
+        memcpy(p + 12 + 16, a, 8);
+    }
+    reset();
+    app_reads = 0;
+    e = badge_script_load(s, "pics", "app 'game' print(gfx.load('ship.png')) gfx.clear('black') "
+                                     "gfx.image('ship.png', 10, 10) gfx.image('ship.png', 238, 20) "
+                                     "print(gfx.image('bg.jpg', 100, 100)) gfx.image('ship.png', 50, 50, 2, 1, 2, 1) gfx.present() "
+                                     "print(perf().image_kb)");
+    CHECK(!e && strstr(logbuf, "4\t2\n") && strstr(logbuf, "32\t16\n"), "gfx.load / gfx.image give the size: %s %s", e ? e : "", logbuf);
+    CHECK(shown_px[10 * 240 + 10] == 0xf800 && shown_px[10 * 240 + 11] == 0 && shown_px[10 * 240 + 13] == 0x07e0 &&
+          shown_px[11 * 240 + 13] == 0 && shown_px[11 * 240 + 12] == 0xffff && shown_px[11 * 240 + 10] == 0x001f,
+          "a sprite: solid pixels drawn, clear ones not: %04x %04x %04x %04x", shown_px[10 * 240 + 10], shown_px[10 * 240 + 11],
+          shown_px[10 * 240 + 13], shown_px[11 * 240 + 13]);
+    unsigned half = shown_px[10 * 240 + 12];
+    CHECK(half != 0 && half != 0x07e0 && (half & 0x07e0) > 0x0300 && (half & 0x07e0) < 0x0500,
+          "half alpha: half green over black: %04x", half);
+    CHECK(shown_px[20 * 240 + 238] == 0xf800 && shown_px[20 * 240 + 239] == 0, "a sprite clipped at the edge");
+    unsigned left = shown_px[108 * 240 + 104], right = shown_px[108 * 240 + 124];
+    CHECK((left >> 11) > 28 && (left & 0x1f) < 4 && (right & 0x1f) > 28 && (right >> 11) < 4,
+          "a JPEG decoded: red left, blue right: %04x %04x", left, right);
+    CHECK(shown_px[50 * 240 + 50] == 0xffff && shown_px[50 * 240 + 51] == 0 && shown_px[51 * 240 + 50] == 0,
+          "a part of a sprite sheet: %04x %04x", shown_px[50 * 240 + 50], shown_px[50 * 240 + 51]);
+    CHECK(app_reads == 7, "main.lua, 2 modules, a file, then each picture read once and held: %d", app_reads);
+    reset();
+    e = badge_script_load(s, "picerr", "app 'game' print(gfx.load('bad.png')) print(gfx.load('prog.jpg')) print(gfx.load('no.png')) gfx.image('no.png', 0, 0)");
+    CHECK(e && strstr(e, "gfx.image no.png: no such file") && strstr(logbuf, "nil\tbad.png: not a picture") &&
+          strstr(logbuf, "nil\tprog.jpg: a progressive JPEG") && strstr(logbuf, "nil\tno.png: no such file"),
+          "pictures that are not there or cannot be read: %s | %s", e ? e : "", logbuf);
+    e = badge_script_load(s, "picnoapp", "gfx.image('ship.png', 0, 0)");
+    CHECK(e && strstr(e, "come from an app"), "pictures outside an app: %s", e ? e : "");
 
     /* gfx: a frame buffer the script draws into and presents */
     reset();

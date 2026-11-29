@@ -523,6 +523,140 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     shutil.rmtree(sdir / "lib")
     (sdir / "main" / "left-badge.lua").unlink()
 
+    # Apps (server/jarvis/apps.py, firmware/ear-voice/main/apps.c): a folder on the Mac with modules,
+    # pictures and data; the badge keeps files by SHA-256, so an update sends only what changed
+    from PIL import Image
+    from jarvis import apps as japps
+    adir = tmp / "badge_apps"
+    ctx["cfg"]["server"]["apps_dir"] = str(adir)
+    apps_store = tmp / "badge_apps_store"
+    aenv = {"JV_APPS_DIR": str(apps_store), "JV_PROBE": "5,5"}
+    game = adir / "game"
+    (game / "img").mkdir(parents=True)
+    Image.new("RGB", (400, 300), (0, 0, 255)).save(game / "img" / "bg.png")            # opaque: a JPEG, 240 wide
+    spr = Image.new("RGBA", (16, 8), (0, 0, 0, 0))
+    for x in range(8):
+        for y in range(8):
+            spr.putpixel((x, y), (255, 0, 0, 255))
+    spr.save(game / "img" / "ship.png")                                                 # transparent parts: a sprite
+    (game / "blob.bin").write_bytes(os.urandom(100 * 1024))                             # 4 pieces of 32 KB
+    (game / "words.lua").write_text("return {hello = 'hi'}\n")
+    (game / "level.txt").write_text("#..#")
+    (game / "app.json").write_text('{"memory_kb": 1024, "version": "1"}')
+    (game / "main.lua").write_text(
+        "local w = use 'words'\n"
+        "local bw, bh = gfx.load('img/bg.png')\n"
+        "local sw, sh = gfx.load('img/ship.png')\n"
+        "big = ('x'):rep(400 * 1024)\n"
+        "gfx.image('img/bg.png', 0, 0) gfx.image('img/ship.png', 0, 0) gfx.present()\n"
+        "on('start', function() send('app', {w = w.hello, level = readfile('level.txt'), bg = {bw, bh}, ship = {sw, sh},"
+        " blob = #readfile('blob.bin'), mem = perf().memory_kb, img = perf().image_kb}) end)\n")
+    (sdir / "main" / "left-badge.lua").write_text('app "game"\n')
+
+    def fetched(err):
+        return [l.split("apps: ")[1] for l in err.splitlines() if "files to fetch" in l]
+
+    async def app_settle(sess):
+        for _ in range(200):
+            if any(e["name"] == "app" for e in list(ctx["script_events"])[:5]):
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.3)
+        ev = next((e["data"] for e in ctx["script_events"] if e["name"] == "app"), None)
+        ctx["script_events"].clear()
+        return {"apps": dict(sess.apps or {}), "ev": ev, "error": sess.script_error}
+    a1, aout1, aerr1 = await script_run(8, app_settle, env=aenv)
+    built = japps.build(ctx, "game")
+    blobs = sorted(p.name for p in (apps_store / "blobs").iterdir()) if (apps_store / "blobs").exists() else []
+    screens = [l for l in aout1 if l.startswith("SCRIPT_SCREEN")]
+    check("an app: Jarvis installs it before the program that runs it (6 files, a 100 KB one in pieces), "
+          "and the program runs it: modules, readfile, a 1 MB memory limit, pictures converted on the Mac "
+          "(a 400 x 300 PNG to a 240 x 180 JPEG, a sprite with transparent parts)",
+          a1.get("apps", {}).get("game") == built.hash and a1.get("ev") is not None
+          and a1["ev"].get("w") == "hi" and a1["ev"].get("level") == "#..#" and a1["ev"].get("bg") == [240, 180]
+          and a1["ev"].get("ship") == [16, 8] and a1["ev"].get("blob") == 100 * 1024 and a1["ev"].get("mem", 0) > 400
+          and fetched(aerr1) == ["game: 6 files to fetch (" + str(sum(f["size"] for f in built.files.values()) // 1024) + " KB)"]
+          and (apps_store / "game.json").read_text() == built.manifest
+          and blobs == sorted(f["sha256"][:32] for f in built.files.values()),
+          (a1, fetched(aerr1), blobs, aerr1[-800:]))
+    check("the app's pictures on the screen: the sprite's solid red over the blue JPEG",
+          any(l.endswith(" f800") for l in screens), screens[:3])
+    a2, aout2, aerr2 = await script_run(4, app_settle, env=aenv)
+    (game / "words.lua").write_text("return {hello = 'hello again'}\n")
+    a3, aout3, aerr3 = await script_run(6, app_settle, env=aenv)
+    check("again: nothing is sent; a changed module is the only file sent, and the program loads again",
+          fetched(aerr2) == [] and "jarvis: app game" not in aerr2 and fetched(aerr3) == ["game: 1 files to fetch (0 KB)"]
+          and (a3.get("ev") or {}).get("w") == "hello again"
+          and len(list((apps_store / "blobs").iterdir())) == 6, (fetched(aerr2), fetched(aerr3), a3.get("ev")))
+    # An install picks up where it stopped: the first 64 KB of a file already on the badge
+    (game / "blob.bin").write_bytes(os.urandom(200 * 1024))
+    nb = japps.build(ctx, "game")
+    big_sha = nb.files["blob.bin"]["sha256"]
+    (apps_store / "blobs" / (big_sha[:32] + ".part")).write_bytes(nb.blobs[big_sha][:64 * 1024])
+    a4, aout4, aerr4 = await script_run(6, app_settle, env=aenv)
+    check("an install picks up where it stopped (64 KB of a 200 KB file kept: 136 KB sent)",
+          fetched(aerr4) == ["game: 1 files to fetch (136 KB)"] and (a4.get("ev") or {}).get("blob") == 200 * 1024
+          and not any(p.suffix == ".part" for p in (apps_store / "blobs").iterdir())
+          and len(list((apps_store / "blobs").iterdir())) == 6, (fetched(aerr4), a4.get("ev")))
+
+    # Refused: not enough room; a forged manifest; the tool: list, run (the repo's demo), remove
+    async def room(sess):
+        for _ in range(100):
+            if sess.script_hash is not None and sess.apps is not None:
+                break
+            await asyncio.sleep(0.05)
+        (game / "blob.bin").write_bytes(os.urandom(300 * 1024))
+        why = await japps.install(sess, ctx, "game")
+        cnonce, snonce = sess.nonces
+        sess.app_inbox = asyncio.Queue()
+        await sess.send("app", name="game", manifest=nb.manifest, sig="0" * 64)
+        forged = await asyncio.wait_for(sess.app_inbox.get(), 5)
+        sess.app_inbox = None
+        return {"room": why, "forged": forged}
+    r5, _, _ = await script_run(4, room, env=dict(aenv, JV_APPS_FREE=str(200 * 1024)))
+    check("the badge refuses an app it has no room for, and a manifest not signed with its key",
+          "not enough room on the badge" in str(r5.get("room")) and r5.get("forged", {}).get("error") == "bad signature",
+          r5)
+    shutil.copytree(ROOT / "badge_apps" / "demo", adir / "demo")
+
+    async def tool_run(sess):
+        for _ in range(100):
+            if sess.apps is not None and getattr(sess, "sync_task", None) is not None and sess.sync_task.done():
+                break                                       # (after the connection's own sync: the game's update)
+            await asyncio.sleep(0.05)
+        hv = Helmet(ctx, sess)
+        out = {"list": await execute(hv, "badge_app", json.dumps({"action": "list"}))}
+        out["run"] = await execute(hv, "badge_app", json.dumps({"action": "run", "name": "demo"}))
+        await asyncio.sleep(0.8)
+        out["file"] = (sdir / "main" / "left-badge.lua").read_text()
+        out["bad"] = await execute(hv, "badge_app", json.dumps({"action": "run", "name": "nothing"}))
+        out["remove"] = await execute(hv, "badge_app", json.dumps({"action": "remove", "name": "demo"}))
+        out["after"] = dict(sess.apps)
+        out["file2"] = (sdir / "main" / "left-badge.lua").read_text() if (sdir / "main" / "left-badge.lua").exists() else ""
+        api = await (await http.get(f"http://127.0.0.1:{JV}/api/apps")).json()
+        out["api"] = [a["name"] for a in api.get("apps", [])]
+        return out
+    t6, tout6, terr6 = await script_run(10, tool_run, env=aenv)
+    demo_screens = [l for l in tout6 if l.startswith("SCRIPT_SCREEN")]
+    check("badge_app: list names the apps; run installs the demo and makes `app \"demo\"` the program (its "
+          "frames reach the screen); an unknown app is refused; remove takes the app and its program away",
+          t6.get("list", {}).get("apps") == ["demo", "game"] and t6.get("run", {}).get("ok")
+          and t6.get("file") == 'app "demo"\n' and len(demo_screens) >= 3
+          and not t6.get("bad", {}).get("ok") and "no app 'nothing'" in t6.get("bad", {}).get("error", "")
+          and t6.get("remove", {}).get("ok") and "demo" not in t6.get("after", {}) and t6.get("file2") == ""
+          and t6.get("api") == ["demo", "game"],
+          ({k: v for k, v in t6.items() if k != "list"}, t6.get("list"), demo_screens[:2], terr6[-600:]))
+    # The folder gone: the badge's copy goes at the next connection
+    shutil.rmtree(game)
+    a7, _, aerr7 = await script_run(4, app_settle, env=aenv)
+    check("an app whose folder is gone is removed from the badge when it connects, files and all",
+          "game" not in a7.get("apps", {}) and not (apps_store / "game.json").exists()
+          and list((apps_store / "blobs").iterdir()) == [], (a7, list((apps_store / "blobs").iterdir())))
+    check("no memory errors in the apps (AddressSanitizer)",
+          all("ERROR: AddressSanitizer" not in e and "runtime error" not in e for e in (aerr1, aerr3, aerr4, terr6, aerr7)),
+          [e[-400:] for e in (aerr1, aerr3, aerr4, terr6, aerr7) if "AddressSanitizer" in e or "runtime error" in e])
+    shutil.rmtree(adir)
+
     # The left badge's IMU (head.c): imu() for programs; a nod goes to the program and to Jarvis,
     # where a standing instruction on "nod" runs
     (sdir / "main" / "left-badge.lua").write_text(

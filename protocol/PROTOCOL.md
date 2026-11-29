@@ -55,7 +55,8 @@ WebSocket: `ws://<Mac address>:8765/helmet`. Defined in `server/jarvis/protocol.
      (see Badge scripts). Without the field Jarvis sends it no scripts. `"script_note": "<text>"`
      says why it runs none (it removed its script after a crash): Jarvis then does not send one
      by itself. `"files": {"<name>": "<sha256 hex>", ...}` names the files it keeps (the scripts'
-     libraries, below); without the field Jarvis sends it no files.
+     libraries, below); without the field Jarvis sends it no files. `"apps": {"<name>": "<sha256
+     hex of the manifest>", ...}` names the apps it keeps (below); without it, no apps.
 2. The server proves it knows the key: `challenge {snonce, proof}` with a fresh `snonce` (32 hex) and
    `proof = HMAC-SHA256(key, "jarvis-server:" + cnonce + ":" + snonce)` as lowercase hex. An unknown
    device gets `error {message: "unknown device"}` instead. The client checks `proof` (constant
@@ -167,6 +168,37 @@ hash differs from the hello's, and an empty one for each the badge keeps but Jar
 - With `[scripts] home = true` (the default) and a `home` library, the script Jarvis sends is the
   program with `use "home"; ` in front of its first line (line numbers stay): the badge's home
   screen, which shows what Jarvis's `badge_show` tool sends as `script_msg {widget: {...}}`.
+
+### Apps: programs with many files
+
+A badge whose hello has `apps` keeps apps: folders on the Mac (`badge_apps/<name>/`: `main.lua`,
+Lua modules, pictures, data; `server/jarvis/apps.py`) that a script runs with `app "<name>"`.
+Jarvis installs an app before the script that runs it, updates one whose folder changed when the
+badge connects, and removes one whose folder is gone. An install:
+
+1. Jarvis → badge: the manifest, signed:
+
+   ```json
+   {"v":1,"type":"app","name":"demo","manifest":"{\"files\":{\"main.lua\":{\"sha256\":\"…\",\"size\":1562},…},\"memory_kb\":512,\"name\":\"demo\",\"version\":\"1\"}","sig":"<64 hex>"}
+   ```
+
+   - `manifest` is JSON text: `{name, version, memory_kb, files: {path: {size, sha256}}}`. `name` as
+     for files (a-z, 0-9, `_`, at most 24); `memory_kb` the Lua memory the app may use (0 = the
+     default 256 KB, at most 2048); paths are letters, digits, `_ - .` and `/` (no hidden parts, at
+     most 63); at most 256 files, 12 MB a file, 14 MB in all, 48 KB of manifest; `main.lua` is one.
+     `manifest` `""` removes the app.
+   - `sig = HMAC-SHA256(key, "jarvis-script:" + snonce + ":" + cnonce + ":app:" + name + ":" + sha256hex(manifest))`.
+2. Badge → Jarvis: `app_need {name, files: [{sha, size, have}]}`, the files it does not keep. It
+   keeps files by SHA-256 (shared between apps, kept across versions), so an update needs only the
+   files that changed; `have` is how much of a file an earlier, interrupted install left.
+3. Jarvis → badge: `app_data {name, sha, offset, b64}`, a piece of a file (at most 32 KB before
+   base64) from `have` on; the badge answers each with `app_ack {name, sha, have}` (its bytes of
+   that file now; a piece out of step is not written, and `have` says where to go on). The pieces
+   are not signed: each file is checked against its SHA-256 in the signed manifest once complete.
+4. Badge → Jarvis: `app_status {name, ok, error?, hash}`, at once when nothing is needed, else after
+   the last piece. `hash` is the manifest's SHA-256 (`""`: removed). The manifest is written last,
+   so until then the version before, if any, is the one that runs; files no manifest names are
+   then deleted. Refusals (bad signature, no room, a damaged file) come as `ok: false`.
 
 ## Helmet camera
 

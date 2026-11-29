@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "media_image.h"
 #include "lauxlib.h"
 #include "lua.h"
 #include "lualib.h"
@@ -27,7 +28,16 @@ enum {
     MAX_SHOW = 96,              /* bytes of show() text */
     MAX_NOTES = 64,             /* melody(): notes, and at most 8 s of them */
     MAX_SOUND_MS = 8000,
+    MAX_IMAGES = 48,            /* pictures held for gfx.image */
+    IMAGE_BYTES = 2 * 1024 * 1024,   /* and their decoded bytes (outside the Lua heap) */
 };
+
+typedef struct {
+    char path[BADGE_SCRIPT_MAX_PATH + 1];      /* "" = free */
+    media_image_t img;
+    size_t bytes;
+    uint32_t used;                             /* last use (s->image_clock) */
+} image_t;
 
 typedef struct {
     int id;
@@ -44,6 +54,11 @@ struct badge_script {
     badge_script_host_t h;
     lua_State *L;
     size_t used;                /* bytes the allocator has handed out */
+    size_t cap;                 /* and may: h.mem_limit, more for an app that asks */
+    char app[25];               /* the app this program is (app()), "" = none */
+    image_t images[MAX_IMAGES];
+    size_t image_bytes;
+    uint32_t image_clock;
     uint32_t steps;             /* VM instructions in the current call */
     bool over_steps;
     int handlers;               /* registry ref of the event -> function table */
@@ -118,7 +133,7 @@ static void *alloc(void *ud, void *ptr, size_t osize, size_t nsize)
         s->used -= old;
         return NULL;
     }
-    if (nsize > old && s->used - old + nsize > s->h.mem_limit) return NULL;    /* Lua raises "not enough memory" */
+    if (nsize > old && s->used - old + nsize > s->cap) return NULL;    /* Lua raises "not enough memory" */
     void *p = s->h.realloc ? s->h.realloc(ptr, nsize) : realloc(ptr, nsize);
     if (p) s->used = s->used - old + nsize;
     return p;
@@ -731,43 +746,32 @@ static int l_mic_level(lua_State *L)
 
 /* use(name): the library `name` (host->lib), run once with the program's globals; its value is
    kept in the registry, so a second use() returns the same one. A library that uses itself, even
-   through another, is an error rather than a loop. */
+   through another, is an error rather than a loop. In an app (app()), use() looks in the app
+   first ("<name>.lua", name may hold '/' for a folder), then among the badge's libraries. */
 static const char LIBS[] = "badge.libs";
-static int l_use(lua_State *L)
+
+/* Run `text` (freed here, whatever happens) once under `key` in LIBS: the stack has the libraries
+   table at 2. Returns 1 with the value on top. */
+static int run_once(lua_State *L, const char *key, const char *chunk, char *text, size_t len, const char *missing)
 {
     badge_script_t *s = self(L);
-    const char *name = luaL_checkstring(L, 1);
-    size_t n = strlen(name);
-    bool ok = n >= 1 && n <= 24 && name[0] >= 'a' && name[0] <= 'z';
-    for (const char *p = name; ok && *p; p++) ok = (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_';
-    luaL_argcheck(L, ok, 1, "a library name: a-z, 0-9 and _");
-    lua_settop(L, 1);
-    lua_getfield(L, LUA_REGISTRYINDEX, LIBS);                       /* 2: the libraries */
-    lua_getfield(L, 2, name);
-    if (lua_islightuserdata(L, -1)) return luaL_error(L, "library %s uses itself", name);
-    if (!lua_isnil(L, -1)) return 1;
-    lua_pop(L, 1);
     lua_pushlightuserdata(L, (void *)LIBS);                         /* loading: a marker */
-    lua_setfield(L, 2, name);
-    char chunk[40];
-    snprintf(chunk, sizeof chunk, "=lib:%s", name);
+    lua_setfield(L, 2, key);
     luaL_checkstack(L, 4, NULL);
     /* Nothing that can raise between getting the text and freeing it: it would leak. */
-    size_t len = 0;
-    char *text = s->h.lib ? s->h.lib(name, &len, s->h.user) : NULL;
     int r = text ? luaL_loadbufferx(L, text, len, chunk, "t") : LUA_ERRFILE;
     free(text);
     if (r != LUA_OK) {
-        if (!text) lua_pushfstring(L, "no library %s on this badge (Jarvis sends them)", name);
+        if (!text) lua_pushstring(L, missing);
         lua_pushnil(L);
-        lua_setfield(L, 2, name);
+        lua_setfield(L, 2, key);
         return lua_error(L);
     }
     lua_pushvalue(L, 1);
     r = lua_pcall(L, 1, 1, 0);
     if (r != LUA_OK || s->over_steps) {                             /* (ran too long: passed on as is) */
         lua_pushnil(L);
-        lua_setfield(L, 2, name);
+        lua_setfield(L, 2, key);
         return lua_error(L);
     }
     if (lua_isnil(L, -1)) {
@@ -775,7 +779,120 @@ static int l_use(lua_State *L)
         lua_pushboolean(L, 1);
     }
     lua_pushvalue(L, -1);
-    lua_setfield(L, 2, name);
+    lua_setfield(L, 2, key);
+    return 1;
+}
+
+/* What is already there for `key` (returns 1 with it on top), or 0 (nothing pushed). */
+static int kept(lua_State *L, const char *key)
+{
+    lua_getfield(L, 2, key);
+    if (lua_islightuserdata(L, -1)) return luaL_error(L, "%s uses itself", key);
+    if (!lua_isnil(L, -1)) return 1;
+    lua_pop(L, 1);
+    return 0;
+}
+
+/* A path in an app: letters, digits, _ - . and '/' between parts; no empty part, no "." or "..". */
+static bool app_path_ok(const char *p)
+{
+    size_t n = strlen(p);
+    if (n < 1 || n > BADGE_SCRIPT_MAX_PATH || *p == '/' || p[n - 1] == '/') return false;
+    for (const char *q = p; *q; q++) {
+        char c = *q;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' ||
+              c == '.' || c == '/'))
+            return false;
+        if (c == '/' && q[1] == '/') return false;
+        if ((q == p || q[-1] == '/') && c == '.') return false;     /* no ".", "..", hidden files */
+    }
+    return true;
+}
+
+static int l_use(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    const char *name = luaL_checkstring(L, 1);
+    size_t n = strlen(name);
+    bool lib = n >= 1 && n <= 24 && name[0] >= 'a' && name[0] <= 'z';
+    for (const char *p = name; lib && *p; p++) lib = (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_';
+    char path[BADGE_SCRIPT_MAX_PATH + 8];
+    bool in_app = s->app[0] && n + 4 <= BADGE_SCRIPT_MAX_PATH && snprintf(path, sizeof path, "%s.lua", name) > 0 &&
+                  app_path_ok(path);
+    luaL_argcheck(L, lib || in_app, 1, s->app[0] ? "a module of the app or a library name" : "a library name: a-z, 0-9 and _");
+    lua_settop(L, 1);
+    lua_getfield(L, LUA_REGISTRYINDEX, LIBS);                       /* 2: the libraries */
+    if (in_app) {
+        char key[BADGE_SCRIPT_MAX_PATH + 12];
+        snprintf(key, sizeof key, "./%s", path);
+        if (kept(L, key)) return 1;
+        size_t len = 0;
+        char *text = s->h.app_file ? s->h.app_file(s->app, path, &len, s->h.user) : NULL;
+        if (text || !lib) {
+            char chunk[BADGE_SCRIPT_MAX_PATH + 40];
+            snprintf(chunk, sizeof chunk, "=%s/%s", s->app, path);
+            char missing[BADGE_SCRIPT_MAX_PATH + 64];
+            snprintf(missing, sizeof missing, "no %s in the app %s", path, s->app);
+            return run_once(L, key, chunk, text, len, missing);
+        }
+    }
+    if (kept(L, name)) return 1;
+    char chunk[40], missing[80];
+    snprintf(chunk, sizeof chunk, "=lib:%s", name);
+    snprintf(missing, sizeof missing, "no library %s on this badge (Jarvis sends them)", name);
+    size_t len = 0;
+    char *text = s->h.lib ? s->h.lib(name, &len, s->h.user) : NULL;
+    return run_once(L, name, chunk, text, len, missing);
+}
+
+/* app(name): the program is the app `name` that Jarvis installed on the badge: its memory limit
+   (the manifest's memory_kb) and its main.lua, run once like use(). One app per program. */
+static int l_app(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    const char *name = luaL_checkstring(L, 1);
+    size_t n = strlen(name);
+    bool ok = n >= 1 && n < sizeof s->app && name[0] >= 'a' && name[0] <= 'z';
+    for (const char *p = name; ok && *p; p++) ok = (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_';
+    luaL_argcheck(L, ok, 1, "an app name: a-z, 0-9 and _");
+    if (s->app[0] && strcmp(s->app, name)) return luaL_error(L, "this program is the app %s already", s->app);
+    lua_settop(L, 1);
+    lua_getfield(L, LUA_REGISTRYINDEX, LIBS);
+    if (kept(L, "./main.lua")) return 1;
+    int kb = s->h.app_info ? s->h.app_info(name, s->h.user) : -1;
+    if (kb < 0) return luaL_error(L, "no app %s on this badge (Jarvis installs it)", name);
+    snprintf(s->app, sizeof s->app, "%s", name);
+    size_t want = (size_t)kb * 1024;
+    if (want > BADGE_SCRIPT_MAX_APP_MEMORY) want = BADGE_SCRIPT_MAX_APP_MEMORY;
+    if (want > s->cap) s->cap = want;
+    size_t len = 0;
+    char *text = s->h.app_file ? s->h.app_file(name, "main.lua", &len, s->h.user) : NULL;
+    char chunk[64], missing[80];
+    snprintf(chunk, sizeof chunk, "=%s/main.lua", name);
+    snprintf(missing, sizeof missing, "the app %s has no main.lua", name);
+    return run_once(L, "./main.lua", chunk, text, len, missing);
+}
+
+/* readfile(path) -> text | nil, error: a file of the app (levels, settings, words...). */
+static int l_readfile(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    const char *path = luaL_checkstring(L, 1);
+    luaL_argcheck(L, app_path_ok(path), 1, "a path in the app (letters, digits, _ - . and /)");
+    if (!s->app[0]) return luaL_error(L, "readfile: only in an app (app(name))");
+    size_t len = 0;
+    char *text = s->h.app_file ? s->h.app_file(s->app, path, &len, s->h.user) : NULL;
+    if (!text) {
+        lua_pushnil(L);
+        lua_pushfstring(L, "no %s in the app %s", path, s->app);
+        return 2;
+    }
+    if (s->used + len + 64 > s->cap) {            /* (pushlstring would raise: the text would leak) */
+        free(text);
+        return luaL_error(L, "readfile: %s does not fit in the program's memory", path);
+    }
+    lua_pushlstring(L, text, len);                 /* (fits: only a failed allocation raises) */
+    free(text);
     return 1;
 }
 
@@ -873,6 +990,156 @@ static int l_gfx_pixels(lua_State *L)
     return 0;
 }
 
+/* ---- pictures of the app (gfx.load, gfx.image): decoded once, held by path, the least recently
+   used let go when they would pass IMAGE_BYTES. */
+static void *image_mem(void *p, size_t n, void *u)
+{
+    badge_script_t *s = u;
+    if (!n) {
+        if (s->h.realloc) s->h.realloc(p, 0);
+        else free(p);
+        return NULL;
+    }
+    return s->h.realloc ? s->h.realloc(NULL, n) : malloc(n);
+}
+
+static void image_drop(badge_script_t *s, image_t *im)
+{
+    if (!im->path[0]) return;
+    image_mem(im->img.px, 0, s);
+    s->image_bytes -= im->bytes;
+    memset(im, 0, sizeof *im);
+}
+
+static void images_clear(badge_script_t *s)
+{
+    for (int i = 0; i < MAX_IMAGES; i++) image_drop(s, &s->images[i]);
+    s->image_bytes = 0;
+}
+
+/* The picture at `path` of the running app, decoded; NULL with *why. */
+static image_t *image_get(badge_script_t *s, const char *path, const char **why)
+{
+    image_t *free_slot = NULL;
+    for (int i = 0; i < MAX_IMAGES; i++) {
+        image_t *im = &s->images[i];
+        if (im->path[0] && !strcmp(im->path, path)) {
+            im->used = ++s->image_clock;
+            return im;
+        }
+        if (!im->path[0] && !free_slot) free_slot = im;
+    }
+    size_t len = 0;
+    char *data = s->h.app_file ? s->h.app_file(s->app, path, &len, s->h.user) : NULL;
+    if (!data) {
+        *why = "no such file in the app";
+        return NULL;
+    }
+    int w = 0, h = 0;
+    if (!media_image_size((const uint8_t *)data, len, &w, &h)) {
+        free(data);
+        *why = "not a picture (JPEG or the app builder's sprite)";
+        return NULL;
+    }
+    media_image_t img;
+    const char *err = media_image_decode((const uint8_t *)data, len, image_mem, s, &img);
+    free(data);
+    if (err) {
+        *why = err;
+        return NULL;
+    }
+    size_t bytes = (size_t)img.w * img.h * (img.alpha ? 3 : 2);
+    while (s->image_bytes + bytes > IMAGE_BYTES || !free_slot) {          /* room: the oldest go */
+        image_t *old = NULL;
+        for (int i = 0; i < MAX_IMAGES; i++)
+            if (s->images[i].path[0] && (!old || s->images[i].used < old->used)) old = &s->images[i];
+        if (!old) break;
+        image_drop(s, old);
+        if (!free_slot) free_slot = old;
+    }
+    if (!free_slot || s->image_bytes + bytes > IMAGE_BYTES) {
+        image_mem(img.px, 0, s);
+        *why = "the picture does not fit in the pictures' memory (2 MB)";
+        return NULL;
+    }
+    snprintf(free_slot->path, sizeof free_slot->path, "%s", path);
+    free_slot->img = img;
+    free_slot->bytes = bytes;
+    free_slot->used = ++s->image_clock;
+    s->image_bytes += bytes;
+    return free_slot;
+}
+
+static const char *image_path(lua_State *L, int idx)
+{
+    badge_script_t *s = self(L);
+    const char *path = luaL_checkstring(L, idx);
+    luaL_argcheck(L, app_path_ok(path), idx, "a path in the app (letters, digits, _ - . and /)");
+    if (!s->app[0]) luaL_error(L, "pictures come from an app (app(name))");
+    return path;
+}
+
+/* gfx.load(path) -> w, h | nil, error: decode it now (at the start: no pause later). */
+static int l_gfx_load(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    const char *path = image_path(L, 1), *why = NULL;
+    image_t *im = image_get(s, path, &why);
+    if (!im) {
+        lua_pushnil(L);
+        lua_pushfstring(L, "%s: %s", path, why);
+        return 2;
+    }
+    lua_pushinteger(L, im->img.w);
+    lua_pushinteger(L, im->img.h);
+    return 2;
+}
+
+/* gfx.image(path, x, y [, sx, sy, sw, sh]) -> w, h: the picture (or the part sx, sy, sw, sh of it:
+   a sprite sheet) with its top-left at x, y; transparent parts let what is below show. */
+static int l_gfx_image(lua_State *L)
+{
+    const char *path = image_path(L, 1), *why = NULL;
+    lua_Integer x = luaL_checkinteger(L, 2), y = luaL_checkinteger(L, 3);
+    badge_script_t *s = fb_of(L);
+    image_t *im = image_get(s, path, &why);
+    if (!im) return luaL_error(L, "gfx.image %s: %s", path, why);
+    const media_image_t *g = &im->img;
+    lua_Integer sx = luaL_optinteger(L, 4, 0), sy = luaL_optinteger(L, 5, 0);
+    lua_Integer sw = luaL_optinteger(L, 6, g->w - sx), sh = luaL_optinteger(L, 7, g->h - sy);
+    if (sx < 0) sw += sx, x -= sx, sx = 0;                 /* the part inside the picture */
+    if (sy < 0) sh += sy, y -= sy, sy = 0;
+    if (sx + sw > g->w) sw = g->w - sx;
+    if (sy + sh > g->h) sh = g->h - sy;
+    int x0, y0, x1, y1;
+    if (sw > 0 && sh > 0 && clip(x, y, sw, sh, &x0, &y0, &x1, &y1)) {
+        for (int r = y0; r < y1; r++) {
+            size_t at = (size_t)(sy + r - y) * g->w + (size_t)(sx + x0 - x);
+            const uint16_t *src = g->px + at;
+            uint16_t *dst = s->fb + r * FB + x0;
+            if (!g->alpha) {
+                memcpy(dst, src, (size_t)(x1 - x0) * 2);
+                continue;
+            }
+            const uint8_t *a = g->alpha + at;
+            for (int q = x0; q < x1; q++, src++, dst++, a++) {
+                if (*a == 255) {
+                    *dst = *src;
+                } else if (*a) {                           /* blend each channel: a / 256 of src */
+                    unsigned k = *a + 1u, j = 256u - k, p = *src, d = *dst;
+                    unsigned rb = (((p & 0xf81f) * k + (d & 0xf81f) * j) >> 8) & 0xf81f;
+                    unsigned gg = (((p & 0x07e0) * k + (d & 0x07e0) * j) >> 8) & 0x07e0;
+                    *dst = (uint16_t)(rb | gg);
+                }
+            }
+        }
+        dirty(s, x0, y0, x1, y1);
+    }
+    lua_pushinteger(L, g->w);
+    lua_pushinteger(L, g->h);
+    return 2;
+}
+
 /* gfx.text(x, y, text, color [, size [, align]]) -> width. align "center" / "right": x is the
    middle / the right end. */
 static int l_gfx_text(lua_State *L)
@@ -950,7 +1217,7 @@ static int l_imu(lua_State *L)
 static int l_perf(lua_State *L)
 {
     badge_script_t *s = self(L);
-    lua_createtable(L, 0, 8);
+    lua_createtable(L, 0, 9);
     lua_pushnumber(L, s->perf.fps);
     lua_setfield(L, -2, "fps");
     lua_pushnumber(L, s->perf.lua_ms);
@@ -967,6 +1234,8 @@ static int l_perf(lua_State *L)
     lua_setfield(L, -2, "screen_ms");
     lua_pushinteger(L, (lua_Integer)(s->used / 1024));
     lua_setfield(L, -2, "memory_kb");
+    lua_pushinteger(L, (lua_Integer)(s->image_bytes / 1024));
+    lua_setfield(L, -2, "image_kb");
     return 1;
 }
 
@@ -1097,14 +1366,15 @@ static int open_sandbox(lua_State *L)
         {"on", l_on},       {"face", l_face}, {"light", l_light}, {"send", l_send},   {"show", l_show},
         {"draw", l_draw},   {"tone", l_tone}, {"melody", l_melody}, {"battery", l_battery}, {"_call", l_call},
         {"brightness", l_brightness}, {"mic_level", l_mic_level}, {"_hooks", l_hooks}, {"use", l_use},
-        {"touch", l_touch}, {"perf", l_perf}, {"imu", l_imu},
+        {"touch", l_touch}, {"perf", l_perf}, {"imu", l_imu}, {"app", l_app}, {"readfile", l_readfile},
         {NULL, NULL},
     };
     lua_pushglobaltable(L);
     luaL_setfuncs(L, api, 0);
     static const luaL_Reg gfx[] = {
         {"clear", l_gfx_clear}, {"rect", l_gfx_rect}, {"pixels", l_gfx_pixels}, {"text", l_gfx_text},
-        {"present", l_gfx_present}, {"release", l_gfx_release}, {NULL, NULL},
+        {"present", l_gfx_present}, {"release", l_gfx_release}, {"image", l_gfx_image}, {"load", l_gfx_load},
+        {NULL, NULL},
     };
     luaL_newlib(L, gfx);
     lua_setfield(L, -2, "gfx");
@@ -1148,6 +1418,8 @@ static void unload(badge_script_t *s)
     memset(s->timers, 0, sizeof s->timers);
     memset(s->calls, 0, sizeof s->calls);          /* their functions went with the state */
     memset(&s->perf, 0, sizeof s->perf);
+    images_clear(s);
+    s->app[0] = 0;
     if (s->fb) {                                   /* a new script starts with a black buffer */
         memset(s->fb, 0, FB * FB * 2);
         s->dx0 = s->dy0 = 0;
@@ -1177,6 +1449,7 @@ const char *badge_script_load(badge_script_t *s, const char *name, const char *c
         return s->err;
     }
     s->used = 0;
+    s->cap = s->h.mem_limit;
     s->L = lua_newstate(alloc, s);
     if (!s->L) {
         snprintf(s->err, sizeof s->err, "no memory for the script");

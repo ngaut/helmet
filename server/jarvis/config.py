@@ -20,6 +20,7 @@ DEFAULTS = {
         "log_dir": "logs",
         "standing_file": "standing.json",  # standing instructions (standing.py; local data, relative to the repo)
         "scripts_dir": "badge_scripts",   # Lua for the badges: <dir>/<helmet>/<node>.lua (scripts.py; relative to the repo)
+        "apps_dir": "badge_apps",   # apps for the badges: <dir>/<name>/main.lua, pictures... (apps.py; relative to the repo)
         "admin_from_lan": False,    # admin page / API: localhost only by default
     },
     "llm": {

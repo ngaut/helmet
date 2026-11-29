@@ -153,6 +153,13 @@ def file_sig(key, snonce, cnonce, name, data: bytes):
     return _mac(key, f"jarvis-script:{snonce}:{cnonce}:file:{name}:{hashlib.sha256(data).hexdigest()}")
 
 
+def app_sig(key, snonce, cnonce, name, manifest):
+    """An app for the badge (apps.py, jv_client.c on_app): like a file, over "app:<name>" and the
+    manifest's SHA-256; the manifest names each file's SHA-256, which the badge checks."""
+    h = hashlib.sha256(manifest.encode()).hexdigest()
+    return _mac(key, f"jarvis-script:{snonce}:{cnonce}:app:{name}:{h}")
+
+
 def script_sig(key, snonce, cnonce, name, code):
     """A script for the badge (scripts.py, jv_client.c on_script): signed with the badge's key over
     this connection's nonces and the code's SHA-256, so only this server can send it, only on this

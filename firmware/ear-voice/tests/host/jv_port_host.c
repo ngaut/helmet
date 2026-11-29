@@ -245,3 +245,14 @@ bool jv_script_crashed(void)
     const char *e = getenv("JV_SCRIPT_CRASHED");
     return e && *e == '1';
 }
+
+/* Apps (jv_app_fs.c): files under $JV_APPS_DIR (default /tmp/jv_apps). */
+#include "jv_app_fs.h"
+const char *jv_app_fs_root(void) { const char *p = getenv("JV_APPS_DIR"); return p ? p : "/tmp/jv_apps"; }
+void jv_app_fs_writing(bool on) { (void)on; }
+bool jv_app_fs_call(void (*fn)(void *arg), void *arg) { fn(arg); return true; }
+long long jv_app_free(void)
+{
+    const char *p = getenv("JV_APPS_FREE");          /* tests: a badge that is nearly full */
+    return p ? atoll(p) : -1;
+}

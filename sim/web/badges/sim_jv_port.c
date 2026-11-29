@@ -117,3 +117,105 @@ bool jv_thread_start(const char *name, void (*fn)(void *arg), void *arg, size_t 
 }
 void jv_script_running(bool on) { (void)on; }
 bool jv_script_crashed(void) { return false; }
+
+/* The apps' storage (apps.c): in memory, as the page's storage is too small for pictures. Gone
+   when the page reloads, like a badge whose flash was wiped: Jarvis installs the app again. */
+typedef struct sim_afile {
+    struct sim_afile *next;
+    char path[96];
+    char *data;
+    size_t len;
+} sim_afile_t;
+static sim_afile_t *s_afiles;
+
+static sim_afile_t *afind(const char *path)
+{
+    for (sim_afile_t *f = s_afiles; f; f = f->next)
+        if (!strcmp(f->path, path)) return f;
+    return NULL;
+}
+
+bool jv_app_write(const char *path, size_t offset, const void *data, size_t n)
+{
+    if (strlen(path) >= sizeof s_afiles->path) return false;
+    sim_afile_t *f = afind(path);
+    if (!f) {
+        if (offset) return false;
+        f = calloc(1, sizeof *f);
+        if (!f) return false;
+        snprintf(f->path, sizeof f->path, "%s", path);
+        f->next = s_afiles;
+        s_afiles = f;
+    }
+    if (!offset) f->len = 0;
+    if (offset > f->len) return false;
+    char *d = realloc(f->data, offset + n ? offset + n : 1);
+    if (!d) return false;
+    memcpy(d + offset, data, n);
+    f->data = d;
+    if (offset + n > f->len) f->len = offset + n;
+    return true;
+}
+
+long jv_app_read(const char *path, size_t offset, void *buf, size_t n)
+{
+    sim_afile_t *f = afind(path);
+    if (!f) return -1;
+    if (offset >= f->len) return 0;
+    if (n > f->len - offset) n = f->len - offset;
+    memcpy(buf, f->data + offset, n);
+    return (long)n;
+}
+
+long jv_app_size(const char *path)
+{
+    sim_afile_t *f = afind(path);
+    return f ? (long)f->len : -1;
+}
+
+bool jv_app_remove(const char *path)
+{
+    for (sim_afile_t **p = &s_afiles; *p; p = &(*p)->next) {
+        if (strcmp((*p)->path, path)) continue;
+        sim_afile_t *f = *p;
+        *p = f->next;
+        free(f->data);
+        free(f);
+        break;
+    }
+    return true;
+}
+
+bool jv_app_rename(const char *from, const char *to)
+{
+    sim_afile_t *f = afind(from);
+    if (!f || strlen(to) >= sizeof f->path) return false;
+    if (strcmp(from, to)) jv_app_remove(to);
+    snprintf(f->path, sizeof f->path, "%s", to);
+    return true;
+}
+
+int jv_app_list(const char *dir, char *buf, size_t size)
+{
+    size_t dl = strlen(dir), used = 0;
+    int count = 0;
+    if (size) buf[0] = 0;
+    for (sim_afile_t *f = s_afiles; f; f = f->next) {
+        const char *rest = f->path;
+        if (dl) {
+            if (strncmp(f->path, dir, dl) || f->path[dl] != '/') continue;
+            rest = f->path + dl + 1;
+        }
+        if (strchr(rest, '/')) continue;
+        size_t k = strlen(rest);
+        if (used + k + 2 > size) break;
+        memcpy(buf + used, rest, k);
+        used += k;
+        buf[used++] = '\n';
+        buf[used] = 0;
+        count++;
+    }
+    return count;
+}
+
+long long jv_app_free(void) { return -1; }

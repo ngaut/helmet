@@ -67,13 +67,22 @@
  *   imu() -> pitch, roll, yaw (deg: + nod down, + right ear down, + turn right; yaw drifts),
  *   gx, gy, gz (deg/s, head frame: x right, y forward, z up), ax, ay, az (g), still; nil without
  *   an IMU. on("gesture", function(name)): "nod", "shake";
- *   perf() -> {fps, lua_ms, max_lua_ms, frames, over, touch_ms, screen_ms, memory_kb}
+ *   perf() -> {fps, lua_ms, max_lua_ms, frames, over, touch_ms, screen_ms, memory_kb, image_kb}
  *   use(name) -> value            a library kept on the badge (Jarvis sends them): runs it once,
  *                               with the program's globals, and returns what it returns (true if
  *                               nothing); later calls return the same value. name: a-z, 0-9, _
+ *   Apps: a program can be an app Jarvis installed on the badge (many files: Lua modules, pictures,
+ *   data; up to 2 MB of memory):
+ *     app(name)                 run the app's main.lua (once, like use); one app per program
+ *     use(name)                 in an app: its module "<name>.lua" first ("enemies", "lib/path")
+ *     readfile(path) -> text | nil, error   a file of the app
+ *     gfx.load(path) -> w, h | nil, error   decode a picture now (at the start, not mid-game)
+ *     gfx.image(path, x, y [, sx, sy, sw, sh]) -> w, h   draw a picture (or a part of it: a sprite
+ *                               sheet); transparent parts let what is below show. Pictures stay
+ *                               decoded (2 MB of them; the least recently drawn go first)
  *   string, table, math, utf8, coroutine and the safe base functions
  *
- * Limits: memory (default 256 KB), VM instructions per call (default 2 million; pattern-matching
+ * Limits: memory (default 256 KB; an app's manifest may ask for up to 2 MB), VM instructions per call (default 2 million; pattern-matching
  * steps count too, with Lua built with LUA_BADGE), nested C calls (LUAI_MAXCCALLS, 40 on the
  * badge: each can take over 1 KB of C stack), timers (16). A script over a limit gets a Lua error
  * in that call; errors are logged and reported, the badge carries on. Not thread-safe except
@@ -94,6 +103,8 @@ extern "C" {
 
 enum {
     BADGE_SCRIPT_MAX_CODE = 32 * 1024,     /* bytes of Lua source */
+    BADGE_SCRIPT_MAX_PATH = 63,            /* a file's path in an app */
+    BADGE_SCRIPT_MAX_APP_MEMORY = 2048 * 1024,   /* what an app's manifest may ask for */
     BADGE_SCRIPT_NO_STYLE = -1,
 };
 
@@ -122,6 +133,12 @@ typedef struct {
     /* The library `name`'s Lua source for use(): a malloc'd copy (freed by the caller) and its
        length, or NULL when the badge has none. */
     char *(*lib)(const char *name, size_t *len, void *user);
+    /* Apps (app()): app_info: the memory the app `name` asks for in KB (0: the default), -1 when
+       the badge has no such app. app_file: the file `path` of the app (as its manifest names it):
+       a malloc'd copy (freed by the caller) and its length, NULL when there is none. From the
+       owning task; they may wait for flash. */
+    int (*app_info)(const char *name, void *user);
+    char *(*app_file)(const char *app, const char *path, size_t *len, void *user);
     /* A script error (load or runtime), already logged: e.g. to tell Jarvis. */
     void (*error)(const char *message, void *user);
     void *(*realloc)(void *p, size_t size);   /* NULL = realloc / free; size 0 frees */

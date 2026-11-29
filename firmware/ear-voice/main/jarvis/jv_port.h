@@ -58,6 +58,24 @@ bool jv_file_load(const char *name, char **data, size_t *len);
 bool jv_file_save(const char *name, const void *data, size_t len);
 int jv_file_list(char names[][JV_FILE_NAME_MAX + 1], int max);
 
+/* The apps' storage (apps.c): files under one directory, kept across restarts (the badge:
+   <app's appdata directory>/apps on the FAT partition; a PC: $JV_APPS_DIR; the web simulator:
+   memory). path: relative, '/' between parts (apps.c checks them). write: n bytes at `offset`
+   (0 creates or empties the file first), making the folders it needs. read: up to n bytes from
+   `offset`, returns how many, -1 when there is no such file. size: -1 when none. remove: a file.
+   rename: `from` becomes `to`, replacing it. list: the names in a folder, each followed by '\n',
+   returns how many, -1 when there is no such folder. free: bytes free, -1 unknown.
+   Writes, removes and renames: not from a PSRAM-stack task (the network task does them). Reads,
+   sizes and lists: from any task (the badge hands those to a small task of its own when asked
+   from a PSRAM stack, which cannot touch flash). */
+bool jv_app_write(const char *path, size_t offset, const void *data, size_t n);
+long jv_app_read(const char *path, size_t offset, void *buf, size_t n);
+long jv_app_size(const char *path);
+bool jv_app_remove(const char *path);
+bool jv_app_rename(const char *from, const char *to);
+int jv_app_list(const char *dir, char *buf, size_t size);
+long long jv_app_free(void);
+
 /* A task with a `stack`-byte stack that may be in slow memory (PSRAM on the badge: such a task
    must not touch flash). false when the platform has none (the web simulator). */
 bool jv_thread_start(const char *name, void (*fn)(void *arg), void *arg, size_t stack);

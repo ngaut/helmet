@@ -18,6 +18,7 @@
 #include "jv_client.h"
 #include "jv_port.h"
 #include "jv_visor_link.h"
+#include "apps.h"
 #include "script.h"
 #include "head.h"
 
@@ -135,6 +136,16 @@ static void *screen(void *arg)
             if (taps) taps++;
         }
         script_tick();
+        if (script_wants_frames()) script_frame();     /* (a frame each 20 ms) */
+        int r[4];
+        uint32_t at;
+        if (script_screen_changed(r, &at)) {           /* JV_PROBE="x,y": that pixel, RGB565 */
+            const char *probe = getenv("JV_PROBE");
+            int px = probe ? atoi(probe) : 120, py = probe && strchr(probe, ',') ? atoi(strchr(probe, ',') + 1) : 120;
+            uint16_t v = script_screen_buffer()[py * 240 + px];
+            static int screens;
+            if (screens++ < 400) printf("SCRIPT_SCREEN %d %d %d %d %04x\n", r[0], r[1], r[2], r[3], (uint16_t)(v >> 8 | v << 8));
+        }
         char f[16], face[20], light[32];
         int st, gl;
         snprintf(face, sizeof face, "%s", script_face(f) ? f : "-");
@@ -222,6 +233,7 @@ int main(int argc, char **argv)
         .on_link = on_link, .on_phase = on_phase, .on_audio = on_audio, .on_flush = on_flush,
         .on_face = on_face, .on_text = on_text, .on_command = on_command,
         .on_script = script_on_script, .on_script_msg = script_on_message, .on_script_reply = script_on_reply, .on_script_invoke = script_on_invoke, .on_script_picture = script_on_picture, .on_file = script_on_file,
+        .on_app = apps_on_app, .on_app_data = apps_on_data,
     };
     client = jv_client_new(&cfg);
     script_hooks_t hooks = {.sound = sim_sound, .battery = sim_battery, .brightness = sim_brightness, .mic_level = sim_mic};

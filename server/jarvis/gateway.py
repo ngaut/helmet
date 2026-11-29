@@ -9,7 +9,7 @@ from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
-from . import auth, pairing, scripts, sim, standing
+from . import apps, auth, pairing, scripts, sim, standing
 from . import protocol as P
 from . import tools
 from .session import Session
@@ -225,6 +225,8 @@ async def ws_helmet(request):
     sess.script_note = str(hello["script_note"])[:200] if hello.get("script_note") else None
     if isinstance(hello.get("files"), dict):        # the files it keeps: {name: hash}
         sess.files = {k: v for k, v in hello["files"].items() if isinstance(k, str) and isinstance(v, str)}
+    if isinstance(hello.get("apps"), dict):         # the apps it keeps: {name: manifest hash}
+        sess.apps = {k: v for k, v in hello["apps"].items() if isinstance(k, str) and isinstance(v, str)}
     sess.helmet = ctx["devices"].helmet_for(device)
     if device == auth.SHARED and isinstance(hello.get("helmet"), str) and HELMET_ID.match(hello["helmet"]):
         sess.helmet = hello["helmet"]          # clients on the shared key may name their helmet
@@ -274,6 +276,8 @@ async def handle(sess, ctx, m):
     t = m.get("type")
     if t in (P.SCRIPT_STATUS, P.SCRIPT_EVENT, P.SCRIPT_CALL, P.FILE_STATUS):
         scripts.handle(sess, ctx, m)
+    elif t in (P.APP_NEED, P.APP_ACK, P.APP_STATUS):
+        apps.handle(sess, ctx, m)
         return
     if t == P.ACK:
         sess.on_ack(m)

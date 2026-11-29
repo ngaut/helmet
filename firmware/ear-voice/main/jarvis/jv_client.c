@@ -47,6 +47,7 @@ struct jv_client {
     struct { char name[48]; char *data; int call; } events[EVENTS];
     char script_hash[65];            /* of the running script, "" = none (hello) */
     char *files;                     /* {name: hash} of the files kept (hello), heap; NULL = none yet */
+    char *apps;                      /* {name: manifest hash} of the apps kept (hello), heap */
     char script_note[96];            /* why none runs, for Jarvis (hello "script_note"), "" = nothing */
     char cnonce[33], snonce[33];     /* this connection's handshake: script signatures name them */
     /* Commands taken by on_command and not yet answered, with the connection they came on: an
@@ -190,6 +191,15 @@ void jv_client_files(jv_client_t *c, const char *manifest_json)
     jv_lock(c->mu);
     free(c->files);
     c->files = copy;
+    jv_unlock(c->mu);
+}
+
+void jv_client_apps(jv_client_t *c, const char *apps_json)
+{
+    char *copy = apps_json ? strdup(apps_json) : NULL;
+    jv_lock(c->mu);
+    free(c->apps);
+    c->apps = copy;
     jv_unlock(c->mu);
 }
 
@@ -639,6 +649,70 @@ static int on_file(jv_client_t *c, const cJSON *j)
     return send_json(c, a);
 }
 
+/* An app (PROTOCOL.md "app"): {name, manifest, sig}, signed like a script over "app:<name>" and the
+   manifest's SHA-256. Its files then come as app_data {name, sha, offset, b64}: each file is checked
+   against its SHA-256 in the signed manifest before the app uses it, so the pieces need no signature. */
+static int send_text(jv_client_t *c, char *reply)
+{
+    if (!reply) return 0;
+    int r = jv_ws_send(&c->ws, JV_WS_TEXT, reply, strlen(reply));
+    free(reply);
+    return r;
+}
+
+static char *app_refusal(const char *name, const char *error)
+{
+    cJSON *a = msg_new("app_status");
+    cJSON_AddStringToObject(a, "name", name);
+    cJSON_AddBoolToObject(a, "ok", false);
+    cJSON_AddStringToObject(a, "error", error);
+    char *s = cJSON_PrintUnformatted(a);
+    cJSON_Delete(a);
+    return s;
+}
+
+static int on_app(jv_client_t *c, const cJSON *j)
+{
+    const char *name = str_of(j, "name"), *manifest = str_of(j, "manifest"), *sig = str_of(j, "sig");
+    uint8_t h[32];
+    char hash[65], msg[256], mac[65];
+    jv_sha256((const uint8_t *)manifest, strlen(manifest), h);
+    jv_sha256_hex(h, hash);
+    snprintf(msg, sizeof msg, "jarvis-script:%s:%s:app:%s:%s", c->snonce, c->cnonce, name, hash);
+    jv_hmac_hex(c->key, msg, mac);
+    jv_log("jarvis: app %s (%u bytes of manifest)", name, (unsigned)strlen(manifest));
+    if (!valid_file_name(name)) return send_text(c, app_refusal(name, "bad app name"));
+    if (!jv_equal(mac, sig)) return send_text(c, app_refusal(name, "bad signature"));
+    if (!c->c.on_app) return send_text(c, app_refusal(name, "this badge takes no apps"));
+    return send_text(c, c->c.on_app(name, manifest, c->c.user));
+}
+
+static int on_app_data(jv_client_t *c, const cJSON *j)
+{
+    const char *name = str_of(j, "name"), *sha = str_of(j, "sha"), *b = str_of(j, "b64");
+    const cJSON *off = cJSON_GetObjectItem(j, "offset");
+    if (!c->c.on_app_data || !cJSON_IsNumber(off) || off->valuedouble < 0)
+        return send_text(c, app_refusal(name, "bad app_data"));
+    size_t n = strlen(b), len = 0;
+    uint8_t *bytes = jv_alloc_big(n / 4 * 3 + 4);
+    if (!bytes) return send_text(c, app_refusal(name, "no memory for app_data"));
+    uint32_t acc = 0;
+    int bits = 0;
+    for (const char *p = b; *p; p++) {
+        int v = b64v((unsigned char)*p);
+        if (v < 0) continue;
+        acc = acc << 6 | (uint32_t)v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            bytes[len++] = (uint8_t)(acc >> bits);
+        }
+    }
+    char *reply = c->c.on_app_data(name, sha, (size_t)off->valuedouble, bytes, len, c->c.user);
+    free(bytes);
+    return send_text(c, reply);
+}
+
 static int handle_text(jv_client_t *c, const char *text)
 {
     cJSON *j = cJSON_Parse(text);
@@ -658,6 +732,10 @@ static int handle_text(jv_client_t *c, const char *text)
             r = on_script(c, j) < 0 ? -1 : 0;
         } else if (strcmp(type, "file") == 0) {
             r = on_file(c, j) < 0 ? -1 : 0;
+        } else if (strcmp(type, "app") == 0) {
+            r = on_app(c, j) < 0 ? -1 : 0;
+        } else if (strcmp(type, "app_data") == 0) {
+            r = on_app_data(c, j) < 0 ? -1 : 0;
         } else if (strcmp(type, "script_reply") == 0) {
             const cJSON *id = cJSON_GetObjectItem(j, "id"), *ok = cJSON_GetObjectItem(j, "ok");
             const cJSON *d = cJSON_IsTrue(ok) ? cJSON_GetObjectItem(j, "result") : cJSON_GetObjectItem(j, "error");
@@ -806,6 +884,12 @@ static session_end_t handshake(jv_client_t *c)
         cJSON *f = c->files ? cJSON_Parse(c->files) : NULL;
         jv_unlock(c->mu);
         cJSON_AddItemToObject(h, "files", f ? f : cJSON_CreateObject());
+    }
+    if (c->c.on_app) {                             /* the apps it keeps */
+        jv_lock(c->mu);
+        cJSON *a = c->apps ? cJSON_Parse(c->apps) : NULL;
+        jv_unlock(c->mu);
+        cJSON_AddItemToObject(h, "apps", a ? a : cJSON_CreateObject());
     }
     if (send_json(c, h) < 0) return S_UNREACHABLE;
 

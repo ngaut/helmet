@@ -14,6 +14,7 @@ import hashlib
 import json
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -668,6 +669,37 @@ async def main():
         check("perf(): frames run at the display's pace, under the frame budget",
               perf.get("frames", 0) > 30 and perf.get("fps", 0) > 0.7 * lat.get("page_fps", 60)
               and perf.get("over") == 0, (perf, lat.get("page_fps")))
+        # an app in the page: Jarvis installs the repo's demo (pictures, a module; kept in the page's
+        # memory) and runs it: the ship sprite over the JPEG background, every frame
+        shutil.copytree(ROOT / "badge_apps" / "demo", tmp / "badge_apps" / "demo")
+        ctx["cfg"]["server"]["apps_dir"] = str(tmp / "badge_apps")
+        t_app = time.monotonic()
+        async with http.post(f"{api}/app", json={"helmet": "sim", "node": "left-badge", "name": "demo",
+                                                  "action": "run"}) as r:
+            app_run = (r.status, await r.json())
+        app_s = time.monotonic() - t_app
+        await asyncio.sleep(1.5)
+        ship = await page.evaluate("""() => {
+          const c = document.getElementById('left'), g = c.getContext('2d');
+          const sx = c.width / 360, sy = c.height / 360;
+          let hull = 0, blue = 0;
+          for (let y = 253; y < 281; y += 2) for (let x = 164; x < 197; x += 2) {   // the canvas: 240 at 60, 60
+            const p = g.getImageData(Math.round(x * sx), Math.round(y * sy), 1, 1).data;
+            if (p[0] > 170 && p[1] > 170 && p[2] > 190) hull++;
+          }
+          for (let x = 70; x < 150; x += 5) {                     // the background, away from the ship
+            const p = g.getImageData(Math.round(x * sx), Math.round(250 * sy), 1, 1).data;
+            if (p[2] > p[0] + 15 && p[2] > 40) blue++;
+          }
+          return {hull, blue};
+        }""")
+        sess = node("left-badge")
+        print(f"   app: {app_run} in {app_s:.1f} s, ship {ship}")
+        await page.screenshot(path=str(SHOTS / "1e_app_demo.png"), full_page=True)
+        check("an app in the page: Jarvis installs the demo (pictures, a module) and runs it: the ship sprite "
+              "over the JPEG background",
+              app_run[0] == 200 and app_run[1].get("ok") and "demo" in (sess.apps or {})
+              and ship.get("hull", 0) >= 3 and ship.get("blue", 0) >= 8, (app_run, ship, sess and sess.apps))
         shutil.rmtree(tmp / "badge_scripts" / "lib")
         async with http.post(f"{api}/script", json={"helmet": "sim", "node": "left-badge", "code": demo}) as r:
             assert r.status == 200

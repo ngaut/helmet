@@ -59,6 +59,13 @@ typedef struct {
        name signed is "file:<name>"); len 0 = remove it. Return NULL when it is taken, else the
        error. Then set the new list with jv_client_files(). NULL: this badge takes no files. */
     const char *(*on_file)(const char *name, const char *data, size_t len, void *user);
+    /* Apps (PROTOCOL.md "app"): on_app gets an app's manifest (JSON text), signed like a script
+       over "app:<name>" and the manifest's SHA-256; "" = remove the app. on_app_data gets a piece
+       of one of its files: the file's SHA-256 (hex), where the piece starts, its bytes. Each
+       returns the answer to send (a whole message as JSON text, malloc'd: the client sends and
+       frees it), or NULL. Then set the list with jv_client_apps(). NULL: this badge takes no apps. */
+    char *(*on_app)(const char *name, const char *manifest, void *user);
+    char *(*on_app_data)(const char *name, const char *sha, size_t offset, const uint8_t *data, size_t len, void *user);
     void *user;
 } jv_config_t;
 
@@ -107,6 +114,10 @@ void jv_client_gesture(jv_client_t *c, const char *name);
 /* The files this badge keeps, for hello ("files"): a JSON object {name: SHA-256 hex}, so Jarvis
    sends only what differs. Any thread. */
 void jv_client_files(jv_client_t *c, const char *manifest_json);
+
+/* The apps this badge keeps, for hello ("apps"): a JSON object {name: SHA-256 of its manifest}.
+   Any thread. */
+void jv_client_apps(jv_client_t *c, const char *apps_json);
 
 /* Why no script runs (e.g. it was stopped after a crash), for Jarvis in hello ("script_note"): it
    then does not send its script by itself. Cleared when a script is accepted. Any thread. */

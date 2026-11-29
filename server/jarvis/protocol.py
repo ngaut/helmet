@@ -44,12 +44,17 @@ SCRIPT_REPLY = "script_reply"  # {id, ok, result | error}  the answer to a scrip
 SCRIPT_PICTURE = "script_picture"  # {w, h, data}  RGB565 (little endian, base64) for the script's screen
 FILE = "file"              # {name, data | b64, sig}  a file kept on the badge (the scripts' libraries); empty removes it
 SCRIPT_INVOKE = "script_invoke"  # {id, name, args}  run a command the script registered (it answers script_call "result")
+APP = "app"                # {name, manifest, sig}  install an app (apps.py); manifest "" removes it
+APP_DATA = "app_data"      # {name, sha, offset, b64}  a piece of one of its files (32 KB at most)
 
 # helmet -> server, scripts
 SCRIPT_STATUS = "script_status"  # {name, ok, error?, hash}  answer to SCRIPT
 SCRIPT_EVENT = "script_event"    # {name, data}  the script's send(); name "script_error" = it failed
 FILE_STATUS = "file_status"      # {name, ok, error?, hash}  answer to FILE ("" hash: removed)
 SCRIPT_CALL = "script_call"      # {id, op, args}  a request from the script (scripts.CALLS): say, ask, tool, ...
+APP_NEED = "app_need"            # {name, files: [{sha, size, have}]}  answer to APP: the files it lacks
+APP_ACK = "app_ack"              # {name, sha, have}  answer to APP_DATA: the bytes of that file it has
+APP_STATUS = "app_status"        # {name, ok, error?, hash}  the install's end ("" hash: removed)
 ERROR = "error"            # {message}
 PAIRING = "pairing"        # {state: "waiting"}  the request is on the admin page
 PAIRED = "paired"          # {device, key}  approved; the badge stores both and reconnects with hello

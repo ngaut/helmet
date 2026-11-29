@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "apps.h"
 #include "badge_script.h"
 #include "head.h"
 #include "cJSON.h"
@@ -308,6 +309,9 @@ static char *h_lib(const char *name, size_t *len, void *u)
     return out;
 }
 
+static int h_app_info(const char *name, void *u) { return apps_memory_kb(name); }
+static char *h_app_file(const char *app, const char *path, size_t *len, void *u) { return apps_file(app, path, len); }
+
 const char *script_on_file(const char *name, const char *data, size_t len, void *user)
 {
     if (len > MAX_FILE) return "a file is at most 32 KB";
@@ -436,6 +440,7 @@ void script_init(jv_client_t *client)
                              .light = h_light, .send = h_send, .error = h_error, .realloc = jv_realloc_slow,
                              .show = h_show, .draw = h_draw, .sound = h_sound, .battery = h_battery, .call = h_call,
                              .brightness = h_brightness, .mic_level = h_mic_level, .lib = h_lib,
+                             .app_info = h_app_info, .app_file = h_app_file,
                              .present = h_present, .text = h_text, .now_us = h_now_us, .imu = h_imu,
                              .mem_limit = 256 * 1024, .step_limit = 200000, .frame_step_limit = FRAME_STEPS};
     s_bs = badge_script_new(&h);
@@ -445,7 +450,8 @@ void script_init(jv_client_t *client)
     s_wake = jv_event_new();
     s_threaded = jv_thread_start("script", script_task, NULL, TASK_STACK);
 
-    /* The libraries first: the kept script may use them. */
+    /* The apps and the libraries first: the kept script may use them. */
+    apps_init(client);
     static char names[MAX_FILES][JV_FILE_NAME_MAX + 1];
     int nf = jv_file_list(names, MAX_FILES);
     for (int i = 0; i < nf; i++) {

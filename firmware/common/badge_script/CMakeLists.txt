@@ -2,4 +2,4 @@
 idf_component_register(
     SRCS "badge_script.c"
     INCLUDE_DIRS "include"
-    REQUIRES lua json)
+    REQUIRES lua json media)

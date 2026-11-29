@@ -70,6 +70,18 @@ SPECS = {
             "reset": {"type": "boolean", "description": "true = remove the program, back to normal"}},
             "required": ["request"]},
     },
+    "badge_app": {
+        "cap": "script",
+        "description": "Run an app on the ear badge: a game or a bigger program with pictures, from the "
+                       "Mac's app folder. action list: the apps there and which are on the badge; run: put "
+                       "it on the badge (the first time takes a while; an update sends only what changed) "
+                       "and start it; remove: delete it from the badge. To stop an app, badge_program with "
+                       "reset.",
+        "parameters": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["list", "run", "remove"]},
+            "name": {"type": "string", "description": "the app's name, as list gives it"}},
+            "required": ["action"]},
+    },
     "badge_show": {
         "cap": "script",
         "description": "Put something on the ear badge's round screen at once (no program needed): a card "
@@ -179,6 +191,11 @@ async def execute(session, name, arguments):
             return {"ok": False, "error": "not available here"}
         from . import scripts
         return await scripts.show(session, args)
+    if name == "badge_app":
+        if not hasattr(session, "ctx"):
+            return {"ok": False, "error": "not available here"}
+        from . import scripts
+        return await scripts.app_tool(session, args)
     if name == "badge_program":
         if not hasattr(session, "ctx"):
             return {"ok": False, "error": "not available here"}

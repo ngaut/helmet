@@ -21,6 +21,8 @@
 #include "sdgoods_nvs.h"
 
 #include "app_data_store.h"
+#include "esp_memory_utils.h"
+#include "jv_app_fs.h"
 
 #include "jv_port.h"
 
@@ -212,6 +214,77 @@ int jv_file_list(char names[][JV_FILE_NAME_MAX + 1], int max)
     }
     closedir(d);
     return n;
+}
+
+/* The apps' storage (jv_app_fs.c): <app's appdata directory>/apps. Writes inside the touch layer's
+   flash window; reads asked from a task whose stack is in PSRAM (the script's) run on a small
+   task of their own with an internal-RAM stack, since reading flash turns off the cache that
+   PSRAM is reached through. */
+const char *jv_app_fs_root(void)
+{
+    static char root[64];
+    if (!root[0] && app_data_store_open() && app_data_store_dir()[0])
+        snprintf(root, sizeof root, "%s/apps", app_data_store_dir());
+    return root;
+}
+
+void jv_app_fs_writing(bool on)
+{
+    if (on) sdgoods_touch_flash_window(SDGOODS_TOUCH_FLASH_WIN_MAX_MS);
+    else sdgoods_touch_flash_window_end();
+}
+
+static struct {
+    SemaphoreHandle_t lock, go, done;
+    void (*fn)(void *);
+    void *arg;
+} s_reader;
+
+static void reader_task(void *u)
+{
+    for (;;) {
+        xSemaphoreTake(s_reader.go, portMAX_DELAY);
+        s_reader.fn(s_reader.arg);
+        xSemaphoreGive(s_reader.done);
+    }
+}
+
+bool jv_app_fs_call(void (*fn)(void *arg), void *arg)
+{
+    int here = 0;                                  /* (a local: where this task's stack is) */
+    if (!esp_ptr_external_ram(&here)) {            /* an internal-RAM stack: read here */
+        fn(arg);
+        return true;
+    }
+    static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+    taskENTER_CRITICAL(&mux);
+    bool first = !s_reader.lock;
+    if (first) s_reader.lock = xSemaphoreCreateMutex();
+    taskEXIT_CRITICAL(&mux);
+    if (!s_reader.lock) return false;
+    xSemaphoreTake(s_reader.lock, portMAX_DELAY);
+    if (!s_reader.go) {
+        s_reader.go = xSemaphoreCreateBinary();
+        s_reader.done = xSemaphoreCreateBinary();
+        if (!s_reader.go || !s_reader.done ||
+            xTaskCreatePinnedToCore(reader_task, "app_read", 4096, NULL, 5, NULL, tskNO_AFFINITY) != pdPASS) {
+            xSemaphoreGive(s_reader.lock);
+            return false;                          /* (a later call tries again with the same semaphores) */
+        }
+    }
+    s_reader.fn = fn;
+    s_reader.arg = arg;
+    xSemaphoreGive(s_reader.go);
+    xSemaphoreTake(s_reader.done, portMAX_DELAY);
+    xSemaphoreGive(s_reader.lock);
+    return true;
+}
+
+long long jv_app_free(void)
+{
+    if (!jv_app_fs_root()[0]) return -1;
+    float mb = app_data_store_free_mb();
+    return mb > 0 ? (long long)(mb * 1024 * 1024) : -1;
 }
 
 void jv_key_erase(void)

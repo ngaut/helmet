@@ -35,6 +35,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from . import apps
 from . import auth
 from . import protocol as P
 
@@ -200,6 +201,12 @@ async def push(sess, ctx, code):
         if why:
             sess.script_error = why
             return False
+    for name in apps.uses(code):                         # an app it runs: on the badge first
+        why = await apps.install(sess, ctx, name)
+        if why:
+            sess.script_error = why
+            log.warning("%s/%s: script not sent: %s", sess.helmet, sess.node, why)
+            return False
     sess.script_home = code.startswith(HOME)
     why = check(code)
     if why:
@@ -224,6 +231,7 @@ async def sync(sess, ctx):
     if have is None:
         return
     before = dict(sess.files) if sess.files is not None else None
+    updated = await apps.sync(sess, ctx)                 # apps whose folders changed, or are gone
     if sess.files is not None:
         why = await sync_files(sess, ctx)
         if why:
@@ -237,7 +245,8 @@ async def sync(sess, ctx):
         return
     code = wanted(ctx, sess.helmet, sess.node)
     runs = compose(ctx, sess, code)
-    if sha(runs) != have or (runs.startswith(HOME) and sess.files != before):   # (new libraries: load again)
+    if sha(runs) != have or (runs.startswith(HOME) and sess.files != before) or set(apps.uses(code)) & updated:
+        # (new libraries, or a new version of its app: load it again)
         await push(sess, ctx, code)
     else:
         sess.script_home = runs.startswith(HOME)            # it runs it already
@@ -387,9 +396,91 @@ def setup(app, ctx_key):
                   for s in ctx["sessions"].values() if getattr(s, "script_hash", None) is not None]
         return web.json_response({"dir": str(root), "files": files, "online": online, "events": list(_events(ctx))})
 
+    async def api_apps(request):
+        ctx = request.app[ctx_key]
+        return web.json_response({"dir": str(apps.apps_dir(ctx)), **apps.describe(ctx, ctx["sessions"].values())})
+
+    async def api_app(request):
+        """{"helmet", "node", "name", "action": "install" | "remove" | "run"}: run = install it and make
+        it the badge's program (the file becomes `app "<name>"`)."""
+        ctx = request.app[ctx_key]
+        b, helmet, node = await body_of(request)
+        name, action = str(b.get("name") or ""), b.get("action")
+        if not apps.NAME.match(name) or action not in ("install", "remove", "run"):
+            return web.json_response({"ok": False, "error": "name: an app name; action: install, remove or run"},
+                                     status=400)
+        targets = [s for s in _sessions(ctx, helmet, node) if getattr(s, "apps", None) is not None]
+        if not targets:
+            return web.json_response({"ok": False, "error": "that badge is not online, or takes no apps"}, status=409)
+        r = await app_action(ctx, targets[0], name, action)
+        return web.json_response(r, status=200 if r.get("ok") else 422)
+
+    app.router.add_get("/api/apps", api_apps)
+    app.router.add_post("/api/app", api_app)
     app.router.add_post("/api/script", api_script)
     app.router.add_post("/api/script-msg", api_script_msg)
     app.router.add_get("/api/scripts", api_scripts)
+
+
+# ---------------------------------------------------------------- apps (apps.py)
+async def settled(sess, wait=120.0):
+    """After the connection's own sync (libraries, apps, its program): a program sent before it
+    ends would be replaced by the one the sync sends."""
+    task = getattr(sess, "sync_task", None)
+    if task is not None and not task.done() and task is not asyncio.current_task():
+        try:
+            await asyncio.wait_for(asyncio.shield(task), wait)
+        except asyncio.CancelledError:
+            if not task.cancelled():                     # we were cancelled, not the sync
+                raise
+        except Exception:                                # noqa: BLE001 (a timeout; the sync logs its own errors)
+            pass
+
+
+async def app_action(ctx, sess, name, action):
+    """install / remove / run the app `name` on this badge; a result for the LLM or the API."""
+    await settled(sess)
+    helmet, node = sess.helmet, sess.node
+    t0 = time.monotonic()
+    current = wanted(ctx, helmet, node)
+    if action == "install":
+        why = await apps.install(sess, ctx, name)
+    elif action == "remove":
+        why = None
+        if name in apps.uses(current):                  # the program runs it: the program goes too
+            why = await try_on(sess, ctx, "")
+            if not why:
+                _write(ctx, helmet, node, "", history=True)
+        why = why or await apps.remove(sess, ctx, name)
+    else:
+        code = f'app "{name}"\n'
+        why = await try_on(sess, ctx, code, settle=1.0)
+        if not why:
+            _write(ctx, helmet, node, code, history=True)
+        elif current != code and wanted(ctx, helmet, node) == current:
+            await try_on(sess, ctx, current)             # it failed: what ran before runs again
+    if why:
+        return {"ok": False, "error": why}
+    done = {"install": f"the app {name} is on the badge", "remove": f"the app {name} is gone from the badge",
+            "run": f"the badge runs the app {name}"}[action]
+    return {"ok": True, "done": done, "seconds": round(time.monotonic() - t0, 1)}
+
+
+async def app_tool(hv, args):
+    """badge_app: list the apps, or run / remove one on the badge."""
+    ctx = hv.ctx
+    sess = _target(hv)
+    action, name = args.get("action"), str(args.get("name") or "").strip().lower()
+    if action == "list":
+        here = apps.names(ctx)
+        on = sorted(sess.apps) if sess is not None and sess.apps is not None else []
+        return {"ok": True, "apps": here, "on_the_badge": on,
+                "running": [n for n in apps.uses(wanted(ctx, sess.helmet, sess.node))] if sess else []}
+    if sess is None or sess.apps is None:
+        return {"ok": False, "error": "no badge that takes apps is online"}
+    if name not in apps.names(ctx):
+        return {"ok": False, "error": f"no app {name!r}; the apps are: {', '.join(apps.names(ctx)) or 'none'}"}
+    return await app_action(ctx, sess, name, action)
 
 
 # ---------------------------------------------------------------- written by Jarvis's LLM
@@ -593,6 +684,7 @@ async def program(hv, request, reset=False):
     sess = _target(hv)
     if sess is None:
         return {"ok": False, "error": "no badge that runs programs is online"}
+    await settled(sess)
     helmet, node = sess.helmet, sess.node
     current = wanted(ctx, helmet, node)
     if reset or RESET.fullmatch(request or ""):
