@@ -12,8 +12,9 @@ badge_scripts/examples/                scripts to copy (not sent anywhere)
 The file is the truth. When a badge connects, its hello names the SHA-256 of the script it
 keeps; if that is not this file, Jarvis sends the file, signed with that badge's own key over
 this connection's nonces (so nobody else can send one, and an old one cannot be replayed). The
-badge keeps it in flash (NVS, up to 8 KB; a larger one runs but is sent again after a restart)
-and runs it at once, and after every restart. No file means no script: a badge that keeps one is
+badge keeps it in flash (a file in its appdata directory, up to 32 KB, replaced atomically and
+CRC-checked; NVS, up to 8 KB, only on a firmware without the appdata partition) and runs it at
+once, and after every restart. No file means no script: a badge that keeps one is
 told to remove it.
 
 When the badge refuses a script (a syntax error, an error at its top level), it goes on running

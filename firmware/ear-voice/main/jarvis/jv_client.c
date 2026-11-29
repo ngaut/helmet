@@ -193,8 +193,11 @@ bool jv_client_event(jv_client_t *c, const char *name, const char *data_json)
     jv_lock(c->mu);
     for (int i = 0; i < 8 && !queued; i++) {
         if (c->events[i].name[0]) continue;
-        c->events[i].data = strdup(data_json && *data_json ? data_json : "null");
+        const char *d = data_json && *data_json ? data_json : "null";
+        size_t n = strlen(d) + 1;
+        c->events[i].data = n > 256 ? jv_alloc_big(n) : malloc(n);     /* up to 4 KB: PSRAM */
         if (!c->events[i].data) break;
+        memcpy(c->events[i].data, d, n);
         snprintf(c->events[i].name, sizeof c->events[i].name, "%s", name);
         queued = true;
     }

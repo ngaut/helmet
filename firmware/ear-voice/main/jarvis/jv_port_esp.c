@@ -16,7 +16,10 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "nvs.h"
+#include "sdgoods_input.h"   /* sdgoods_touch_flash_window: around flash writes */
 #include "sdgoods_nvs.h"
+
+#include "app_data_store.h"
 
 #include "jv_port.h"
 
@@ -71,26 +74,29 @@ bool jv_key_save(const char *key)
     sdgoods_nvs_ensure();
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return false;
+    sdgoods_touch_flash_window(150);               /* a flash write: sdgoods_input.h */
     bool ok = nvs_set_str(h, "key", key) == ESP_OK && nvs_commit(h) == ESP_OK;
+    sdgoods_touch_flash_window_end();
     nvs_close(h);
     return ok;
 }
 
-/* The script: an NVS blob (the 24 KB NVS partition, so at most 8 KB). The app data partition is
-   not mounted in this firmware (app_data_store.c: FAT costs ~30 KB of internal DMA RAM, which the
-   display needs), so a larger script runs but is not kept: Jarvis sends it again after a restart. */
+/* The script: a file in the app's appdata directory (app_data_store: atomic, CRC-checked, up to
+   32 KB), else an NVS blob (the 24 KB NVS partition: at most 8 KB; a larger script runs but is not
+   kept, and Jarvis sends it again after a restart). One kept in NVS by an earlier firmware moves
+   to the file. Flash writes happen inside the touch layer's flash window (sdgoods_input.h). */
+#define SCRIPT_FILE "script.lua"
 #define SCRIPT_NVS_MAX (8 * 1024)
 
-bool jv_script_store_load(char **code)
+static bool nvs_script_load(char **code)
 {
-    *code = NULL;
     sdgoods_nvs_ensure();
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) return false;
     size_t n = 0;
     bool ok = nvs_get_blob(h, "script", NULL, &n) == ESP_OK && n > 0 && n <= SCRIPT_NVS_MAX;
     if (ok) {
-        *code = malloc(n + 1);
+        *code = jv_alloc_big(n + 1);
         ok = *code && nvs_get_blob(h, "script", *code, &n) == ESP_OK;
         if (ok) {
             (*code)[n] = 0;
@@ -103,31 +109,65 @@ bool jv_script_store_load(char **code)
     return ok;
 }
 
-bool jv_script_store_save(const char *code)
+static bool nvs_script_save(const char *code)     /* "" removes it */
 {
     sdgoods_nvs_ensure();
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return false;
+    size_t n = code ? strlen(code) : 0, old = 0;
+    bool had = nvs_get_blob(h, "script", NULL, &old) == ESP_OK;
+    if (!n && !had) {                              /* nothing to remove: no flash write */
+        nvs_close(h);
+        return true;
+    }
+    sdgoods_touch_flash_window(n ? 400 : 150);
     bool ok;
-    if (!code || !*code) {
-        esp_err_t e = nvs_erase_key(h, "script");
-        ok = e == ESP_OK || e == ESP_ERR_NVS_NOT_FOUND;
+    if (!n) {
+        ok = nvs_erase_key(h, "script") == ESP_OK;
     } else {
-        size_t n = strlen(code);
         ok = n <= SCRIPT_NVS_MAX && nvs_set_blob(h, "script", code, n) == ESP_OK;
-        if (!ok) nvs_erase_key(h, "script");               /* not an older script either */
+        if (!ok && had) nvs_erase_key(h, "script");     /* not an older script either */
     }
     ok = nvs_commit(h) == ESP_OK && ok;
+    sdgoods_touch_flash_window_end();
     nvs_close(h);
     return ok;
+}
+
+bool jv_script_store_load(char **code)
+{
+    *code = NULL;
+    size_t n;
+    if (app_data_store_open()) {
+        if (app_data_store_load(SCRIPT_FILE, code, &n)) return true;
+        if (nvs_script_load(code)) {               /* kept by an earlier firmware: move it */
+            if (app_data_store_save(SCRIPT_FILE, *code, strlen(*code))) nvs_script_save("");
+            return true;
+        }
+        return false;
+    }
+    return nvs_script_load(code);
+}
+
+bool jv_script_store_save(const char *code)
+{
+    size_t n = code ? strlen(code) : 0;
+    if (app_data_store_open()) {
+        if (!app_data_store_save(SCRIPT_FILE, code, n)) return false;
+        nvs_script_save("");                       /* no second copy (a no-op when there is none) */
+        return true;
+    }
+    return nvs_script_save(code);
 }
 
 void jv_key_erase(void)
 {
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) {
+        sdgoods_touch_flash_window(150);
         nvs_erase_key(h, "key");
         nvs_commit(h);
+        sdgoods_touch_flash_window_end();
         nvs_close(h);
     }
 }

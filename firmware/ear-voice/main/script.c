@@ -73,15 +73,34 @@ static void h_error(const char *message, void *u)
     free(text);
 }
 
-static void set_hash(const char *code)
+static char s_kept_hash[65];    /* of the script in the store: an unchanged one is not written again */
+
+static void hash_of(const char *code, char hex[65])
 {
-    char hex[65] = "";
+    hex[0] = 0;
     if (code && *code) {
         uint8_t h[32];
         jv_sha256((const uint8_t *)code, strlen(code), h);
         for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", h[i]);
     }
+}
+
+static void set_hash(const char *code)
+{
+    char hex[65];
+    hash_of(code, hex);
     if (s_client) jv_client_script_hash(s_client, hex);
+}
+
+/* Keep `code` ("" = none) unless the store already holds it: flash writes cost wear and a pause
+   of the touch screen. */
+static void keep(const char *code)
+{
+    char hex[65];
+    hash_of(code, hex);
+    if (strcmp(hex, s_kept_hash) == 0) return;
+    if (jv_script_store_save(code)) snprintf(s_kept_hash, sizeof s_kept_hash, "%s", hex);
+    else jv_log("script: could not keep it (it runs until the next restart)");
 }
 
 /* On the task that owns the script, with s_mu held. */
@@ -139,7 +158,9 @@ static const char *load(const char *name, const char *code)
     }
     jv_lock(s_mu);
     free(s_req.code);                                      /* one left by a load we gave up on */
-    s_req.code = strdup(code ? code : "");
+    size_t n = code ? strlen(code) : 0;
+    s_req.code = jv_alloc_big(n + 1);                      /* PSRAM: up to 32 KB */
+    if (s_req.code) memcpy(s_req.code, code ? code : "", n + 1);
     snprintf(s_req.name, sizeof s_req.name, "%s", name ? name : "main");
     s_req.done = false;
     s_req.pending = s_req.code != NULL;
@@ -176,6 +197,7 @@ void script_init(jv_client_t *client)
         static const char note[] = "the badge restarted after a crash while its script ran; it was removed";
         jv_log("script: %s", note);
         jv_script_store_save("");
+        s_kept_hash[0] = 0;
         jv_client_script_note(client, note);
         h_error(note, NULL);
     } else {
@@ -185,6 +207,7 @@ void script_init(jv_client_t *client)
             jv_script_store_save("");
         } else {
             set_hash(kept);                                /* hello names it, so Jarvis does not resend it */
+            hash_of(kept, s_kept_hash);
         }
     }
     free(kept);
@@ -196,7 +219,7 @@ const char *script_on_script(const char *name, const char *code, void *user)
     static char err[256];
     const char *e = load(name, code);
     if (!e) {
-        if (!jv_script_store_save(code)) jv_log("script: could not keep it (it runs until the next restart)");
+        keep(code);
         set_hash(code);
         return NULL;
     }
@@ -207,7 +230,7 @@ const char *script_on_script(const char *name, const char *code, void *user)
     if (jv_script_store_load(&kept)) {
         const char *e2 = load("kept", kept);
         if (e2) {
-            jv_script_store_save("");
+            keep("");
             set_hash("");
         } else {
             set_hash(kept);

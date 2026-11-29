@@ -11,6 +11,7 @@ python3 tests/test_sim_virtual.py | tail -1
 python3 tests/test_extension.py | tail -2 | head -1
 bash firmware/common/helmet_light/tests/run.sh | tail -1
 bash firmware/common/badge_script/tests/run.sh | tail -1
+bash firmware/ear-voice/tests/host/run_app_data_store.sh
 bash firmware/common/turret_ctl/tests/run.sh | tail -1
 bash firmware/ear-voice/tests/host/run_visor_status.sh | tail -1
 bash firmware/turret/core/tests/run.sh | tail -1

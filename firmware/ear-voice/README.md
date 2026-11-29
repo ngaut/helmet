@@ -85,9 +85,27 @@ The Sugarat Reactor's side lighting (three styles of reactor art) runs on both e
 ## Lua scripts
 
 Jarvis can send this badge one Lua 5.4 script (`../../badge_scripts/`, `PROTOCOL.md` "Badge
-scripts"), signed with the badge's own key over the connection's nonces. The badge keeps it in NVS
-(an 8 KB blob; the app data partition is not mounted, see `main/app_data_store.c`) and runs it at
-every start, so new face and lighting behaviour needs no reflashing. `main/script.c` connects it:
+scripts"), signed with the badge's own key over the connection's nonces. The badge keeps it as
+`/appdata/helmet_ear_voice/script.lua` and runs it at every start, so new face and lighting
+behaviour needs no reflashing. Storage (`main/app_data_store.c`, `main/jarvis/jv_port_esp.c`):
+
+- appdata is mounted when the script store is first used (`app_data_store_open`, after LVGL, so
+  the mount's few internal-RAM objects do not split the display's DMA block; FATFS's own buffers
+  are in PSRAM, `CONFIG_FATFS_ALLOC_PREFER_EXTRAM`). Its log line gives the internal RAM it cost.
+  No boot counter is written (the platform demo's `app_data_store_init` did one flash write per
+  boot).
+- A file is written to `<name>.new` with a header (magic, length, CRC-32), fsync'd, then renamed
+  over the old one; a restart in between leaves the complete `.new`, which is read. A damaged
+  file (CRC) is ignored. POSIX I/O, so no 4 KB stdio buffer in internal RAM.
+- Every flash write (the script, the device key) is inside the touch layer's flash window
+  (`sdgoods_input.h`): without it, touch I2C during an erase has reset the badge.
+- An unchanged script is not written again. Without an appdata partition the script goes to NVS
+  (8 KB at most); one kept in NVS by an earlier firmware moves to the file.
+- Large blocks of cJSON (a 32 KB script arrives as one JSON string) and of queued script events
+  go to PSRAM; internal RAM (~156 KB) is the display's and Wi-Fi's.
+
+`tests/host/run_app_data_store.sh` runs the file store on a PC (replace, a restart between unlink
+and rename, a flipped byte, a truncated file, removal). `main/script.c` connects it:
 phases, link, texts and the visor state go in as events (the current ones again after a load);
 `face()` overrides the idle mood, `light()` the side lighting, `send()` goes to Jarvis as a
 `script_event`.

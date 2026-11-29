@@ -42,6 +42,22 @@ unsigned app_data_store_boot_count(void);
 /* appdata 的空闲容量（MB）。没有 appdata 或读取失败返回 0。 */
 float app_data_store_free_mb(void);
 
+/* ---- Helmet (Sugarat): files in the app's appdata directory, without the demo's boot counter ----
+ *
+ * app_data_store_open(): mount appdata (idempotent) and make the app's directory; writes nothing.
+ *   Call it first from one task, after LVGL is up (the FAT mount's small internal-RAM objects then
+ *   do not split the display's DMA block); it logs what the mount cost. false: no appdata (use NVS).
+ * app_data_store_save(name, data, len): replace the file atomically: written to "<name>.new"
+ *   with a header (magic, length, CRC-32) and fsync'd, then renamed over "<name>", inside the
+ *   touch layer's flash window. len 0 removes it. POSIX I/O, so no 4 KB stdio buffer in internal RAM.
+ * app_data_store_load(name, &data, &len): the file's bytes (NUL after them) in PSRAM when there
+ *   is some; free() it. false when there is none, or it is damaged (header or CRC wrong). */
+#include <stdbool.h>
+#include <stddef.h>
+bool app_data_store_open(void);
+bool app_data_store_save(const char *name, const void *data, size_t len);
+bool app_data_store_load(const char *name, char **data, size_t *len);
+
 #ifdef __cplusplus
 }
 #endif
