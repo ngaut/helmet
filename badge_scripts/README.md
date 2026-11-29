@@ -7,6 +7,10 @@ badge_scripts/<helmet>/<node>.lua      the script that badge runs
 badge_scripts/main/left-badge.lua      the wearer's left badge (none yet)
 badge_scripts/sim/left-badge.lua       the web simulator's left badge
 badge_scripts/examples/                scripts to copy (not sent anywhere)
+
+Only examples/ is in git: the rest is this Mac's own data (Jarvis writes and removes those files),
+like devices.json. To give the simulator the demo:
+    cp badge_scripts/examples/thinking-pulse.lua badge_scripts/sim/left-badge.lua
 ```
 
 The file is the truth. When a badge connects, its hello names the SHA-256 of the script it

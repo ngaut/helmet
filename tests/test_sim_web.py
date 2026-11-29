@@ -68,7 +68,7 @@ async def main():
                                              "scripts_dir": str(tmp / "badge_scripts")},
                                   "llm": {"url": base}, "asr": {"backend": "mlx", "url": base},
                                   "tts": {"backend": "mlx", "url": base}})
-    demo = (ROOT / "badge_scripts/sim/left-badge.lua").read_text()      # the shipped demo script
+    demo = (ROOT / "badge_scripts/examples/thinking-pulse.lua").read_text()   # the demo script
     (tmp / "badge_scripts/sim").mkdir(parents=True)
     (tmp / "badge_scripts/sim/left-badge.lua").write_text(demo)
     url = f"http://127.0.0.1:{JV}/sim/"
