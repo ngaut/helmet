@@ -5,6 +5,7 @@ the battery state, revocation, and a rogue "Jarvis" on the network that answers 
 Builds the client with tests/host/build.sh first.
 Run: python tests/test_badge_client.py"""
 import asyncio
+import hashlib
 import json
 import math
 import os
@@ -133,6 +134,93 @@ async def main():
         err = (await proc.stderr.read()).decode()
         await proc.wait()
         return out, err
+
+    # Lua scripts (server/jarvis/scripts.py, firmware/common/badge_script): the file is the truth
+    sdir = tmp / "badge_scripts"
+    ctx["cfg"]["server"]["scripts_dir"] = str(sdir)
+    demo = ('on("start", function() face("happy"); send("hello", {n = 1}) end)\n'
+            'on("message", function(d) light(d.light, 128); send("got", d) end)\n')
+    (sdir / "main").mkdir(parents=True)
+    (sdir / "main" / "left-badge.lua").write_text(demo)
+
+    async def script_run(seconds, during=None):
+        task = asyncio.create_task(run_badge(seconds))
+        got = {}
+        for _ in range(int(seconds * 20)):
+            sess = next((s for s in ctx["sessions"].values() if s.node == "left-badge"), None)
+            if sess and during and not got:
+                got = await during(sess) or {"done": True}
+            await asyncio.sleep(0.05)
+        out, err = await task
+        return got, out, err
+
+    def events():
+        return [e["name"] for e in ctx["script_events"]][::-1] if "script_events" in ctx else []
+
+    async def first(sess):
+        for _ in range(60):
+            if sess.script_hash:
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.3)
+        async with http.post(f"http://127.0.0.1:{JV}/api/script-msg",
+                             json={"helmet": "main", "node": "left-badge", "data": {"light": "arcs"}}) as r:
+            msg_ok = r.status == 200
+        await asyncio.sleep(0.4)
+        cnonce, snonce = sess.nonces
+        sig = auth.script_sig(ctx["devices"].key_for(sess.device), snonce, cnonce, "left-badge", "face('sad')")
+        return {"hash": sess.script_hash, "msg_ok": msg_ok, "events": events(), "sig": sig,
+                "status": await (await http.get(f"http://127.0.0.1:{JV}/api/scripts")).json()}
+    s1, sout1, serr1 = await script_run(4, first)
+    check("connect: Jarvis pushes the signed script from badge_scripts/<helmet>/<node>.lua and the badge runs it",
+          s1.get("hash") == hashlib.sha256(demo.encode()).hexdigest() and "script_status" in s1.get("events", [])
+          and "SCRIPT_FACE happy" in sout1, (s1.get("hash"), s1.get("events"), [l for l in sout1 if "SCRIPT" in l]))
+    check("the script's send() reaches Jarvis; a script_msg reaches its on('message') and sets the side light",
+          s1.get("msg_ok") and s1["events"][-2:] == ["hello", "got"] and "SCRIPT_LIGHT 2 128" in sout1
+          and ctx["script_events"][0]["data"] == {"light": "arcs"}, (s1.get("events"), sout1[-6:]))
+    st = s1.get("status", {})
+    check("/api/scripts lists the file and that the badge runs it", st.get("files", [{}])[0].get("node") == "left-badge"
+          and st.get("online", [{}])[0].get("current") is True, st)
+
+    async def again(sess, extra=None):
+        for _ in range(40):
+            if sess.script_hash:
+                break
+            await asyncio.sleep(0.05)
+        n0 = len(ctx["script_events"])
+        await sess.send("script", name="left-badge", code="face('sad')", sig=s1["sig"])           # old connection's
+        await sess.send("script", name="left-badge", code="face('sad')", sig="0" * 64)
+        await asyncio.sleep(0.5)
+        return {"new": [e for e in list(ctx["script_events"])[:len(ctx["script_events"]) - n0]][::-1],
+                "hash": sess.script_hash}
+    s2, sout2, serr2 = await script_run(3, again)
+    statuses = [e["data"] for e in s2.get("new", []) if e["name"] == "script_status"]
+    check("restart: the badge keeps the script and runs it at once; its hello names it, so nothing is resent",
+          "SCRIPT_FACE happy" in sout2 and len(statuses) == 2, (statuses, [l for l in sout2 if "SCRIPT" in l]))
+    check("a script signed for an earlier connection (a replay) or with a wrong signature is refused, the old one stays",
+          [s.get("error") for s in statuses] == ["bad signature", "bad signature"] and s2.get("hash") == s1.get("hash")
+          and "SCRIPT_FACE sad" not in sout2, statuses)
+
+    async def remove(sess):
+        await asyncio.sleep(0.3)
+        async with http.post(f"http://127.0.0.1:{JV}/api/script",
+                             json={"helmet": "main", "node": "left-badge", "code": "every(50, function() oops() end)"}) as r:
+            bad = await r.json()
+        await asyncio.sleep(0.5)
+        err = next((e["data"] for e in ctx["script_events"] if e["name"] == "script_error"), None)
+        async with http.post(f"http://127.0.0.1:{JV}/api/script",
+                             json={"helmet": "main", "node": "left-badge", "code": ""}) as r:
+            gone = await r.json()
+        await asyncio.sleep(0.4)
+        return {"bad": bad, "err": err, "gone": gone, "hash": sess.script_hash}
+    s3, sout3, serr3 = await script_run(3, remove)
+    check("a script that fails at run time reports the error to Jarvis (script_error, with the line)",
+          s3.get("bad", {}).get("sent") and "oops" in str(s3.get("err")) and ":1:" in str(s3.get("err")), s3.get("err"))
+    check("POST /api/script with empty code removes it: the file goes, the badge stops and forgets it",
+          s3.get("gone", {}).get("ok") and s3.get("hash") == "" and not (sdir / "main" / "left-badge.lua").exists()
+          and "SCRIPT_FACE -" in sout3, (s3, sout3[-4:]))
+    check("no memory errors with scripts", all("ERROR: AddressSanitizer" not in e and "runtime error" not in e
+                                               for e in (serr1, serr2, serr3)), (serr1 + serr2 + serr3)[-600:])
 
     # revoked on the admin page: the badge says so, keeps its key and does not pair by itself
     async with http.post(f"http://127.0.0.1:{JV}/api/device", json={"device": dev, "revoke": True}) as r:

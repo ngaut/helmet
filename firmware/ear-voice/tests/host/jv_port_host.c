@@ -72,3 +72,44 @@ bool jv_key_save(const char *key)
 void jv_key_erase(void) { remove(key_path()); }
 
 void *jv_alloc_big(size_t size) { return malloc(size); }
+void *jv_realloc_slow(void *p, size_t size) { if (!size) { free(p); return NULL; } return realloc(p, size); }
+
+/* The script: a file beside the key (JV_KEY_FILE + ".lua"). */
+static const char *script_path(void)
+{
+    static char p[300];
+    snprintf(p, sizeof p, "%s.lua", key_path());
+    return p;
+}
+
+bool jv_script_store_load(char **code)
+{
+    *code = NULL;
+    FILE *f = fopen(script_path(), "rb");
+    if (!f) return false;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *b = n > 0 ? malloc((size_t)n + 1) : NULL;
+    bool ok = b && fread(b, 1, (size_t)n, f) == (size_t)n;
+    fclose(f);
+    if (!ok) {
+        free(b);
+        return false;
+    }
+    b[n] = 0;
+    *code = b;
+    return true;
+}
+
+bool jv_script_store_save(const char *code)
+{
+    if (!code || !*code) {
+        remove(script_path());
+        return true;
+    }
+    FILE *f = fopen(script_path(), "wb");
+    if (!f) return false;
+    bool ok = fputs(code, f) >= 0;
+    return fclose(f) == 0 && ok;
+}

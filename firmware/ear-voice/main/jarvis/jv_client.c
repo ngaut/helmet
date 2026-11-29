@@ -19,7 +19,7 @@
 #define RATE 16000
 #define FRAME 320                    /* 20 ms of samples per uplink frame */
 #define RING (RATE * 3)              /* 3 s of microphone history */
-#define RX_CAP (32 * 1024)
+#define RX_CAP (64 * 1024)                 /* one frame: a script (32 KB of Lua, escaped) fits */
 #define KEY_MAX 128
 #define MAX_HOSTS 4
 #define DEVICE_LEN 12                /* hex id from pairing */
@@ -41,6 +41,9 @@ struct jv_client {
     bool caps_dirty;
     struct { uint32_t id; bool ok; char *text; bool used; } acks[ACKS];   /* text: heap (a picture is ~40 KB) */
     char typed[512];                 /* text typed for Jarvis (jv_client_text), "" if none */
+    struct { char name[48]; char *data; } events[8];   /* script_event, heap data; name "" = free */
+    char script_hash[65];            /* of the running script, "" = none (hello) */
+    char cnonce[33], snonce[33];     /* this connection's handshake: script signatures name them */
     /* Commands taken by on_command and not yet answered, with the connection they came on: an
        answer for an earlier connection is dropped (the server numbers commands per connection). */
     struct { uint32_t tag, id, conn; bool used; } taken[ACKS];
@@ -169,6 +172,26 @@ void jv_client_ack(jv_client_t *c, uint32_t tag, bool ok, const char *result_jso
     jv_unlock(c->mu);
 }
 
+void jv_client_script_hash(jv_client_t *c, const char *hex)
+{
+    jv_lock(c->mu);
+    snprintf(c->script_hash, sizeof c->script_hash, "%s", hex ? hex : "");
+    jv_unlock(c->mu);
+}
+
+void jv_client_event(jv_client_t *c, const char *name, const char *data_json)
+{
+    jv_lock(c->mu);
+    for (int i = 0; i < 8; i++) {
+        if (c->events[i].name[0]) continue;
+        snprintf(c->events[i].name, sizeof c->events[i].name, "%s", name);
+        c->events[i].data = strdup(data_json && *data_json ? data_json : "null");
+        if (!c->events[i].data) c->events[i].name[0] = 0;
+        break;
+    }
+    jv_unlock(c->mu);
+}
+
 void jv_client_text(jv_client_t *c, const char *text)
 {
     jv_lock(c->mu);
@@ -222,6 +245,20 @@ static int flush_outbox(jv_client_t *c, bool all)
     char typed[sizeof c->typed];
     snprintf(typed, sizeof typed, "%s", c->typed);
     c->typed[0] = 0;
+    cJSON *events[8] = {0};
+    for (int i = 0; i < 8; i++) {
+        if (!c->events[i].name[0]) continue;
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddNumberToObject(e, "v", 1);
+        cJSON_AddStringToObject(e, "type", "script_event");
+        cJSON_AddStringToObject(e, "name", c->events[i].name);
+        cJSON *d = cJSON_Parse(c->events[i].data);
+        cJSON_AddItemToObject(e, "data", d ? d : cJSON_CreateNull());
+        events[i] = e;
+        free(c->events[i].data);
+        c->events[i].data = NULL;
+        c->events[i].name[0] = 0;
+    }
     jv_unlock(c->mu);
     int r = 0;
     if (any) {
@@ -240,6 +277,11 @@ static int flush_outbox(jv_client_t *c, bool all)
         cJSON *t = msg_new("text");
         cJSON_AddStringToObject(t, "text", typed);
         if (send_json(c, t) < 0) r = -1;
+    }
+    for (int i = 0; i < 8; i++) {
+        if (!events[i]) continue;
+        if (r < 0) cJSON_Delete(events[i]);
+        else if (send_json(c, events[i]) < 0) r = -1;
     }
     return r < 0 ? -1 : 0;
 }
@@ -437,6 +479,36 @@ static int on_cmd(jv_client_t *c, const cJSON *j)
     return send_json(c, a);
 }
 
+static const char *str_of(const cJSON *j, const char *name);
+
+/* A script from Jarvis: signed with this badge's key over this connection's nonces and the code's
+   hash (PROTOCOL.md "script"), so only the Jarvis that proved itself in the handshake can send one,
+   and an old message cannot be replayed on a later connection. */
+static int on_script(jv_client_t *c, const cJSON *j)
+{
+    const char *name = str_of(j, "name"), *code = str_of(j, "code"), *sig = str_of(j, "sig");
+    uint8_t h[32];
+    char hash[65], msg[256], mac[65];
+    jv_sha256((const uint8_t *)code, strlen(code), h);
+    for (int i = 0; i < 32; i++) snprintf(hash + 2 * i, 3, "%02x", h[i]);
+    snprintf(msg, sizeof msg, "jarvis-script:%s:%s:%s:%s", c->snonce, c->cnonce, name, hash);
+    jv_hmac_hex(c->key, msg, mac);
+    const char *err = NULL;
+    if (!*name || strlen(name) > 31) err = "bad script name";
+    else if (!jv_equal(mac, sig)) err = "bad signature";
+    else if (!c->c.on_script) err = "this badge runs no scripts";
+    else err = c->c.on_script(name, code, c->c.user);
+    jv_log("jarvis: script %s (%u bytes) %s", name, (unsigned)strlen(code), err ? err : "running");
+    cJSON *a = msg_new("script_status");
+    cJSON_AddStringToObject(a, "name", name);
+    cJSON_AddBoolToObject(a, "ok", err == NULL);
+    if (err) cJSON_AddStringToObject(a, "error", err);
+    jv_lock(c->mu);
+    cJSON_AddStringToObject(a, "hash", c->script_hash);
+    jv_unlock(c->mu);
+    return send_json(c, a);
+}
+
 static int handle_text(jv_client_t *c, const char *text)
 {
     cJSON *j = cJSON_Parse(text);
@@ -452,6 +524,13 @@ static int handle_text(jv_client_t *c, const char *text)
             if (c->c.on_flush) c->c.on_flush(c->c.user);
         } else if (strcmp(type, "cmd") == 0) {
             r = on_cmd(c, j);
+        } else if (strcmp(type, "script") == 0) {
+            r = on_script(c, j) < 0 ? -1 : 0;
+        } else if (strcmp(type, "script_msg") == 0) {
+            const cJSON *d = cJSON_GetObjectItem(j, "data");
+            char *dj = d ? cJSON_PrintUnformatted(d) : NULL;
+            if (c->c.on_script_msg) c->c.on_script_msg(dj ? dj : "null", c->c.user);
+            free(dj);
         } else if (strcmp(type, "transcript") == 0 || strcmp(type, "reply") == 0) {
             const cJSON *s = cJSON_GetObjectItem(j, "text");
             if (cJSON_IsString(s) && c->c.on_text) c->c.on_text(type, s->valuestring, c->c.user);
@@ -566,6 +645,11 @@ static session_end_t handshake(jv_client_t *c)
     cJSON_AddStringToObject(h, "device", c->device);
     cJSON_AddStringToObject(h, "cnonce", cnonce);
     cJSON_AddStringToObject(h, "codec", "pcm16");
+    if (c->c.on_script) {                          /* a node that runs scripts names the one it keeps */
+        jv_lock(c->mu);
+        cJSON_AddStringToObject(h, "script", c->script_hash);
+        jv_unlock(c->mu);
+    }
     if (send_json(c, h) < 0) return S_UNREACHABLE;
 
     cJSON *ch = next_json(c, 5000);
@@ -587,6 +671,8 @@ static session_end_t handshake(jv_client_t *c)
         return S_IMPOSTOR;
     }
     snprintf(msg, sizeof msg, "jarvis-client:%s:%s", snonce, cnonce);
+    snprintf(c->cnonce, sizeof c->cnonce, "%s", cnonce);
+    snprintf(c->snonce, sizeof c->snonce, "%s", snonce);
     cJSON_Delete(ch);
     jv_hmac_hex(c->key, msg, mac);
     cJSON *a = msg_new("auth");

@@ -99,7 +99,12 @@ bool helmet_light_tick(helmet_light_t *h, uint32_t now, const helmet_light_visor
     }
     if (!h->leading) return false;
 
-    uint8_t target = wanted(visor);
+    uint8_t target = h->held ? (uint8_t)(UINT8_MAX - h->hold_glow) : wanted(visor);
+    lighting_style_t style = h->held ? h->hold_style : (lighting_style_t)LIGHTING_DEFAULT_STYLE;
+    if (style != h->tx.style) {
+        h->tx.style = h->style = style;
+        h->tx_sent = false;                                  /* tell the followers now */
+    }
     for (int i = 0; i < 16 && now - h->step_ms >= HELMET_LIGHT_STEP_MS; i++) {
         h->brightness = reactor_light_step(h->brightness, target);
         h->step_ms += HELMET_LIGHT_STEP_MS;
@@ -116,6 +121,14 @@ bool helmet_light_tick(helmet_light_t *h, uint32_t now, const helmet_light_visor
     h->tx.sequence++;
     lighting_encode(out, &h->tx, SUGARAT_LIGHTING_GROUP);
     return true;
+}
+
+void helmet_light_hold(helmet_light_t *h, int style, int glow)
+{
+    h->held = glow >= 0 && style >= 0 && style < LIGHTING_STYLE_COUNT;
+    if (!h->held) return;
+    h->hold_style = (lighting_style_t)style;
+    h->hold_glow = (uint8_t)(glow > UINT8_MAX ? UINT8_MAX : glow);
 }
 
 void helmet_light_search(helmet_light_t *h, uint8_t first, uint8_t last, uint8_t start)

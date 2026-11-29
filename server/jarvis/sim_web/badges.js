@@ -178,6 +178,15 @@ export function netImports(x, task, socks, hooks, side) {
     },
   };
   let saved = nvs.get();
+  // The badge's Lua script (jv_script_store_*), kept the same way, per node.
+  const scriptKey = `helmet-sim.script.${side}`;
+  const flash = {
+    get() { if (globalThis.__virtual) return null; try { return localStorage.getItem(scriptKey); } catch { return null; } },
+    set(v) {
+      if (globalThis.__virtual) return true;
+      try { if (v) localStorage.setItem(scriptKey, v); else localStorage.removeItem(scriptKey); return true; } catch { return false; }
+    },
+  };
   const str = (p) => cstr(x().memory, p);
   return {
     log: (p) => hooks.log?.(side, str(p)),
@@ -195,6 +204,16 @@ export function netImports(x, task, socks, hooks, side) {
     }),
     key_save: (p) => { saved = str(p); nvs.set(saved); return 1; },
     key_erase: () => { saved = null; nvs.set(null); },
+    script_len: () => { const c = flash.get(); return c ? enc.encode(c).length : -1; },
+    script_get: (buf, size) => {
+      const b = enc.encode(flash.get() ?? '');
+      if (!b.length || b.length >= size) return 0;
+      const v = new Uint8Array(x().memory.buffer, buf, b.length + 1);
+      v.set(b);
+      v[b.length] = 0;
+      return 1;
+    },
+    script_save: (p) => (flash.set(str(p)) ? 1 : 0),
     jarvis_port: () => (socks.offline ? 0 : hooks.port()),     // no Wi-Fi: discovery hears nothing
     net_up: () => (socks.offline ? 0 : 1),
     ws_open: (host, port, path) => socks.open(str(path)),

@@ -2,7 +2,8 @@
  * jv_port.h for the left badge in the web simulator: the page's clock, a sleep that returns to
  * the page (Asyncify) instead of blocking it, and the device key in place of NVS: the
  * simulator's own key from /api/sim-key (a device "web-sim" on the admin page, revocable there;
- * after a revoke it hands out a new one), or one this badge was given by pairing with a code.
+ * after a revoke it hands out a new one), or one this badge was given by pairing with a code;
+ * and the badge's Lua script (script.c) in the browser's storage, as it would be in its flash.
  * One thread, so no locking.
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -18,6 +19,9 @@ SIM_IMPORT(key_load) int js_key_load(char *buf, size_t size);   /* async: /api/s
 SIM_IMPORT(key_save) int js_key_save(const char *key);
 SIM_IMPORT(key_erase) void js_key_erase(void);
 SIM_IMPORT(net_up) int js_net_up(void);                          /* this node's Wi-Fi (faults panel) */
+SIM_IMPORT(script_len) int js_script_len(void);                  /* the kept Lua script's bytes, -1: none */
+SIM_IMPORT(script_get) int js_script_get(char *buf, size_t size);
+SIM_IMPORT(script_save) int js_script_save(const char *code);    /* "" removes it */
 
 uint32_t sim_jv_latest;       /* the latest time the firmware's code has read (see left_badge.c) */
 
@@ -47,3 +51,19 @@ bool jv_key_load(char *buf, size_t size) { return js_key_load(buf, size) != 0; }
 bool jv_key_save(const char *key) { return js_key_save(key) != 0; }
 void jv_key_erase(void) { js_key_erase(); }
 void *jv_alloc_big(size_t size) { return malloc(size); }
+void *jv_realloc_slow(void *p, size_t size) { if (!size) { free(p); return NULL; } return realloc(p, size); }
+
+bool jv_script_store_load(char **code)
+{
+    int n = js_script_len();
+    if (n <= 0) return false;
+    char *b = malloc((size_t)n + 1);
+    if (!b) return false;
+    if (!js_script_get(b, (size_t)n + 1)) {
+        free(b);
+        return false;
+    }
+    *code = b;
+    return true;
+}
+bool jv_script_store_save(const char *code) { return js_script_save(code ? code : "") != 0; }

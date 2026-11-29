@@ -9,7 +9,7 @@ from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
-from . import auth, pairing, sim
+from . import auth, pairing, scripts, sim
 from . import protocol as P
 from . import tools
 from .session import Session
@@ -80,6 +80,7 @@ def make_app(ctx):
     app.router.add_post("/api/pair", api_pair)
     app.router.add_post("/api/device", api_device)
     sim.setup(app, CTX)
+    scripts.setup(app, CTX)
     return app
 
 
@@ -210,13 +211,16 @@ async def ws_helmet(request):
     if not isinstance(hello, dict) or hello.get("type") != P.HELLO:
         await ws.close(message=b"expected hello")
         return ws
-    device = await auth.handshake(ws, hello, ctx["devices"])
-    if device is None:
+    shaken = await auth.handshake(ws, hello, ctx["devices"])
+    if shaken is None:
         log.warning("refused %s from %s", hello.get("node"), request.remote)
         return ws
+    device, cnonce, snonce = shaken
 
     sess = Session(ws, hello)
     sess.device = device
+    sess.nonces = (cnonce, snonce)
+    sess.script_hash = hello.get("script") if isinstance(hello.get("script"), str) else None   # None: no scripts
     sess.helmet = ctx["devices"].helmet_for(device)
     if device == auth.SHARED and isinstance(hello.get("helmet"), str) and HELMET_ID.match(hello["helmet"]):
         sess.helmet = hello["helmet"]          # clients on the shared key may name their helmet
@@ -233,6 +237,7 @@ async def ws_helmet(request):
     await sess.send(P.WELCOME, session=sess.id,
                     tools=[t["function"]["name"] for t in tools.schemas(Helmet(ctx, sess).caps)])
     prewarm(sess, ctx, delay=1.5)
+    await scripts.sync(sess, ctx)
     try:
         async for msg in ws:
             if msg.type == WSMsgType.BINARY:
@@ -259,6 +264,9 @@ async def ws_helmet(request):
 
 async def handle(sess, ctx, m):
     t = m.get("type")
+    if t in (P.SCRIPT_STATUS, P.SCRIPT_EVENT):
+        scripts.handle(sess, ctx, m)
+        return
     if t == P.ACK:
         sess.on_ack(m)
     elif t == P.STATE:

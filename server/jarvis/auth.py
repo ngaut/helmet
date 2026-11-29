@@ -114,8 +114,8 @@ class DeviceStore:
 
 
 async def handshake(ws, hello, store, timeout=10.0):
-    """Run the server side after `hello`. Returns the device id, or None after sending an error
-    and closing the socket."""
+    """Run the server side after `hello`. Returns (device id, cnonce, snonce), or None after sending
+    an error and closing the socket. The nonces name this connection (scripts are signed with them)."""
     from . import protocol as P
 
     async def refuse(message):
@@ -144,4 +144,12 @@ async def handshake(ws, hello, store, timeout=10.0):
     if not isinstance(mac, str) or not hmac.compare_digest(mac, client_mac(key, snonce, cnonce)):
         log.warning("bad key from device %s", device)
         return await refuse("bad key")
-    return device
+    return device, cnonce, snonce
+
+
+def script_sig(key, snonce, cnonce, name, code):
+    """A script for the badge (scripts.py, jv_client.c on_script): signed with the badge's key over
+    this connection's nonces and the code's SHA-256, so only this server can send it, only on this
+    connection (an old message cannot be replayed later)."""
+    h = hashlib.sha256(code.encode()).hexdigest()
+    return _mac(key, f"jarvis-script:{snonce}:{cnonce}:{name}:{h}")

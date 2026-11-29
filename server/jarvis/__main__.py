@@ -50,6 +50,9 @@ def main():
     log_dir = Path(cfg["server"]["log_dir"])
     if not log_dir.is_absolute():                       # relative to the repo, not the current directory
         cfg["server"]["log_dir"] = str(ROOT / log_dir)
+    sd = Path(cfg["server"]["scripts_dir"])
+    if not sd.is_absolute():
+        cfg["server"]["scripts_dir"] = str(ROOT / sd)
     dev = Path(cfg["server"]["devices_file"])
     if not dev.is_absolute():
         cfg["server"]["devices_file"] = str(ROOT / dev)

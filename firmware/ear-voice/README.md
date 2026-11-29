@@ -78,6 +78,22 @@ The Sugarat Reactor's side lighting (three styles of reactor art) runs on both e
   thinking or speaking, brings the face back at once.
 - When a reactor controller is on the same channel (see `../reactor`), this badge stops sending
   and follows the reactor, so its ignition and discharge cues show on both ears.
+- A Lua script (below) can hold the lighting with `light(style, glow)`: this badge then leads
+  with the script's style and glow instead of the visor's (both ears, the reactor's fades) until
+  `light(nil)`. A reactor controller still wins.
+
+## Lua scripts
+
+Jarvis can send this badge one Lua 5.4 script (`../../badge_scripts/`, `PROTOCOL.md` "Badge
+scripts"), signed with the badge's own key over the connection's nonces. The badge keeps it in
+`app_data_store/script.lua` (the 16 MB data partition; NVS when that is missing) and runs it at
+every start, so new face and lighting behaviour needs no reflashing. `main/script.c` connects it:
+phases, link, texts and the visor state go in as events; `face()` overrides the idle mood,
+`light()` the side lighting, `send()` goes to Jarvis as a `script_event`. The sandbox
+(`../common/badge_script`) has no files, network or keys, keeps the source-only loader, and
+limits memory (256 KB, in PSRAM) and VM instructions (200 000 per call); an error is reported to
+Jarvis and the badge carries on. A kept script that fails at start is removed. Lua and the sandbox add about 105 KB
+to the firmware; the main and Jarvis tasks have 16 KB stacks for it.
 
 ## On the Mac
 
@@ -100,6 +116,7 @@ The Sugarat Reactor's side lighting (three styles of reactor art) runs on both e
 | Visor commands, state and caps for Jarvis | `main/jarvis/jv_visor_link.c` |
 | ESP-NOW: visor receiver and side lighting | `main/visor.c` |
 | Screen: Wi-Fi setup, face, captions, hold-to-talk pad | `main/apps/ui_helloapp.c`, `main/apps/ui_face.c` |
+| Lua script: events in, face and lighting out, kept in flash | `main/script.c`, `../common/badge_script`, `../common/lua` |
 
 `jv_ws.c` and `jv_client.c` use only BSD sockets and cJSON, so the same code runs on a PC.
 `tests/host/build.sh` builds it with AddressSanitizer, and `../../tests/test_badge_client.py`

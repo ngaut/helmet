@@ -10,6 +10,7 @@ key locks the badge out until the wearer holds the link dot to pair again.
     python3 tests/test_sim_web.py          (needs: pip install playwright; Chrome)
 """
 import asyncio
+import hashlib
 import json
 import sys
 import tempfile
@@ -63,9 +64,13 @@ async def main():
     base = f"http://127.0.0.1:{FAKE}/v1"
     tmp = Path(tempfile.mkdtemp())
     ctx, jr, http = await jarvis({"server": {"device_key": "secret-k", "log_dir": str(tmp / "logs"),
-                                             "devices_file": str(tmp / "devices.json")},
+                                             "devices_file": str(tmp / "devices.json"),
+                                             "scripts_dir": str(tmp / "badge_scripts")},
                                   "llm": {"url": base}, "asr": {"backend": "mlx", "url": base},
                                   "tts": {"backend": "mlx", "url": base}})
+    demo = (ROOT / "badge_scripts/sim/left-badge.lua").read_text()      # the shipped demo script
+    (tmp / "badge_scripts/sim").mkdir(parents=True)
+    (tmp / "badge_scripts/sim/left-badge.lua").write_text(demo)
     url = f"http://127.0.0.1:{JV}/sim/"
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(executable_path=CHROME, args=[
@@ -118,6 +123,13 @@ async def main():
               "→ badge: visor_set" in logtext and "L ack " in logtext and "ok" in logtext.split("L ack ")[-1][:40],
               logtext[-600:])
         await page.screenshot(path=str(SHOTS / "1_typed.png"), full_page=True)
+        phases = [e["data"] for e in ctx.get("script_events", []) if e["name"] == "phase"][::-1]
+        kept = await page.evaluate("Object.keys(localStorage).filter(k => k.startsWith('helmet-sim.script.'))"
+                                   ".map(k => localStorage.getItem(k).length)")
+        check("the badge's Lua script (badge_scripts/sim/left-badge.lua) is pushed, signed, kept and run in the "
+              "browser: it reports the turn's phases",
+              sess.script_hash == hashlib.sha256(demo.encode()).hexdigest() and sess.script_error is None
+              and "thinking" in phases and phases[-1:] == ["idle"] and kept == [len(demo)], (sess.script_hash, phases, kept))
 
         # hold to talk on the badge itself (fake microphone: a tone), through the firmware's pad
         n_asr = len(fake["asr_calls"])

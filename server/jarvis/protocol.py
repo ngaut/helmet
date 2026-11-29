@@ -38,6 +38,12 @@ AUDIO_END = "audio_end"    # all audio for this turn has been sent
 AUDIO_FLUSH = "audio_flush"  # barge-in: drop audio that has not been played yet
 FACE = "face"              # {mood}
 METRICS = "metrics"        # per-stage latency of this turn (ms)
+SCRIPT = "script"          # {name, code, sig}  a Lua script for the badge (scripts.py); code "" removes it
+SCRIPT_MSG = "script_msg"  # {data}  for the running script's on("message")
+
+# helmet -> server, scripts
+SCRIPT_STATUS = "script_status"  # {name, ok, error?, hash}  answer to SCRIPT
+SCRIPT_EVENT = "script_event"    # {name, data}  the script's send(); name "script_error" = it failed
 ERROR = "error"            # {message}
 PAIRING = "pairing"        # {state: "waiting"}  the request is on the admin page
 PAIRED = "paired"          # {device, key}  approved; the badge stores both and reconnects with hello

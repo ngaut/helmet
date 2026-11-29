@@ -13,6 +13,8 @@
 
 #include "jv_port.h"
 #include "visor.h"
+#include "script.h"
+#include "cJSON.h"
 
 static const char *TAG = "voice";
 
@@ -29,8 +31,22 @@ static int16_t s_prev[2];
 
 static const char *MOODS[] = {"neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", "love"};
 
+/* An event for the script with string arguments (JSON-escaped by cJSON). */
+static void script_strings(const char *event, const char *a, const char *b)
+{
+    cJSON *arr = cJSON_CreateArray();
+    cJSON_AddItemToArray(arr, cJSON_CreateString(a));
+    if (b) cJSON_AddItemToArray(arr, cJSON_CreateString(b));
+    char *s = cJSON_PrintUnformatted(arr);
+    cJSON_Delete(arr);
+    if (s) script_event(event, s);
+    free(s);
+}
+
 static void on_link(jv_link_t link, const char *detail, void *user)
 {
+    static const char *const LINKS[] = {"finding", "pairing", "connecting", "online", "offline"};
+    script_strings("link", LINKS[link], detail);
     taskENTER_CRITICAL(&s_lock);
     s_snap.link = link;
     snprintf(s_snap.detail, sizeof s_snap.detail, "%s", detail);
@@ -55,6 +71,7 @@ static void on_phase(const char *phase, void *user)
     taskENTER_CRITICAL(&s_lock);
     s_snap.phase = p;
     taskEXIT_CRITICAL(&s_lock);
+    script_strings("phase", phase, NULL);
 }
 
 /* Jarvis's voice: limit peaks for this amplifier, soften hiss with a [1 2 1] low-pass, queue it. */
@@ -106,6 +123,7 @@ static bool on_face(const char *mood, void *user)
 
 static void on_text(const char *kind, const char *text, void *user)
 {
+    script_strings("text", kind, text);
     if (strcmp(kind, "transcript") == 0) {
         taskENTER_CRITICAL(&s_lock);
         snprintf(s_snap.heard, sizeof s_snap.heard, "%s", text);
@@ -148,18 +166,21 @@ esp_err_t voice_start(void)
         .preroll_ms = 300,
         .on_link = on_link, .on_phase = on_phase, .on_audio = on_audio, .on_flush = on_flush,
         .on_face = on_face, .on_text = on_text, .on_command = on_command,
+        .on_script = script_on_script, .on_script_msg = script_on_message,
     };
     s_client = jv_client_new(&cfg);
     if (!s_client) {
         return ESP_ERR_NO_MEM;
     }
+    script_init(s_client);
     esp_err_t verr = visor_start(s_client, BASE_CAPS);
     if (verr != ESP_OK) {
         ESP_LOGE(TAG, "visor: %s (Jarvis works without it)", esp_err_to_name(verr));
     }
     /* Internal-RAM stack: this task writes the device key to NVS (flash), which a PSRAM stack
-       must not do. About 4 KB is used at most (two 640-sample buffers, JSON, a frame). */
-    if (xTaskCreatePinnedToCore(network_task, "jarvis", 6144, NULL, 5, NULL, 1) != pdPASS) {
+       must not do. About 4 KB is used at most (two 640-sample buffers, JSON, a frame), plus a
+       script from Jarvis, which loads (parses and runs its top level) here: 16 KB. */
+    if (xTaskCreatePinnedToCore(network_task, "jarvis", 16384, NULL, 5, NULL, 1) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;

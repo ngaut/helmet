@@ -1,5 +1,6 @@
 /* See visor.h. SPDX-License-Identifier: Apache-2.0 */
 #include "visor.h"
+#include "script.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -85,6 +86,10 @@ static void radio_task(void *arg)
         /* Without a reactor this badge leads the side lighting from the visor state. */
         jv_visor_view_t v = jv_visor_link_view(&s_link);
         helmet_light_visor_t lv = {.online = v.online, .open = v.position == JV_SERVO_OPEN, .moving = v.moving};
+        script_visor(lv.online, lv.open, lv.moving);
+        int hs, hg;                                   /* a Lua script may hold the lighting (script.c) */
+        if (script_light(&hs, &hg)) helmet_light_hold(&s_light, hs, hg);
+        else helmet_light_hold(&s_light, -1, -1);
         uint8_t frame[LIGHTING_PACKET_BYTES];
         if (helmet_light_tick(&s_light, now, &lv, frame)) {
             (void)esp_now_send(BROADCAST, frame, sizeof frame);

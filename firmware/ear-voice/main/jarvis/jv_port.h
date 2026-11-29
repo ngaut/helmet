@@ -34,8 +34,16 @@ void jv_key_erase(void);
    than no Wi-Fi. */
 bool jv_net_up(void);
 
+/* The badge's script (Lua source, badge_script.h), kept across restarts. load: a heap copy in
+   *code (free it), false if there is none. save: "" removes it. */
+bool jv_script_store_load(char **code);
+bool jv_script_store_save(const char *code);
+
 /* Large buffers (PSRAM on the badge). */
 void *jv_alloc_big(size_t size);
+/* realloc for many small blocks that need not be fast (a script's Lua state): PSRAM on the badge.
+   size 0 frees. */
+void *jv_realloc_slow(void *p, size_t size);
 
 #ifdef __cplusplus
 }

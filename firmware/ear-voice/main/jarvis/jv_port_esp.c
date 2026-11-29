@@ -1,6 +1,7 @@
 /* jv_port.h on the badge: FreeRTOS, NVS, esp_random, PSRAM. SPDX-License-Identifier: Apache-2.0 */
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "esp_heap_caps.h"
@@ -15,6 +16,7 @@
 #include "sdgoods_nvs.h"
 
 #include "jv_port.h"
+#include "app_data_store.h"
 
 #define NS "jarvis"
 
@@ -72,6 +74,81 @@ bool jv_key_save(const char *key)
     return ok;
 }
 
+/* The script: a file in the app data partition when it is mounted (app_data_store), else NVS
+   (small scripts only: the NVS partition is 24 KB). */
+#define SCRIPT_NVS_MAX (8 * 1024)
+
+static bool script_path(char *out, size_t size)
+{
+    const char *dir = app_data_store_dir();
+    if (!dir || !dir[0]) return false;
+    snprintf(out, size, "%s/script.lua", dir);
+    return true;
+}
+
+bool jv_script_store_load(char **code)
+{
+    char path[160];
+    *code = NULL;
+    if (script_path(path, sizeof path)) {
+        FILE *f = fopen(path, "rb");
+        if (!f) return false;
+        fseek(f, 0, SEEK_END);
+        long n = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        char *b = (n > 0 && n <= 64 * 1024) ? malloc((size_t)n + 1) : NULL;
+        bool ok = b && fread(b, 1, (size_t)n, f) == (size_t)n;
+        fclose(f);
+        if (!ok) {
+            free(b);
+            return false;
+        }
+        b[n] = 0;
+        *code = b;
+        return true;
+    }
+    sdgoods_nvs_ensure();
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) return false;
+    size_t n = 0;
+    bool ok = nvs_get_str(h, "script", NULL, &n) == ESP_OK && n > 1;
+    if (ok) {
+        *code = malloc(n);
+        ok = *code && nvs_get_str(h, "script", *code, &n) == ESP_OK;
+        if (!ok) {
+            free(*code);
+            *code = NULL;
+        }
+    }
+    nvs_close(h);
+    return ok;
+}
+
+bool jv_script_store_save(const char *code)
+{
+    char path[160];
+    if (script_path(path, sizeof path)) {
+        if (!code || !*code) return remove(path) == 0 || true;
+        FILE *f = fopen(path, "wb");
+        if (!f) return false;
+        bool ok = fwrite(code, 1, strlen(code), f) == strlen(code);
+        return fclose(f) == 0 && ok;
+    }
+    sdgoods_nvs_ensure();
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return false;
+    bool ok;
+    if (!code || !*code) {
+        nvs_erase_key(h, "script");
+        ok = true;
+    } else {
+        ok = strlen(code) < SCRIPT_NVS_MAX && nvs_set_str(h, "script", code) == ESP_OK;
+    }
+    ok = nvs_commit(h) == ESP_OK && ok;
+    nvs_close(h);
+    return ok;
+}
+
 void jv_key_erase(void)
 {
     nvs_handle_t h;
@@ -86,4 +163,14 @@ void *jv_alloc_big(size_t size)
 {
     void *p = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     return p ? p : malloc(size);
+}
+
+void *jv_realloc_slow(void *p, size_t size)
+{
+    if (!size) {
+        free(p);
+        return NULL;
+    }
+    void *q = heap_caps_realloc(p, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return q ? q : (p ? NULL : malloc(size));      /* no PSRAM block: internal RAM for a new one */
 }

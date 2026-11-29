@@ -1,0 +1,51 @@
+# Badge scripts
+
+Lua scripts for the ear badges: new behaviour without flashing new firmware.
+
+```
+badge_scripts/<helmet>/<node>.lua      the script that badge runs
+badge_scripts/main/left-badge.lua      the wearer's left badge (none yet)
+badge_scripts/sim/left-badge.lua       the web simulator's left badge
+badge_scripts/examples/                scripts to copy (not sent anywhere)
+```
+
+The file is the truth. When a badge connects, its hello names the SHA-256 of the script it
+keeps; if that is not this file, Jarvis sends the file, signed with that badge's own key over
+this connection's nonces (so nobody else can send one, and an old one cannot be replayed). The
+badge keeps it in flash and runs it at once, and after every restart. No file means no script: a
+badge that keeps one is told to remove it.
+
+Change a script while Jarvis runs (local admin API):
+
+```
+curl -s localhost:8765/api/script -H 'content-type: application/json' \
+     -d '{"helmet": "main", "node": "left-badge", "code": "on(\"start\", function() face(\"happy\") end)"}'
+curl -s localhost:8765/api/script-msg -H 'content-type: application/json' \
+     -d '{"helmet": "main", "node": "left-badge", "data": {"hello": 1}}'      # to on("message")
+curl -s localhost:8765/api/scripts                                            # files, badges, events
+```
+
+`/api/script` saves the file and sends it to the badge now; `"code": ""` removes it.
+
+## The API
+
+The whole list is in `firmware/common/badge_script/include/badge_script.h`:
+
+| | |
+|---|---|
+| `print(...)`, `now()` | log; milliseconds since boot |
+| `after(ms, fn)`, `every(ms, fn)`, `cancel(id)` | timers (16; `every` at least 20 ms; a failing `every` stops) |
+| `on(event, fn)` | `start`, `phase` (listening / thinking / speaking / idle), `link`, `text` (transcript / reply), `message` (from Jarvis), `visor` ({online, open, moving}) |
+| `face(mood)` / `face(nil)` | hold a mood on the screen while Jarvis is idle / give it back |
+| `light(style, glow)` / `light(nil)` | hold the side lighting on both ears: `"core"`, `"ring"`, `"arcs"`, glow 0..255 / give it back to the visor |
+| `send(name, data)` | a `script_event` to Jarvis (shows in its log and `/api/scripts`) |
+
+Plus `string`, `table`, `math`, `utf8`, `coroutine` and the safe base functions. No `io`, `os`,
+`require`, `load` or `debug`: a script cannot touch files, the network, keys or audio.
+
+Limits on the badge: 32 KB of source, 256 KB of memory, 200 000 VM instructions per call (a few
+ms), errors reported to Jarvis as `script_error` and the badge carries on.
+
+Which badges run scripts: the left badge (ear-voice firmware) and the web simulator's left badge.
+The right badge (ear-motion) does not yet; it follows the left badge's side lighting, so `light()`
+shows on both ears.

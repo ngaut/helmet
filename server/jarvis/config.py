@@ -11,6 +11,7 @@ DEFAULTS = {
         "device_key": "change-me",  # the shared key (simulator, mainboard); badges get their own
         "devices_file": "devices.json",   # paired badges and their keys (private; relative to the repo)
         "log_dir": "logs",
+        "scripts_dir": "badge_scripts",   # Lua for the badges: <dir>/<helmet>/<node>.lua (scripts.py; relative to the repo)
         "admin_from_lan": False,    # admin page / API: localhost only by default
     },
     "llm": {

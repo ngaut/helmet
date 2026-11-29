@@ -43,6 +43,7 @@
 
 #include "helmet_light_draw.h"
 #include "ui_face.h"
+#include "script.h"
 #include "visor.h"
 #include "voice.h"
 
@@ -280,7 +281,8 @@ static void show_state(const voice_snapshot_t *v)
     } else if (v->phase == VOICE_THINKING) {
         mood = FACE_THINKING;
     } else {
-        mood = s_held;
+        char sm[16];
+        mood = script_face(sm) ? mood_named(sm) : s_held;     /* a script's face, else Jarvis's */
     }
     ui_face_set_mood(mood);
     ui_face_speak(v->phase == VOICE_SPEAKING ? v->speaker_level / 100.0f : 0.0f);
@@ -288,6 +290,13 @@ static void show_state(const voice_snapshot_t *v)
     /* The side lighting while the visor is closed; the face whenever Jarvis is busy. */
     lighting_style_t style;
     uint8_t glow = visor_light(&style);
+    int ss, sg;
+    /* A script's side lighting: through the leader (visor.c, both ears, the reactor's fades) when
+       the visor link runs; drawn here directly when it does not. */
+    if (!visor_active() && script_light(&ss, &sg)) {
+        style = (lighting_style_t)ss;
+        glow = (uint8_t)sg;
+    }
     bool busy = s_pressed || v->phase != VOICE_IDLE || v->link == JV_PAIRING;
     helmet_light_draw(style, glow, glow > 0 && !busy);
     if (v->link == JV_ONLINE && (int)v->phase != s_last_phase) {
@@ -334,6 +343,7 @@ void ui_helloapp_poll(void)
         return;
     }
     s_next_frame_us = now + FRAME_US;
+    script_tick();                                    /* the script's events and timers, then draw */
     voice_snapshot_t v;
     voice_snapshot(&v);
     show_state(&v);

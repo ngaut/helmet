@@ -60,6 +60,15 @@ pairs once (approve the six-digit code shown on the badge on the admin page) and
 protocol in `protocol/PROTOCOL.md`: hold the screen to talk. Details: `firmware/ear-voice/README.md`.
 `python tests/test_badge_client.py` runs the badge's C client against this server.
 
+### Lua scripts on the badge (no reflashing)
+
+The badge runs one sandboxed Lua 5.4 script that can hold the face and the side lighting (both
+ears), react to Jarvis's phases, the visor and the replies, run timers and talk to Jarvis. Put it
+in `badge_scripts/<helmet>/<node>.lua` (e.g. `badge_scripts/main/left-badge.lua`): Jarvis sends it,
+signed with the badge's key, when the badge connects, and `POST /api/script` changes it live. The
+badge keeps it across restarts. API, limits and examples: `badge_scripts/README.md`; the web
+simulator's left badge runs `badge_scripts/sim/left-badge.lua` (the arcs breathe while Jarvis thinks).
+
 ## The helmet without the reactor controller
 
 The two ear badges are enough. The left badge also drives the visor: it talks to the visor's
@@ -194,6 +203,9 @@ button pairs with it directly. Build, host test and flashing: `firmware/ear-moti
   (`server/jarvis/auth.py`, `protocol/PROTOCOL.md`). A device on the LAN that answers the badge's
   discovery broadcast gets no key and no audio; the badge tries every answer until one proves the
   key. A badge never pairs again by itself; holding its link dot for 3 s does.
+- Badge scripts (`badge_scripts/`) are signed per connection (only the Jarvis that proved the key,
+  no replay), are Lua source only (no bytecode), and run sandboxed: no files, network, keys or
+  audio, with memory and instruction limits.
 - Not covered yet: the connection is not encrypted (audio and text after the handshake can be read
   by a device that intercepts LAN traffic); the first pairing trusts the first Jarvis that answers;
   the badge keeps its key in NVS without flash encryption.
@@ -254,9 +266,11 @@ extension/       Helmet Motion browser extension (motion games)
 firmware/        ear-motion: right-ear badge head tracker (BLE motion service) + side lighting
                  ear-voice: left-ear badge, Jarvis's face, microphone and speaker (Wi-Fi), drives the visor
                  common/helmet_light: the reactor side lighting shared by both badges
+                 common/badge_script, common/lua: the badge's Lua sandbox (Lua 5.4.7)
                  common/turret_ctl: the crown turret's motion controller (the turret node: firmware/turret/core)
                  reactor: optional reactor controller patch (follow the badges' channel)
                  visor-receiver: rebuild the visor's ESP32-C3 with the left badge's MAC
+badge_scripts/   Lua scripts the badges run (<helmet>/<node>.lua), pushed by Jarvis
 server/jarvis/   gateway (WebSocket + admin page), turn pipeline, tools, backends (ASR / LLM / TTS), self-check
 sim/             helmet simulator (helmet_sim.py), film studio, web simulator sources (sim/web)
 server/jarvis/sim_web/  the web simulator page and its WebAssembly modules

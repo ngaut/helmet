@@ -2,7 +2,8 @@
  * The badge's Jarvis client on a PC, for tests: the real jv_client / jv_ws code, a fake
  * microphone (silence, or a WAV while "the finger is down") and a fake speaker that counts samples.
  * Prints one event per line on stdout: LINK <state> <detail> / PHASE <p> / AUDIO <samples> /
- * FACE <mood> / TEXT <kind> <text> / HEARD <samples sent> / RECEIVER <open|close>.
+ * FACE <mood> / TEXT <kind> <text> / HEARD <samples sent> / RECEIVER <open|close> /
+ * SCRIPT_FACE <mood|-> / SCRIPT_LIGHT <style glow|-> (what the badge's Lua script holds, script.c).
  * JV_FAKE_VISOR (see fake_receiver.c) adds the visor receiver behind the real jv_visor_link.
  *   badge_sim <discovery addr> <discovery port> <wav or -> <seconds to run>
  * SPDX-License-Identifier: Apache-2.0
@@ -17,6 +18,7 @@
 #include "jv_client.h"
 #include "jv_port.h"
 #include "jv_visor_link.h"
+#include "script.h"
 
 static jv_client_t *client;
 static volatile int online, talk_done;
@@ -38,7 +40,14 @@ static void on_link(jv_link_t l, const char *d, void *u)
         online = 1;
     }
 }
-static void on_phase(const char *p, void *u) { printf("PHASE %s\n", p); fflush(stdout); }
+static void on_phase(const char *p, void *u)
+{
+    printf("PHASE %s\n", p);
+    fflush(stdout);
+    char a[64];
+    snprintf(a, sizeof a, "[\"%s\"]", p);
+    script_event("phase", a);
+}
 static void on_audio(const int16_t *pcm, size_t n, void *u) { audio_samples += (long)n; }
 static void on_flush(void *u) { printf("FLUSH\n"); fflush(stdout); }
 static bool on_face(const char *mood, void *u)
@@ -68,6 +77,27 @@ static void send_packet(const jv_servo_msg_t *m, void *u)
     if (fake_receiver_handle(bytes, sizeof bytes, reply)) {
         jv_visor_link_packet(&visor, reply, sizeof reply, jv_now_ms());
     }
+}
+
+/* The screen's task: runs the script and prints what it holds when that changes. */
+static void *screen(void *arg)
+{
+    char last_face[20] = "-", last_light[32] = "-";
+    for (;;) {
+        script_tick();
+        char f[16], face[20], light[32];
+        int st, gl;
+        snprintf(face, sizeof face, "%s", script_face(f) ? f : "-");
+        if (script_light(&st, &gl)) snprintf(light, sizeof light, "%d %d", st, gl);
+        else snprintf(light, sizeof light, "-");
+        if (strcmp(face, last_face)) printf("SCRIPT_FACE %s\n", face);
+        if (strcmp(light, last_light)) printf("SCRIPT_LIGHT %s\n", light);
+        fflush(stdout);
+        snprintf(last_face, sizeof last_face, "%s", face);
+        snprintf(last_light, sizeof last_light, "%s", light);
+        usleep(20000);
+    }
+    return NULL;
 }
 
 static void *radio(void *arg)
@@ -126,11 +156,14 @@ int main(int argc, char **argv)
         .discovery_addr = argv[1], .discovery_port = (uint16_t)atoi(argv[2]), .preroll_ms = 300,
         .on_link = on_link, .on_phase = on_phase, .on_audio = on_audio, .on_flush = on_flush,
         .on_face = on_face, .on_text = on_text, .on_command = on_command,
+        .on_script = script_on_script, .on_script_msg = script_on_message,
     };
     client = jv_client_new(&cfg);
+    script_init(client);
     jv_client_state(client, "battery", "64");
     pthread_t t;
     pthread_create(&t, NULL, mic, NULL);
+    pthread_create(&t, NULL, screen, NULL);
     fake_receiver_init();
     if (fake_receiver_present()) {
         jv_visor_link_init(&visor, client, "\"face\",\"battery\"", jv_random());

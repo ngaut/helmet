@@ -51,6 +51,8 @@ WebSocket: `ws://<Mac address>:8765/helmet`. Defined in `server/jarvis/protocol.
      The badge then waits a minute before connecting again, so two devices claiming one node do
      not take turns kicking each other out.
    - An old `hello` carrying `key` is refused.
+   - A badge that runs Lua scripts adds `"script": "<sha256 hex of the script it keeps, or \"\">"`
+     (see Badge scripts). Without the field Jarvis sends it no scripts.
 2. The server proves it knows the key: `challenge {snonce, proof}` with a fresh `snonce` (32 hex) and
    `proof = HMAC-SHA256(key, "jarvis-server:" + cnonce + ":" + snonce)` as lowercase hex. An unknown
    device gets `error {message: "unknown device"}` instead. The client checks `proof` (constant
@@ -117,6 +119,27 @@ The server sends `cmd`; the helmet executes it and answers `ack`. With no ack wi
   command waits. The helmet reports `state {"turret": {"yaw", "pitch", "moving", "mode", "laser": false}}`
   (`mode`: idle, moving, tracking, target lost); a turret that breaks away (magnetic mount) drops
   the `turret` and `camera` caps and fails the command in flight.
+
+## Badge scripts
+
+A badge that names `script` in its hello runs one Lua script (sandboxed Lua 5.4; the API is in
+`firmware/common/badge_script/include/badge_script.h`, the files in `badge_scripts/`). Jarvis
+sends it after `welcome` when the hello's hash is not the hash of its file for that badge, and
+again whenever the file changes through `POST /api/script`:
+
+```json
+{"v":1,"type":"script","name":"left-badge","code":"on('start', function() face('happy') end)","sig":"<64 hex>"}
+```
+
+- `sig = HMAC-SHA256(key, "jarvis-script:" + snonce + ":" + cnonce + ":" + name + ":" + sha256hex(code))`,
+  with this connection's handshake nonces: only the server that proved the key can send a
+  script, and a captured one does not verify on a later connection. `name` is 1-31 characters.
+- `code` is Lua source (never bytecode), at most 32 KB; `""` removes the script.
+- The badge answers `script_status {name, ok, error?, hash}`. `hash` is what it runs and keeps
+  now (unchanged after a refusal). It keeps the script across restarts and runs it at once.
+- `script_msg {data}` (Jarvis → badge): any JSON value for the script's `on("message")`.
+- `script_event {name, data}` (badge → Jarvis): the script's `send(name, data)` (at most 4 KB of
+  JSON). `name` `script_error` carries a run-time error as text; the badge carries on.
 
 ## Helmet camera
 

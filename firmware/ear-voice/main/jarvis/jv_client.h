@@ -42,6 +42,12 @@ typedef struct {
        later with jv_client_ack(tag, ...), from any thread. false = "not available on this badge".
        tag is unique per command; an answer arriving after the connection changed is dropped. */
     bool (*on_command)(uint32_t tag, const char *name, const char *args_json, void *user);
+    /* A new script from Jarvis, its signature already checked (made with this badge's key for this
+       connection, so nobody else can send one and an old one cannot be replayed). code "" = remove
+       the script. Return NULL when it runs (and is kept), else the error; the client tells Jarvis.
+       Then set the new hash with jv_client_script_hash(). */
+    const char *(*on_script)(const char *name, const char *code, void *user);
+    void (*on_script_msg)(const char *data_json, void *user);        /* script_msg: data for the script */
     void *user;
 } jv_config_t;
 
@@ -78,6 +84,14 @@ void jv_client_ack(jv_client_t *c, uint32_t tag, bool ok, const char *result_jso
 void jv_client_text(jv_client_t *c, const char *text);
 
 void jv_client_forget(jv_client_t *c);
+
+/* SHA-256 (hex) of the script this badge runs, "" for none: sent in hello so Jarvis knows whether
+   to send its own. Any thread. */
+void jv_client_script_hash(jv_client_t *c, const char *hex);
+
+/* A script_event for Jarvis (name, data as JSON), sent from the network task when online; up to 8
+   wait, more are dropped. Any thread. */
+void jv_client_event(jv_client_t *c, const char *name, const char *data_json);
 
 bool jv_client_online(jv_client_t *c);
 

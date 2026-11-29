@@ -61,6 +61,10 @@ typedef struct {
     uint32_t level_since;
     uint16_t level_ms;
     lighting_style_t style;
+    /* held by a script (helmet_light_hold) */
+    bool held;
+    lighting_style_t hold_style;
+    uint8_t hold_glow;
 } helmet_light_t;
 
 /* can_lead: this badge may send frames (the left badge). self: its own MAC (its frames are
@@ -76,6 +80,11 @@ void helmet_light_frame(helmet_light_t *h, const uint8_t src[LIGHTING_MAC_BYTES]
    true and fills `out` when a frame should be broadcast now. */
 bool helmet_light_tick(helmet_light_t *h, uint32_t now, const helmet_light_visor_t *visor,
                        uint8_t out[LIGHTING_PACKET_BYTES]);
+
+/* A script's side lighting (ear-voice script.c): while this badge leads, send `style` glowing at
+   `glow` (0..255, with the reactor's brightness steps) instead of following the visor; glow < 0
+   gives the lighting back to the visor. A reactor controller, when one is heard, still wins. */
+void helmet_light_hold(helmet_light_t *h, int style, int glow);
 
 /* Channel search for a badge without its own Wi-Fi channel: channels first..last. */
 void helmet_light_search(helmet_light_t *h, uint8_t first, uint8_t last, uint8_t start);

@@ -119,6 +119,24 @@ int main(void)
     CHECK(sent > 0 && helmet_light_glow(&l, now) == 255, "left leads again (%d frames)", sent);
     CHECK(helmet_light_glow(&r, now) == 255 && helmet_light_style(&r) == LIGHTING_RING, "right follows the left again");
 
+    printf("a script holds the lighting: both ears show its style and glow, then the visor's again\n");
+    helmet_light_visor_t opened = {.online = true, .open = true};
+    helmet_light_hold(&l, LIGHTING_ARCS, 128);
+    sent = run(&l, &r, &side, &now, 600, &opened, NULL);
+    CHECK(helmet_light_style(&l) == LIGHTING_ARCS && helmet_light_style(&r) == LIGHTING_ARCS
+          && helmet_light_glow(&l, now) == 128 && helmet_light_glow(&r, now) == 128,
+          "held arcs at 128 with the visor open: left %d/%u, right %d/%u (%d frames)", helmet_light_style(&l),
+          helmet_light_glow(&l, now), helmet_light_style(&r), helmet_light_glow(&r, now), sent);
+    helmet_light_hold(&l, LIGHTING_ARCS, 0);
+    run(&l, &r, &side, &now, 120, &opened, NULL);
+    uint8_t mid_hold = helmet_light_glow(&r, now);
+    run(&l, &r, &side, &now, 500, &opened, NULL);
+    CHECK(mid_hold > 0 && mid_hold < 128 && helmet_light_glow(&r, now) == 0,
+          "a held change fades with the reactor's steps (%u after 120 ms), not a jump", mid_hold);
+    helmet_light_hold(&l, -1, -1);
+    run(&l, &r, &side, &now, 1000, &closed, NULL);
+    CHECK(helmet_light_style(&r) == LIGHTING_RING && helmet_light_glow(&r, now) == 255, "released: the visor's lighting again");
+
     printf("the right badge searches channels until it hears a sender\n");
     helmet_light_t s;
     helmet_light_init(&s, false, RIGHT, 1, now);

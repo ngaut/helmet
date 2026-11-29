@@ -12,7 +12,9 @@
  *     (sim_receiver.c) over a simulated ESP-NOW channel, ack visor_set and report the "visor" cap
  *     and state through the client, exactly as on the badge (this file plays visor.c's radio);
  *   - the side lighting leader (helmet_light.c), whose frames the page carries to the right badge;
- *   - the visor status broadcast (jv_visor_status.c), which the page carries to the turret.
+ *   - the visor status broadcast (jv_visor_status.c), which the page carries to the turret;
+ *   - the badge's Lua script (script.c, badge_script.c, Lua 5.4 built with wasm exception
+ *     handling for its error unwinding), pushed and signed by Jarvis like on the badge.
  * The page plays the codec (sugarat_audio: microphone in, speaker out) and the radio.
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -25,6 +27,7 @@
 #include "jv_visor_link.h"
 #include "lvgl.h"
 #include "sim_port.h"
+#include "script.h"
 #include "sim_receiver.h"
 #include "ui_helloapp.h"
 #include "freertos/task.h"
@@ -167,6 +170,10 @@ static void radio_tick(uint32_t now)
     if (jv_visor_link_status(&link, now, status) && !lost()) js_status_tx(status, sizeof status, CHANNEL);
     jv_visor_view_t v = jv_visor_link_view(&link);
     helmet_light_visor_t lv = {.online = v.online, .open = v.position == JV_SERVO_OPEN, .moving = v.moving};
+    script_visor(lv.online, lv.open, lv.moving);
+    int hs, hg;                   /* a Lua script may hold the lighting (script.c) */
+    if (script_light(&hs, &hg)) helmet_light_hold(&light, hs, hg);
+    else helmet_light_hold(&light, -1, -1);
     uint8_t frame[LIGHTING_PACKET_BYTES];
     if (helmet_light_tick(&light, now, &lv, frame)) js_light_tx(frame, sizeof frame, CHANNEL);
 }

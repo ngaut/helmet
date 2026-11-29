@@ -45,6 +45,10 @@ class Session:
         self._send_lock = asyncio.Lock()
         self._play_until = 0.0
         self.connected_at = time.time()
+        self.device = None
+        self.nonces = ("", "")      # (cnonce, snonce) of this connection's handshake: scripts are signed over them
+        self.script_hash = None     # SHA-256 of the badge's Lua script, "" none, None: it runs no scripts (scripts.py)
+        self.script_error = None
 
     @property
     def history_key(self):
@@ -129,4 +133,4 @@ class Session:
     def summary(self):
         return {"id": self.id, "node": self.node, "helmet": self.helmet, "fw": self.fw, "caps": sorted(self.caps),
                 "state": self.state, "phase": self.phase, "history": len(self.history),
-                "connected": int(time.time() - self.connected_at)}
+                "connected": int(time.time() - self.connected_at), "script": self.script_hash, "script_error": self.script_error}
