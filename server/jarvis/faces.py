@@ -158,7 +158,7 @@ one frame of the face into a 240 x 240 frame buffer (it shows the frame itself a
   s.phase   "idle", "listening" (the wearer talks), "thinking" or "speaking" (Jarvis talks)
   s.level   how loud Jarvis's voice is now, 0..100 (0 unless speaking): move a mouth or a part with it
   s.t       milliseconds (a clock for animation); dt: milliseconds since the last frame
-Drawing (x, y from 0 to 239; colours as 0xrrggbb, "#rrggbb" or names: white, red, green, blue,
+Drawing (x, y from 0 to 239, whole numbers only; colours as 0xrrggbb, "#rrggbb" or names: white, red, green, blue,
 yellow, orange, cyan, magenta, purple, pink, gray, black):
   gfx.clear(color)
   gfx.rect(x, y, w, h, color)                  filled; the main tool (no lines, circles or polygons:
@@ -187,7 +187,11 @@ Requirements:
 - Fast: each draw must stay under 15000 Lua steps: at most about 250 gfx calls, no per-pixel
   loops over the screen, precompute tables outside draw. Draw the whole frame each time (start
   with gfx.clear) unless you keep track of what changed.
-- Under 150 lines. Integer coordinates (math.floor, //).
+- Under 150 lines.
+- Every x, y, w and h passed to gfx.rect, gfx.text and gfx.pixels must be a whole number: a
+  fraction is an error ("number has no integer representation"). Anything computed with /,
+  math.sin, s.level * 0.3, dt and the like is a fraction: wrap it in math.floor(...) before
+  drawing, or use // with whole numbers.
 
 Example, "simple soft cyan eyes":
 ```lua
