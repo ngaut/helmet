@@ -8,6 +8,7 @@ shows it while Jarvis listens, thinks and speaks too (gfx.face, on("mood"), voic
 The badge_face_style tool: make (write a style and use it), use (a kept one, or "normal"),
 list, remove. The current choice is face_styles/current.txt, so it stays after a restart."""
 import asyncio
+import json
 import logging
 import re
 import time
@@ -37,6 +38,35 @@ def slug(name):
 def names(ctx):
     d = _dir(ctx)
     return sorted(p.stem for p in d.glob("*.lua") if NAME.match(p.stem)) if d.is_dir() else []
+
+
+def _titles(ctx):
+    try:
+        t = json.loads((_dir(ctx) / "titles.json").read_text(encoding="utf-8"))
+        return t if isinstance(t, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def title(ctx, n):
+    """A style's name as the wearer said it ("TiDB Hex"); its file is the slug (tidb_hex)."""
+    return str(_titles(ctx).get(n) or n)
+
+
+def _set_title(ctx, n, name):
+    t = _titles(ctx)
+    clean = " ".join(str(name or "").split())[:40]
+    if clean and slug(clean) == n:
+        t[n] = clean
+    elif name is None:
+        t.pop(n, None)
+    _dir(ctx).mkdir(parents=True, exist_ok=True)
+    (_dir(ctx) / "titles.json").write_text(json.dumps(t, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+
+def titles(ctx):
+    """The kept styles' names, as the wearer said them."""
+    return [title(ctx, n) for n in names(ctx)]
 
 
 def current(ctx):
@@ -209,30 +239,36 @@ async def make(hv, name, description):
     t0 = time.monotonic()
     err = None
     for attempt in range(GEN_TRIES):
+        stats, t1 = {}, time.monotonic()
         try:
-            text, _ = await ctx["llm"].stream(messages, None, lambda s: None, overrides={"temperature": 0.3})
+            text, _ = await ctx["llm"].stream(messages, None, lambda s: None, stats=stats,
+                                              overrides={"temperature": 0.3})
         except Exception as e:                                        # noqa: BLE001
             return {"ok": False, "error": f"could not write it: {e}"}
+        llm_s = time.monotonic() - t1
         src = scripts._code_of(text)
         err = (scripts.check(src) if src else "the answer had no library in it") or (
             None if "draw" in src and "return" in src else "it must return a table with draw(s, dt)")
         if not err:
             _dir(ctx).mkdir(parents=True, exist_ok=True)
             path.write_text(src, encoding="utf-8")
+            if old is None or name:
+                _set_title(ctx, n, name)
             _set_current(ctx, n)
             err = await apply(hv)
         log.info("face style %s, attempt %d for %r: %s", n, attempt + 1, str(description)[:80], err or "running")
         scripts._events(ctx).appendleft({"name": "face_style", "data": {"name": n, "attempt": attempt + 1,
                                          "error": err}, "t": time.strftime("%H:%M:%S")})
         if not err:
-            return {"ok": True, "done": f"the badge's face is now the style '{n}'"
-                    + (f" ({_what(src)})" if _what(src) else ""), "name": n,
-                    "kept": names(ctx), "seconds": round(time.monotonic() - t0, 1)}
+            return {"ok": True, "done": f"the badge's face is now the style '{title(ctx, n)}'"
+                    + (f" ({_what(src)})" if _what(src) else ""), "name": title(ctx, n),
+                    "kept": titles(ctx), "seconds": round(time.monotonic() - t0, 1)}
         messages += [{"role": "assistant", "content": text},
                      {"role": "user", "content": f"The badge could not run it: {err}\n"
                                                  "Fix it and answer with the whole library again."}]
     if old is None:                                   # nothing worked: as before
         path.unlink(missing_ok=True)
+        _set_title(ctx, n, None)
     else:
         path.write_bytes(old)
     _set_current(ctx, before)
@@ -248,15 +284,15 @@ async def use(hv, name):
         err = await apply(hv)
         return {"ok": not err, "done": "the badge shows its built-in face"} if not err else {"ok": False, "error": err}
     if n not in names(ctx):
-        return {"ok": False, "error": f"no style named {n}", "kept": names(ctx)}
+        return {"ok": False, "error": f"no style named {name}", "kept": titles(ctx)}
     before = current(ctx)
     _set_current(ctx, n)
     err = await apply(hv)
     if err:
         _set_current(ctx, before)
         await apply(hv)
-        return {"ok": False, "error": f"the style {n} did not run: {err}"}
-    return {"ok": True, "done": f"the badge's face is now the style '{n}'"}
+        return {"ok": False, "error": f"the style {title(ctx, n)} did not run: {err}"}
+    return {"ok": True, "done": f"the badge's face is now the style '{title(ctx, n)}'"}
 
 
 def listing(ctx):
@@ -267,21 +303,23 @@ def listing(ctx):
             what = _what((d / f"{n}.lua").read_text(encoding="utf-8"))
         except OSError:
             what = ""
-        out.append({"name": n, "what": what})
-    return {"ok": True, "styles": out, "in_use": current(ctx) or "normal"}
+        out.append({"name": title(ctx, n), "what": what})
+    return {"ok": True, "styles": out, "in_use": title(ctx, current(ctx)) if current(ctx) else "normal"}
 
 
 async def remove(hv, name):
     ctx = hv.ctx
     n = slug(name)
     if n not in names(ctx):
-        return {"ok": False, "error": f"no style named {n}", "kept": names(ctx)}
+        return {"ok": False, "error": f"no style named {name}", "kept": titles(ctx)}
     was = current(ctx) == n
+    shown = title(ctx, n)
     (_dir(ctx) / f"{n}.lua").unlink()
+    _set_title(ctx, n, None)
     if was:
         _set_current(ctx, None)
         await apply(hv)
-    return {"ok": True, "done": f"removed the style {n}" + (" (the built-in face is back)" if was else "")}
+    return {"ok": True, "done": f"removed the style {shown}" + (" (the built-in face is back)" if was else "")}
 
 
 async def tool(hv, args):

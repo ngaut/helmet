@@ -36,8 +36,9 @@ SPECS = {
                        "remove: delete one.",
         "parameters": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["make", "use", "list", "remove"]},
-            "name": {"type": "string", "description": "a short English name for the style, a-z (e.g. matrix, "
-                                                      "tidb_hex); use: a kept name, or normal"},
+            "name": {"type": "string", "description": "a short name for the style as the wearer would say it, "
+                                                      "with names spelt their way (e.g. Matrix, TiDB Hex); use: a "
+                                                      "kept name, or normal"},
             "request": {"type": "string", "description": "make: the look the wearer wants, with every detail "
                                                          "they gave (colours, motifs, feel)"}},
             "required": ["action"]},
