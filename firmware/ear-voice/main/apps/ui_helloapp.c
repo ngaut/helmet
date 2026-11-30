@@ -50,20 +50,20 @@
 #include "voice.h"
 
 LV_FONT_DECLARE(si_yuan_black_icon_16);
-LV_FONT_DECLARE(sugarat_wifi_font_16);
+LV_FONT_DECLARE(badge_zh16);
 
 /* The 16 px font for text that may be Chinese: the platform's UI font (ASCII and ~180 characters)
-   with the Wi-Fi setup font's 1052 common Chinese characters behind it (an LVGL fallback). The
-   fonts are const, so these are copies with the chain set. server/jarvis/data/badge_builtin16.txt
-   lists what they draw. */
-static lv_font_t s_zh16, s_wifi16;
+   with the badge's Chinese font behind it (an LVGL fallback: main/fonts/badge_zh16.c, the 3500
+   common characters and more, tools/gen_zh16.py). The fonts are const, so these are copies with
+   the chain set. server/jarvis/data/badge_builtin16.txt lists what they draw. */
+static lv_font_t s_zh16, s_more16;
 static const lv_font_t *zh16(void)
 {
     if (!s_zh16.get_glyph_dsc) {
-        s_wifi16 = sugarat_wifi_font_16;
-        s_wifi16.fallback = NULL;
+        s_more16 = badge_zh16;
+        s_more16.fallback = NULL;
         s_zh16 = si_yuan_black_icon_16;
-        s_zh16.fallback = &s_wifi16;
+        s_zh16.fallback = &s_more16;
     }
     return &s_zh16;
 }
@@ -77,7 +77,7 @@ static lv_font_t s_t16, s_tw16, s_t32;
 
 static void text_fonts(void)
 {
-    const lv_font_t *src[3] = {&si_yuan_black_icon_16, &sugarat_wifi_font_16, &lv_font_montserrat_32};
+    const lv_font_t *src[3] = {&si_yuan_black_icon_16, &badge_zh16, &lv_font_montserrat_32};
     lv_font_t *dst[3] = {&s_t16, &s_tw16, &s_t32};
     for (int i = 0; i < 3; i++) {
         s_tdsc[i] = *(const lv_font_fmt_txt_dsc_t *)src[i]->dsc;

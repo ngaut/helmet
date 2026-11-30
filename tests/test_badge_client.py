@@ -444,7 +444,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         out["note"] = live_status(Helmet(ctx, sess), sess.caps)
         out["events"] = {e["name"]: e["data"] for e in list(ctx["script_events"])[:30][::-1]}
         hv = Helmet(ctx, sess)
-        out["zh"] = await execute(hv, "badge_show", json.dumps({"kind": "card", "title": "泡茶"}))
+        out["zh"] = await execute(hv, "badge_show", json.dumps({"kind": "card", "title": "饕餮"}, ensure_ascii=False))
         out["zh_ok"] = await execute(hv, "badge_show", json.dumps({"kind": "card", "title": "专注时间到了", "text": "OK"}))
         out["bad"] = await execute(hv, "badge_show", json.dumps({"kind": "countdown"}))
         async with http.post(f"http://127.0.0.1:{JV}/api/script-msg",
@@ -484,13 +484,17 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     def font_cps(p):
         return {int(x, 16) for x in _re.findall(r"/\* U\+([0-9A-F]{4,5}) ", (ROOT / p).read_text())}
     have = font_cps("firmware/ear-voice/components/sdgoods_board/fonts/si_yuan_black_icon_16.c") | \
-        font_cps("firmware/ear-voice/components/sugarat_wifi_ui/sugarat_wifi_font_16.c")
-    check("the list of characters the badge draws matches its fonts (platform + Wi-Fi font, 1074)",
-          {ord(c) for c in js.BADGE_ZH} == {c for c in have if c > 0x7e} and len(js.BADGE_ZH) == 1074, len(js.BADGE_ZH))
-    check("badge_show takes common Chinese and refuses what the badge cannot draw (泡茶), and a countdown "
+        font_cps("firmware/ear-voice/main/fonts/badge_zh16.c")
+    common = "".join(l.strip() for l in (ROOT / "firmware/ear-voice/tools/zh_common_3500.txt").read_text().splitlines()
+                     if not l.startswith("#"))
+    check("the list of characters the badge draws matches its fonts (platform + the badge's Chinese font): "
+          "all 3500 common characters (General Standard Chinese Characters, level 1), and more",
+          {ord(c) for c in js.BADGE_ZH} == {c for c in have if c > 0x7e} and len(common) == 3500
+          and set(common) <= js.BADGE_ZH and len(js.BADGE_ZH) == 3548, len(js.BADGE_ZH))
+    check("badge_show takes common Chinese and refuses what the badge cannot draw (饕餮), and a countdown "
           "without seconds",
           hr.get("zh_ok", {}).get("ok") and not hr.get("zh", {}).get("ok")
-          and "cannot draw 泡茶" in hr.get("zh", {}).get("error", "")
+          and "cannot draw 餮饕" in hr.get("zh", {}).get("error", "")
           and "needs seconds" in str(hr.get("bad")), (hr.get("zh_ok"), hr.get("zh"), hr.get("bad")))
     check("while the program holds the screen a widget is a line of text; when it lets go, the card is drawn",
           hr.get("card", {}).get("ok") and "SCRIPT_SHOW Hello ffffff" in south

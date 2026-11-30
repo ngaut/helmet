@@ -565,7 +565,7 @@ phase "thinking". "The wearer" is the person wearing the helmet; the wearer talk
 
 The program runs on the badge's home screen, which shows what Jarvis puts there itself (a card, a
 countdown...): once the program calls draw(shapes) it holds the screen, until draw(nil) gives it
-back. The screen draws English and about 1000 common Chinese characters (16 px; large text, size 32,
+back. The screen draws English and the 3500 common Chinese characters (16 px; large text, size 32,
 is English and digits only); rarer characters show as boxes, so keep words on the screen short
 and common.
 
@@ -1175,8 +1175,9 @@ async def picture(sess, ctx, source):
 WIDGETS = ("card", "countdown", "counter", "list", "progress", "clear")
 COLORS = ("white", "red", "green", "blue", "yellow", "orange", "cyan", "magenta", "purple", "pink", "gray")
 # What the badge's fonts draw besides printable ASCII: the platform font's ~180 characters and the
-# Wi-Fi setup font's 1052 common Chinese characters (data/badge_builtin16.txt, from the firmware's
-# font sources; tests check it). Anything else would show as boxes, so it is refused and the model
+# badge's Chinese font, the 3500 common characters of the General Standard Chinese Characters table
+# and some more (data/badge_builtin16.txt, written by firmware/ear-voice/tools/gen_zh16.py with the
+# font; tests check it). Anything else would show as boxes, so it is refused and the model
 # writes it again with other words.
 BADGE_ZH = frozenset((Path(__file__).with_name("data") / "badge_builtin16.txt").read_text(encoding="utf-8").strip())
 _widget_ids = __import__("itertools").count(1)
@@ -1215,7 +1216,7 @@ def widget_of(args):
     items = [str(i).strip()[:40] for i in items][:8]
     bad = undrawable(title + text + "".join(items))
     if bad:
-        raise ValueError(f"the badge's screen cannot draw {''.join(bad[:12])} (it has about 1000 common Chinese "
+        raise ValueError(f"the badge's screen cannot draw {''.join(bad[:12])} (it has the 3500 common Chinese "
                          "characters): say it with other words, or in English")
     for k, v in (("title", title), ("text", text)):
         if v:

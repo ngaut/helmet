@@ -108,7 +108,7 @@ SPECS = {
                        "(title and text), a countdown (it rings at the end, and can have Jarvis say something "
                        "then), a counter, a list, or a progress bar; kind clear takes it away. One at a time; a "
                        "tap on the screen closes it. Use it to show a timer, a number, a short note or a "
-                       "checklist the wearer asks to see. The screen draws English and about 1000 common "
+                       "checklist the wearer asks to see. The screen draws English and the 3500 common "
                        "Chinese characters: keep title, text and items short and common (a rare character "
                        "is refused: then say it with other words).",
         "parameters": {"type": "object", "properties": {

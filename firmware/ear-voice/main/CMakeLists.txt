@@ -21,6 +21,7 @@ idf_component_register(
         # --- helloapp 应用（本工程唯一应用：开机直入） ---
         "apps/ui_helloapp.c"
         "apps/ui_face.c"
+        "fonts/badge_zh16.c"        # the badge's Chinese (tools/gen_zh16.py)
 
         # --- Helmet ear voice: Jarvis client (portable, also built on a PC by tests/host) ---
         "jarvis/jv_ws.c"
