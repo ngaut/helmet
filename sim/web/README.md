@@ -115,7 +115,7 @@ timing to the millisecond with it.
 
 ```
 bash sim/web/badges/build.sh       # left.wasm, right.wasm, turret.wasm (pip install ziglang; npm install binaryen)
-python3 sim/web/build_model.py <helmet CAD folder> helmet_model.bin   # from parts/*.stl + helmet.py
+python3 sim/web/build_model.py cad helmet_model.bin   # from cad/parts/*.stl + cad/helmet.py
 ```
 
 `helmet_model.bin` lives beside `devices.json`; the page can also take one dropped onto it.

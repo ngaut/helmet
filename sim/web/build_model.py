@@ -1,7 +1,7 @@
 """Builds the simulator's helmet model from the CAD parts (the parametric helmet project:
 parts/*.stl, parts/turret/*.stl, helmet.py for the visor pivot and the drive):
 
-    python3 sim/web/build_model.py <helmet CAD folder> [out.bin]     (default: helmet_model.bin)
+    python3 sim/web/build_model.py cad [out.bin]     (the helmet CAD folder; default out: helmet_model.bin)
 
 Same parts, pivots and gearing as the CAD's own preview.py; the colours follow the reference
 render (light shell, grey brow band, smoked shield, signal-orange rings). The head and torso

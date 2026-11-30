@@ -1,0 +1,12 @@
+4c40eea 2026-11-27 Stop tracking build/ (generated caches, renders and reports)
+e7d5557 2026-11-25 weights
+a89f587 2026-11-25 remove right-ear camera
+6728494 2026-11-25 preview fixes
+520989b 2026-11-24 review fixes verified
+56a8601 2026-11-24 review fixes: m1 gears, gear guard, well plug, camera fit
+294fd84 2026-11-23 docs
+4a0305c 2026-11-23 skin clearance
+7ff4d48 2026-11-23 fixes
+20b0211 2026-11-23 sink turret, facet front
+ddba73b 2026-11-23 ear-axis visor drive
+6aa058e 2026-11-23 baseline before redesign

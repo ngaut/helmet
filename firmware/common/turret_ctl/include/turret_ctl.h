@@ -1,5 +1,5 @@
 /*
- * The crown turret's motion controller (helmet CAD TURRET.md): a yaw servo (Feetech STS3032,
+ * The crown turret's motion controller (cad/TURRET.md): a yaw servo (Feetech STS3032,
  * 360° continuous through the slip ring, 0.088° steps) and a pitch servo (SCS0009, −35°…+60°,
  * 0.29° steps) carrying the sensor head (camera; the laser is never switched on here).
  *

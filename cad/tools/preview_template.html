@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>头盔装配预览</title>
+<style>
+:root{--bg:#0e141b;--panel:#18222d;--line:#2c3a4a;--ink:#e8eef4;--muted:#93a4b7;--accent:#e2893f;color-scheme:dark}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,'PingFang SC','Noto Sans SC',sans-serif;line-height:1.6}
+main{max-width:980px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+h1{font-size:22px;margin:0}p{margin:0;color:var(--muted)}
+#stage{position:relative;aspect-ratio:4/3;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:radial-gradient(120% 90% at 50% 30%,#26323f,#0b1016);touch-action:none;cursor:grab}
+#stage canvas{display:block;width:100%;height:100%}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.row label{font-size:14px;color:var(--muted);display:flex;gap:8px;align-items:center;min-width:260px;flex:1}
+input[type=range]{flex:1;accent-color:var(--accent)}
+output{font-variant-numeric:tabular-nums;min-width:3em;color:var(--ink)}
+button{font:inherit;font-size:14px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 11px;min-height:36px;cursor:pointer}
+button[aria-pressed="true"]{border-color:var(--accent);background:rgba(226,137,63,.18)}
+button:focus-visible,input:focus-visible{outline:2px solid #74d6ff;outline-offset:2px}
+</style></head><body><main>
+<h1>头盔装配预览</h1>
+<p>和导出的 STL 是同一份几何。拖动画面旋转，双指或滚轮缩放。滑块控制面罩开合、炮塔偏航 / 俯仰；“爆炸视图”把零件拉开；下面的按钮显示 / 隐藏零件（“头顶凹坑堵头”是不装炮塔时用的，默认隐藏）。</p>
+<div id="stage"></div>
+<div class="row"><label for="ang">面罩开合<input type="range" id="ang" min="0" max="46" value="0"><output id="angv">0°</output></label><span style="opacity:.7">（同心翻盖，全开 46°）</span>
+<button id="bExp" aria-pressed="false">爆炸视图</button></div>
+<div class="row"><label for="tyaw">炮塔偏航<input type="range" id="tyaw" min="-180" max="180" value="0"><output id="tyawv">0°</output></label></div><div class="row"><label for="tpit">传感头俯仰<input type="range" id="tpit" min="-35" max="60" value="0"><output id="tpitv">0°</output></label><button id="bSpin" aria-pressed="false">自动转一圈</button></div><div class="row" id="bar"></div>
+</main>
+<script>/*THREEJS*/</script>
+<script>
+(function(){
+var PARTS=/*PARTS*/[],CFG=/*CFG*/{};
+var stage=document.getElementById('stage');
+var r=new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});r.setPixelRatio(Math.min(2,devicePixelRatio||1));r.outputEncoding=THREE.sRGBEncoding;stage.appendChild(r.domElement);
+var sc=new THREE.Scene(),cam=new THREE.PerspectiveCamera(28,4/3,10,5000);
+sc.add(new THREE.HemisphereLight(0xdfeeff,0x20262e,0.75));var k=new THREE.DirectionalLight(0xffffff,0.85);k.position.set(-300,500,400);sc.add(k);var k2=new THREE.DirectionalLight(0x9fd8ff,0.45);k2.position.set(400,100,-500);sc.add(k2);
+function b64(s,T){var b=atob(s),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return new T(u.buffer)}
+var yawG=new THREE.Group();yawG.position.set(CFG.C[0],0,CFG.C[2]);var pitG=new THREE.Group();pitG.position.set(0,CFG.hy,0);yawG.add(pitG);var pivot=new THREE.Group();sc.add(yawG);pivot.position.set(0,CFG.pivot[0],CFG.pivot[1]);sc.add(pivot);
+var groups={};
+function exDir(n){var sx=/_l$/.test(n)?-1:1;
+  if(n==='visor'||n==='visor_shield')return[0,25,80];if(n==='chin_bar')return[0,-55,45];if(n==='pod_cover')return[0,20,-60];
+  if(n.indexOf('bay_cover')===0)return[0,30,-30];if(n==='bezel_rear')return[0,0,-60];if(n==='bezel_l'||n==='bezel_r')return[sx*70,0,0];
+  if(n.indexOf('servo_hub')===0)return[sx*40,0,0];if(n.indexOf('visor_gear')===0)return[sx*55,0,0];if(n.indexOf('gear_cover')===0)return[sx*75,0,0];
+  if(n.indexOf('servo_door')===0)return[-sx*40,0,0];if(n.indexOf('ear_cover')===0)return[sx*45,0,0];
+  if(n.indexOf('turret_')===0||n==='option_well_plug')return[0,70,0];return[0,0,0]}
+var meshes=[],gears=[];
+PARTS.forEach(function(p){var g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(b64(p.v,Float32Array),3));g.setIndex(new THREE.BufferAttribute(b64(p.i,Uint32Array),1));g.computeVertexNormals();
+  var mat=new THREE.MeshStandardMaterial({color:p.color,roughness:0.45,metalness:0.12,side:THREE.DoubleSide});
+  if(p.name==='visor_shield'){mat.transparent=true;mat.opacity=0.45;mat.roughness=0.05;mat.metalness=0.2}
+  if(p.name==='visor_skin'){mat.transparent=true;mat.opacity=0.7;mat.roughness=0.05;mat.metalness=0.3}
+  if(p.name==='led_diffuser'){mat.emissive=new THREE.Color('#f4f8ff');mat.emissiveIntensity=0.8}
+  var m=new THREE.Mesh(g,mat),holder=new THREE.Group();holder.add(m);
+  if(p.gear){var gp=new THREE.Group();gp.position.set(0,CFG.gear[0],CFG.gear[1]);m.position.set(0,-CFG.gear[0],-CFG.gear[1]);gp.add(m);holder.add(gp);gears.push(gp)}
+  if(p.tur==='yaw'){m.position.set(-CFG.C[0],0,-CFG.C[2]);yawG.add(holder)}else if(p.tur==='pitch'){m.position.set(-CFG.C[0],-CFG.hy,-CFG.C[2]);pitG.add(holder)}else if(p.moving){m.position.set(0,-CFG.pivot[0],-CFG.pivot[1]);pivot.add(holder)}else sc.add(holder);
+  meshes.push({h:holder,d:exDir(p.name),moving:p.moving});
+  var key=p.label;if(!groups[key]){groups[key]=[];var b=document.createElement('button');b.textContent=key;b.setAttribute('aria-pressed',p.hidden?'false':'true');
+    b.onclick=function(){var v=b.getAttribute('aria-pressed')!=='true';groups[key].forEach(function(o){o.visible=v});b.setAttribute('aria-pressed',v?'true':'false')};document.getElementById('bar').appendChild(b)}
+  if(p.hidden)holder.visible=false;
+  groups[key].push(holder)});
+var psi=0,psiT=0,th=0,thT=0,spin=false;document.getElementById('tyaw').addEventListener('input',function(){psiT=+this.value;spin=false;document.getElementById('bSpin').setAttribute('aria-pressed','false');document.getElementById('tyawv').textContent=this.value+'°'});document.getElementById('tpit').addEventListener('input',function(){thT=+this.value;document.getElementById('tpitv').textContent=this.value+'°'});document.getElementById('bSpin').onclick=function(){spin=!spin;this.setAttribute('aria-pressed',spin?'true':'false')};
+var ang=0,angT=0,ex=0,exT=0,TX=0,TY=15,TZ=0;
+document.getElementById('ang').addEventListener('input',function(){angT=+this.value;document.getElementById('angv').textContent=this.value+'°'});
+document.getElementById('bExp').onclick=function(){exT=exT?0:1;this.setAttribute('aria-pressed',exT?'true':'false')};
+var yaw=0.75,pitch=0.22,dist=950,drag=null;
+var pts={},pinch=null;function pd(){var k=Object.keys(pts);if(k.length<2)return 0;var a=pts[k[0]],b=pts[k[1]];return Math.hypot(a[0]-b[0],a[1]-b[1])}
+stage.style.touchAction='none';
+stage.addEventListener('pointerdown',function(e){pts[e.pointerId]=[e.clientX,e.clientY];stage.setPointerCapture(e.pointerId);if(Object.keys(pts).length===2){pinch=[pd(),dist];drag=null}else drag=[e.clientX,e.clientY,yaw,pitch]});
+stage.addEventListener('pointermove',function(e){if(pts[e.pointerId])pts[e.pointerId]=[e.clientX,e.clientY];if(pinch){var d=pd();if(d>0)dist=Math.max(400,Math.min(1900,pinch[1]*pinch[0]/d));return}if(!drag)return;yaw=drag[2]-(e.clientX-drag[0])*0.008;pitch=Math.max(-1.2,Math.min(1.4,drag[3]+(e.clientY-drag[1])*0.006))});
+function pu(e){delete pts[e.pointerId];if(Object.keys(pts).length<2)pinch=null;drag=null}stage.addEventListener('pointerup',pu);stage.addEventListener('pointercancel',pu);stage.addEventListener('wheel',function(e){e.preventDefault();dist=Math.max(400,Math.min(1900,dist*(1+e.deltaY*0.001)))},{passive:false});
+function rs(){var w=stage.clientWidth,h=stage.clientHeight;r.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}addEventListener('resize',rs);rs();
+window.__v={set:function(o){if('yaw'in o)yaw=o.yaw;if('pitch'in o)pitch=o.pitch;if('dist'in o)dist=o.dist;if('ang'in o)ang=angT=o.ang;if('ex'in o)ex=exT=o.ex;if('t'in o){TX=o.t[0];TY=o.t[1];TZ=o.t[2]}}};
+(function loop(){if(spin){psiT+=1.2;if(psiT>180)psiT-=360;psi=psiT;var e=document.getElementById('tyaw');e.value=Math.round(psiT);document.getElementById('tyawv').textContent=Math.round(psiT)+'°'}else psi+=(psiT-psi)*0.15;th+=(thT-th)*0.15;yawG.rotation.y=psi*Math.PI/180;pitG.rotation.x=-th*Math.PI/180;ang+=(angT-ang)*0.15;ex+=(exT-ex)*0.12;pivot.rotation.x=-ang*Math.PI/180;gears.forEach(function(gp){gp.rotation.x=ang*CFG.ratio*Math.PI/180});
+  meshes.forEach(function(o){o.h.position.set(o.d[0]*ex,o.d[1]*ex,o.d[2]*ex)});
+  cam.position.set(TX+dist*Math.sin(yaw)*Math.cos(pitch),TY+5+dist*Math.sin(pitch),TZ+dist*Math.cos(yaw)*Math.cos(pitch));cam.lookAt(TX,TY,TZ);r.render(sc,cam);requestAnimationFrame(loop)})();
+})();
+</script></body></html>
