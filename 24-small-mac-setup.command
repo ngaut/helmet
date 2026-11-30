@@ -1,7 +1,11 @@
 #!/bin/bash
-# Set up this folder on a Mac with 16 GB of memory to run its own Jarvis with a smaller Inkling
-# (Q4_K_M, 17.8 GB, is too big for 16 GB). All of these are lossy. Choices (sizes and numbers from
-# the model pages; "same top token": how often it picks the full model's next word):
+# Set up this folder on a Mac with 16 GB of memory to run its own Jarvis with a smaller model
+# (Inkling Q4_K_M, 17.8 GB, is too big for 16 GB). Choices:
+#   0. Qwen3.5-4B (unsloth UD-Q4_K_XL, about 3 GB with its vision projector), on llama.cpp's
+#      llama-server (26-small-model-server.command) with its thinking off: a different, much smaller
+#      model that leaves room for everything else (25-small-model-ab-test.command compares it)
+# Smaller Inklings, all lossy (sizes and numbers from the model pages; "same top token": how often
+# it picks the full model's next word):
 #   1. unsloth Inkling-2-Mini UD-Q2_K_XL   9.1 GB  same top token 91.6% (Q4: 97.9%)  fits macOS's
 #      default GPU limit; the original Inkling, without Prime's fix against thinking loops
 #   2. unsloth Inkling-2-Mini UD-IQ3_XXS  11.7 GB  94.7%; needs step 2
@@ -32,19 +36,24 @@ if [ ! -f config.toml ]; then
   sed "s/device_key = \"change-me\"/device_key = \"$KEY\"/" config.example.toml > config.toml
   echo "Created config.toml (device key: $KEY)"
 fi
-echo "Smaller Inklings (Q4_K_M, 17.8 GB, does not fit 16 GB):"
+echo "Models for 16 GB (Inkling Q4_K_M, 17.8 GB, does not fit):"
+echo "  0. Qwen3.5-4B (llama.cpp)  3 GB  recommended: room for speech and apps; no GPU limit change"
+echo "  smaller Inklings (Splash):"
 echo "  1. unsloth UD-Q2_K_XL   9.1 GB  same top token 91.6%  (recommended: fits without step 2)"
 echo "  2. unsloth UD-IQ3_XXS  11.7 GB  94.7%  (needs step 2; tight with speech running)"
 echo "  3. Prime IQ2_M         11.2 GB  lossy, with Prime's fix against loops (needs step 2)"
 echo "  4. unsloth UD-IQ1_M     8.0 GB  90.2%  (the smallest)"
 echo "  5. no local model: a cloud service (OpenAI-compatible; needs its key)"
-read -r -p "Which one [1]? " C
-case "${C:-1}" in
+read -r -p "Which one [0]? " C
+KIND=inkling
+case "${C:-0}" in
+  0) MODEL="unsloth/Qwen3.5-4B-GGUF:UD-Q4_K_XL"; KIND=small ;;
   1) MODEL="unsloth/Inkling-2-Mini-GGUF:UD-Q2_K_XL" ;;
   2) MODEL="unsloth/Inkling-2-Mini-GGUF:UD-IQ3_XXS" ;;
   3) MODEL="nokeepai/Inkling-2-Mini-Prime-GGUF:IQ2_M" ;;
   4) MODEL="unsloth/Inkling-2-Mini-GGUF:UD-IQ1_M" ;;
-  5) read -r -p "The service's URL (ending in /v1, e.g. https://api.openai.com/v1): " URL
+  5) KIND=cloud
+     read -r -p "The service's URL (ending in /v1, e.g. https://api.openai.com/v1): " URL
      read -r -p "The model's name there: " MODEL
      [ -n "$URL" ] && [ -n "$MODEL" ] || { echo "Both are needed."; exit 1; } ;;
   *) echo "No such choice."; exit 1 ;;
@@ -55,9 +64,9 @@ if [ "$NOW" = "$MODEL" ]; then
   echo "Already the small one."
 elif ask "1. Use $MODEL${URL:+ at $URL} and remember 8000 tokens of the conversation?"; then
   cp config.toml config.toml.bak
-  python3 - "$MODEL" "${URL:-}" <<'EOF'
+  python3 - "$MODEL" "${URL:-}" "$KIND" <<'EOF'
 import re, sys
-model, url = sys.argv[1], sys.argv[2]
+model, url, kind = sys.argv[1], sys.argv[2], sys.argv[3]
 text = open("config.toml").read()
 head, sep, rest = text.partition("[llm]")
 body, nxt, tail = rest.partition("\n[")
@@ -70,9 +79,18 @@ else:
     body = f'\nprovider = "{provider}"' + body
 if url:
     body = re.sub(r'(?m)^url *= *"[^"]*"', f'url = "{url}"', body, count=1)
+else:
+    body = re.sub(r'(?m)^url *= *"[^"]*"', 'url = "http://127.0.0.1:8000/v1"', body, count=1)
+if kind == "small":       # llama-server: Inkling's finished thought and Splash's fields do not apply
+    for key, val in (("thought", '""'), ("thought_zh", '""'), ("priority", '""'), ("late_system", '"user"'),
+                     ("extra", '{ chat_template_kwargs = { enable_thinking = false } }')):
+        if re.search(rf'(?m)^{key} *=', body):
+            body = re.sub(rf'(?m)^{key} *=.*$', f'{key} = {val}   # (24-small-mac-setup: {model.split(":")[0]})', body, count=1)
+        else:
+            body = f'\n{key} = {val}' + body
 open("config.toml", "w").write(head + sep + body + nxt + tail)
 EOF
-  sed -n '/^\[llm\]/,/^\[/p' config.toml | grep -E '^(provider|url|model|history_tokens) *='
+  sed -n '/^\[llm\]/,/^\[/p' config.toml | grep -E '^(provider|url|model|history_tokens|thought|thought_zh|priority|late_system|extra) *='
 fi
 echo
 
@@ -80,6 +98,12 @@ if [ -n "${URL:-}" ]; then
   echo "Put the service's key in the environment (not in a file in this folder), for example:"
   echo "  echo 'export JARVIS_LLM_API_KEY=your-key' >> ~/.zprofile   (then open a new Terminal window)"
   echo "No Splash needed: start 1-speech-service.command, then 3-jarvis-server.command."
+  read -n 1 -s -r -p "Press any key to close."
+  exit 0
+fi
+if [ "$KIND" = "small" ]; then
+  echo "Next, each in its own window: 26-small-model-server.command (instead of 15-splash-fast),"
+  echo "1-speech-service.command, 3-jarvis-server.command."
   read -n 1 -s -r -p "Press any key to close."
   exit 0
 fi
