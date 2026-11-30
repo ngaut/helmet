@@ -47,3 +47,27 @@ STILLS=12,34,60 python3 sim/studio/web/film.py work    # stills only, in about a
 ```
 
 Needs Google Chrome + Playwright, ffmpeg, numpy, soundfile.
+
+# The concept film
+
+`helmet_concept.mp4`: about 2:21, 1920x1080, 30 fps, English, with narration. Today's scenes keep the
+real firmware and the recorded answers; three scenes show what comes next and say so on screen
+(PROTOTYPE, CONCEPT). Storyboard: the project doc `claude/film_v2_storyboard.md`.
+
+| Chapter | What is real |
+| --- | --- |
+| 01 Talk to it, 02 It sees where you ask | As in the first film |
+| 03 Its ears are screens | A countdown widget and a two-page badge_ask question, drawn by the badge's own Lua (`badge_scripts/lib/ui.lua`); the answer is a tap with x, y; the replies and their timings are the Mac's (2026-11-29) |
+| 04 Say it, and it exists (PROTOTYPE) | `rhythm.lua`, a gfx program, runs on the badge firmware; the film taps along to the beat it reports |
+| 05 It remembers what it saw (CONCEPT) | The frames are the crown camera's from chapter 02; the search and its box are drawn |
+| 06 It watches your back (CONCEPT) | The bike is a marker moving in the room; the turret firmware tracks it from the simulated detector, and its IMU feed-forward holds the lock while the wearer glances right. The map and the numbers (head yaw, turret yaw, bearing) are the firmware's live state; the warning is scripted |
+
+- `concept.py` imports `film.py` for the shared parts (voices, routes, the camera path, the mix)
+  and adds its own plan, keyframes (with an optional target z) and soundtrack.
+- `concept.js` is its look: a dark stage with a grid, holographic panels, chapter titles,
+  the code panel, the memory panel, the guardian's map. It runs after `virtual.js`.
+
+```sh
+python3 sim/studio/web/concept.py work                 # work/render_concept/helmet_concept.mp4 (~1.5 h on 2 CPUs)
+STILLS=75,108,126 python3 sim/studio/web/concept.py work
+```

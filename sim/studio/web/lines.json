@@ -13,5 +13,10 @@
  {"id": "w5", "speaker": "aiden", "lang": "English", "text": "Nice. Give me a happy face on the badge."},
  {"id": "v5", "speaker": "ryan", "lang": "English", "text": "Face set to happy."},
  {"id": "w6", "speaker": "aiden", "lang": "English", "text": "Close the visor."},
- {"id": "v6", "speaker": "ryan", "lang": "English", "text": "Closing the visor."}
+ {"id": "v6", "speaker": "ryan", "lang": "English", "text": "Closing the visor."},
+ {"id": "w7", "speaker": "aiden", "lang": "English", "text": "Set a three minute tea timer on my badge."},
+ {"id": "v7", "speaker": "ryan", "lang": "English", "text": "Three-minute tea timer is on the badge."},
+ {"id": "w8", "speaker": "aiden", "lang": "English", "text": "Ask me on my badge which face to show, and whether to open the visor."},
+ {"id": "w9", "speaker": "aiden", "lang": "English", "text": "Yes, open it please."},
+ {"id": "v9", "speaker": "ryan", "lang": "English", "text": "Face set to love. Opening the visor."}
 ]

@@ -8,6 +8,8 @@
   film.chapters = [];     // {from, to, num, title}
   film.captions = [];     // wearer: {from, to, text}
   film.notes = [];        // {from, to, text} small callouts
+  film.big = [];          // [from, to]: the badge's screen large (what it shows is the point)
+  film.taps = [];         // {at, x, y}: a finger on the badge's canvas (x, y in its 240 x 240)
   const css = `
   @font-face { font-family: Sora; src: url(/film/fonts/Sora.ttf); font-weight: 100 900; }
   @font-face { font-family: Orbitron; src: url(/film/fonts/Orbitron.ttf); font-weight: 400 900; }
@@ -54,6 +56,10 @@
   #fx .card .small { font: 400 17px/1.5 Sora; color: #7d8f9e; margin-top: 30px; max-width: 1200px; }
   #fx .tagline { position: absolute; right: 64px; bottom: 40px; font: 500 14px Sora; letter-spacing: .12em; color: #6f8292; text-align: right; }
   #fx .fade { position: absolute; inset: 0; background: #000; opacity: 0; }
+  #fx .card.later h2 { font: 600 44px Sora; color: #eef3f7; text-shadow: 0 2px 18px #000; }
+  #fx .tap { position: absolute; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%;
+    border: 3px solid #ffffffd0; background: #ffffff40; opacity: 0; }
+  html.film .badge { transform-origin: 0 100%; }
   `;
   const fx = { root: null };
   function build() {
@@ -64,12 +70,13 @@
     const r = document.createElement('div');
     r.id = 'fx';
     r.innerHTML = '<div class="scrim"></div><div class="chapter"><div class="num"></div><div class="title"></div></div><div class="subs"></div>'
-      + '<div class="tagline">SIMULATED HELMET · REAL FIRMWARE · REAL ANSWERS</div><div class="fade"></div>';
+      + '<div class="tagline">SIMULATED HELMET · REAL FIRMWARE · REAL ANSWERS</div><div class="tap"></div><div class="fade"></div>';
     document.body.appendChild(r);
     fx.root = r;
     fx.chapter = r.querySelector('.chapter');
     fx.subs = r.querySelector('.subs');
     fx.fade = r.querySelector('.fade');
+    fx.tap = r.querySelector('.tap');
     fx.cardEls = film.cards.map((c) => {
       const d = document.createElement('div');
       d.className = `card ${c.cls || ''}`;
@@ -113,6 +120,22 @@
     if (fx.subs.innerHTML !== html) fx.subs.innerHTML = html;
     const bd = document.querySelector('.badge');
     if (bd && film.badgeFrom != null) bd.style.opacity = Math.max(0, Math.min(1, (ft - film.badgeFrom) / 600)).toFixed(3);
+    if (bd) {                                      // the badge large while its screen is the point
+      let a = 0;
+      for (const [f, to] of film.big) a = Math.max(a, ramp(ft, f, to, 600));
+      const e = a * a * (3 - 2 * a);
+      bd.style.transform = e ? `translateY(${(-40 * e).toFixed(1)}px) scale(${(1 + 1.1 * e).toFixed(3)})` : '';
+    }
+    const cv = document.getElementById('left');     // a finger on it: a ring where it touches
+    const tp = film.taps.find((x) => ft >= x.at - 120 && ft < x.at + 600);
+    if (cv && tp) {
+      const r = cv.getBoundingClientRect();
+      fx.tap.style.left = `${(r.left + (60 + tp.x) / 360 * r.width).toFixed(1)}px`;
+      fx.tap.style.top = `${(r.top + (60 + tp.y) / 360 * r.height).toFixed(1)}px`;
+      const u = (ft - tp.at + 120) / 720;
+      fx.tap.style.opacity = (u < 0.2 ? u / 0.2 : Math.max(0, 1 - (u - 0.2) / 0.8)).toFixed(3);
+      fx.tap.style.transform = `scale(${(0.8 + 0.5 * u).toFixed(3)})`;
+    } else fx.tap.style.opacity = 0;
     const tc = document.getElementById('tcam');
     if (tc && film.inset) {
       const a = ramp(ft, film.inset[0], film.inset[1], 700);
