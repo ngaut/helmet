@@ -22,6 +22,10 @@ NORMAL = {"normal", "default", "none", "builtin", "built_in", "off"}
 ERROR_WAIT = 3.0                 # a style that fails says so within this (home.lua tries every mood
                                  # in every phase first, one a frame: about 1.1 s; face_error)
 GEN_TRIES = 3
+# Handed to the model as a finished thought (as Jarvis's turns do: needs Splash on our chat template),
+# so it writes the library at once: measured 2026-11-30 on Prime v1.1, its own reasoning before a
+# style was 3000-4900 characters, as long as the code itself (~45% of the 3100-3500 tokens). "" = off.
+THOUGHT = "Thought done. Reply with the whole library in one lua code block, nothing else."
 MAX_STYLES = 32
 
 
@@ -241,7 +245,7 @@ async def make(hv, name, description):
     for attempt in range(GEN_TRIES):
         stats, t1 = {}, time.monotonic()
         try:
-            text, _ = await ctx["llm"].stream(messages, None, lambda s: None, stats=stats,
+            text, _ = await ctx["llm"].stream(messages, None, lambda s: None, stats=stats, thought=THOUGHT,
                                               overrides={"temperature": 0.3})
         except Exception as e:                                        # noqa: BLE001
             return {"ok": False, "error": f"could not write it: {e}"}
