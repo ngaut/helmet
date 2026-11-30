@@ -249,6 +249,7 @@ async def make(hv, name, description):
         src = scripts._code_of(text)
         err = (scripts.check(src) if src else "the answer had no library in it") or (
             None if "draw" in src and "return" in src else "it must return a table with draw(s, dt)")
+        t2 = time.monotonic()
         if not err:
             _dir(ctx).mkdir(parents=True, exist_ok=True)
             path.write_text(src, encoding="utf-8")
@@ -256,6 +257,10 @@ async def make(hv, name, description):
                 _set_title(ctx, n, name)
             _set_current(ctx, n)
             err = await apply(hv)
+        # Where the time goes: the model's own reasoning, its answer, the code, the try on the badge
+        log.info("face style %s, attempt %d: llm %.1f s (reasoning %d chars, answer %d chars, code %d bytes, "
+                 "timings %s), try %.1f s", n, attempt + 1, llm_s, stats.get("reasoning_chars", 0), len(text or ""),
+                 len(src.encode()), stats.get("timings"), time.monotonic() - t2)
         log.info("face style %s, attempt %d for %r: %s", n, attempt + 1, str(description)[:80], err or "running")
         scripts._events(ctx).appendleft({"name": "face_style", "data": {"name": n, "attempt": attempt + 1,
                                          "error": err}, "t": time.strftime("%H:%M:%S")})
