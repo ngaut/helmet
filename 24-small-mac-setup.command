@@ -7,6 +7,8 @@
 #   2. unsloth Inkling-2-Mini UD-IQ3_XXS  11.7 GB  94.7%; needs step 2
 #   3. Inkling-2-Mini-Prime IQ2_M          11.2 GB  no code written in 5.6% of its test turns; step 2
 #   4. unsloth Inkling-2-Mini UD-IQ1_M     8.0 GB  90.2%: the smallest that is still usable
+#   5. no local model: a cloud service (any OpenAI-compatible one; [llm] provider = "cloud"). Its key
+#      goes in the environment (JARVIS_LLM_API_KEY, e.g. in ~/.zprofile), never in a file here.
 # Asks before each change:
 #   1. config.toml: [llm] model -> the choice, history_tokens 8000 (less memory for the
 #      conversation). The old file is kept as config.toml.bak.
@@ -35,34 +37,52 @@ echo "  1. unsloth UD-Q2_K_XL   9.1 GB  same top token 91.6%  (recommended: fits
 echo "  2. unsloth UD-IQ3_XXS  11.7 GB  94.7%  (needs step 2; tight with speech running)"
 echo "  3. Prime IQ2_M         11.2 GB  lossy, with Prime's fix against loops (needs step 2)"
 echo "  4. unsloth UD-IQ1_M     8.0 GB  90.2%  (the smallest)"
+echo "  5. no local model: a cloud service (OpenAI-compatible; needs its key)"
 read -r -p "Which one [1]? " C
 case "${C:-1}" in
   1) MODEL="unsloth/Inkling-2-Mini-GGUF:UD-Q2_K_XL" ;;
   2) MODEL="unsloth/Inkling-2-Mini-GGUF:UD-IQ3_XXS" ;;
   3) MODEL="nokeepai/Inkling-2-Mini-Prime-GGUF:IQ2_M" ;;
   4) MODEL="unsloth/Inkling-2-Mini-GGUF:UD-IQ1_M" ;;
+  5) read -r -p "The service's URL (ending in /v1, e.g. https://api.openai.com/v1): " URL
+     read -r -p "The model's name there: " MODEL
+     [ -n "$URL" ] && [ -n "$MODEL" ] || { echo "Both are needed."; exit 1; } ;;
   *) echo "No such choice."; exit 1 ;;
 esac
 NOW=$(sed -n '/^\[llm\]/,/^\[/s/^model *= *"\([^"]*\)".*/\1/p' config.toml | head -1)
 echo "Inkling in config.toml now: $NOW"
 if [ "$NOW" = "$MODEL" ]; then
   echo "Already the small one."
-elif ask "1. Use $MODEL and remember 8000 tokens of the conversation?"; then
+elif ask "1. Use $MODEL${URL:+ at $URL} and remember 8000 tokens of the conversation?"; then
   cp config.toml config.toml.bak
-  python3 - "$MODEL" <<'EOF'
+  python3 - "$MODEL" "${URL:-}" <<'EOF'
 import re, sys
-model = sys.argv[1]
+model, url = sys.argv[1], sys.argv[2]
 text = open("config.toml").read()
 head, sep, rest = text.partition("[llm]")
 body, nxt, tail = rest.partition("\n[")
 body = re.sub(r'(?m)^model *= *"[^"]*"', f'model = "{model}"   # 16 GB Mac: 24-small-mac-setup.command', body, count=1)
 body = re.sub(r'(?m)^history_tokens *= *\d+', 'history_tokens = 8000', body, count=1)
+provider = "cloud" if url else "local"
+if re.search(r'(?m)^provider *=', body):
+    body = re.sub(r'(?m)^provider *= *"[^"]*"', f'provider = "{provider}"', body, count=1)
+else:
+    body = f'\nprovider = "{provider}"' + body
+if url:
+    body = re.sub(r'(?m)^url *= *"[^"]*"', f'url = "{url}"', body, count=1)
 open("config.toml", "w").write(head + sep + body + nxt + tail)
 EOF
-  sed -n '/^\[llm\]/,/^\[/p' config.toml | grep -E '^(model|history_tokens) *='
+  sed -n '/^\[llm\]/,/^\[/p' config.toml | grep -E '^(provider|url|model|history_tokens) *='
 fi
 echo
 
+if [ -n "${URL:-}" ]; then
+  echo "Put the service's key in the environment (not in a file in this folder), for example:"
+  echo "  echo 'export JARVIS_LLM_API_KEY=your-key' >> ~/.zprofile   (then open a new Terminal window)"
+  echo "No Splash needed: start 1-speech-service.command, then 3-jarvis-server.command."
+  read -n 1 -s -r -p "Press any key to close."
+  exit 0
+fi
 LIMIT=$(sysctl -n iogpu.wired_limit_mb 2>/dev/null)
 echo "GPU memory limit now: ${LIMIT:-0} MB (0 = the macOS default, about 2/3 of the memory)"
 if [ "$MEM_GB" -le 24 ] && [ "${LIMIT:-0}" -lt 13312 ]; then

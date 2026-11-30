@@ -1,5 +1,6 @@
 """Load config.toml; anything missing falls back to these defaults."""
 import copy
+import os
 import tomllib
 from pathlib import Path
 
@@ -26,6 +27,12 @@ DEFAULTS = {
         "admin_from_lan": False,    # admin page / API: localhost only by default
     },
     "llm": {
+        # "local": Inkling on Splash on this Mac (15-splash-fast.command). "cloud": any OpenAI-compatible
+        # service (url, model; the key in the environment variable JARVIS_LLM_API_KEY, or api_key):
+        # Splash's own request fields (thought, priority, prewarm, extra) are then not sent.
+        "provider": "local",
+        "cloud_max_tokens": 4096,   # max_tokens with provider = "cloud" (services cap it; replies are short)
+        "cloud_extra": {},          # merged into requests with provider = "cloud" (in place of extra)
         "url": "http://127.0.0.1:8000/v1",
         "model": "nokeepai/Inkling-2-Mini-Prime-GGUF:Q4_K_M",
         "api_key": "",
@@ -111,10 +118,26 @@ def vision_llm(cfg):
     return out
 
 
+def apply_provider(cfg, env=None):
+    """[llm] provider: "local" (Splash) or "cloud" (any OpenAI-compatible service). The key comes
+    from the environment (JARVIS_LLM_API_KEY) when config.toml has none, so it need not be in a file."""
+    env = os.environ if env is None else env
+    llm = cfg["llm"]
+    if not llm.get("api_key"):
+        llm["api_key"] = env.get("JARVIS_LLM_API_KEY", "")
+    if llm.get("provider", "local") == "cloud":
+        llm.update(thought="", thought_zh="", prewarm=False, priority="",
+                   extra=dict(llm.get("cloud_extra") or {}),
+                   max_tokens=min(int(llm["max_tokens"]), int(llm.get("cloud_max_tokens") or 4096)))
+    elif llm.get("provider", "local") != "local":
+        raise ValueError(f"[llm] provider must be local or cloud, not {llm.get('provider')!r}")
+    return cfg
+
+
 def load(path):
     cfg = copy.deepcopy(DEFAULTS)
     p = Path(path)
     if p.exists():
         with open(p, "rb") as f:
             _merge(cfg, tomllib.load(f))
-    return cfg
+    return apply_provider(cfg)

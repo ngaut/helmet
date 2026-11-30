@@ -472,6 +472,18 @@ async def e2e():
         await h.ws.close()
         rd.cancel()
 
+        print("[llm] provider: local Splash or a cloud service")
+        c = copy.deepcopy(config.DEFAULTS)
+        c["llm"].update(provider="cloud", thought="t", thought_zh="z", priority="foreground",
+                        extra={"reasoning_effort": "none"})
+        config.apply_provider(c, {"JARVIS_LLM_API_KEY": "from-env"})
+        local = config.apply_provider(copy.deepcopy(config.DEFAULTS), {})
+        check("a cloud service gets no Splash fields, a capped max_tokens and the key from the environment",
+              c["llm"]["thought"] == c["llm"]["thought_zh"] == c["llm"]["priority"] == "" and c["llm"]["extra"] == {}
+              and c["llm"]["prewarm"] is False and c["llm"]["max_tokens"] == 4096 and c["llm"]["api_key"] == "from-env"
+              and local["llm"]["provider"] == "local" and local["llm"]["max_tokens"] == 16384
+              and local["llm"]["api_key"] == "", c["llm"])
+
         print("authentication: the key never crosses the network")
         from jarvis import auth
 

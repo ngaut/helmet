@@ -7,6 +7,13 @@ device_key = "change-me"  # replaced with a random string on first run; the helm
 admin_from_lan = false    # admin page / API are localhost-only (they show conversations and can move the visor)
 
 [llm]                     # your existing OpenAI-compatible LLM server
+# provider = "local": Inkling on Splash on this Mac (15-splash-fast.command). For a Mac without the
+# memory for it, provider = "cloud" uses any OpenAI-compatible service instead: set url and model
+# below, and the key in the environment, never in this file:
+#   export JARVIS_LLM_API_KEY=...   (e.g. in ~/.zprofile), then start 3-jarvis-server.command
+# Splash's own settings below (thought, prewarm, priority, extra) are then not sent; the model must
+# support tool calls (and images, for the camera).
+provider = "local"
 url = "http://127.0.0.1:8000/v1"
 model = "nokeepai/Inkling-2-Mini-Prime-GGUF:Q4_K_M"   # Splash serves it (15-splash-fast.command); Prime v1.1 since 2026-11-29 (the repo holds only v1.1 files); was unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M
 temperature = 0.6

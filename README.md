@@ -278,6 +278,12 @@ In `config.toml`:
   1.6% -> 0.8% of 640 held-out runs, median thinking 318 -> 137 tokens, 15/15 hard debugging tasks);
   Q4_K_M is 17.78 GB. Taken without our own A/B test. Splash follows the repository's default branch:
   restarting it with `15-splash-fast.command` downloads the new file.
+- No local model (a Mac without the memory for Inkling): `[llm] provider = "cloud"` with `url` and
+  `model` of any OpenAI-compatible service that does tool calls (and images, for the camera). Its key
+  goes in the environment, not in a file: `export JARVIS_LLM_API_KEY=...` in `~/.zprofile`, then a new
+  Terminal window. Splash's own request fields are then not sent, and `max_tokens` is capped at
+  `cloud_max_tokens` (4096). Speech recognition and synthesis stay local (`1-speech-service.command`,
+  about 3 GB). `24-small-mac-setup.command` (choice 5) sets this up.
 - `[asr] model`: e.g. `mlx-community/Qwen3-ASR-1.7B-8bit` (more accurate, slower).
 - Jarvis speaks English by default and switches to the wearer's language when spoken to in another one (`lang_code = "auto"` lets the TTS follow).
 - `[tts] model`, `voice`, `instruct`:
