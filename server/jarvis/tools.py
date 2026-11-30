@@ -36,8 +36,8 @@ SPECS = {
             "action": {"type": "string", "enum": ["make", "use", "list", "remove"]},
             "name": {"type": "string", "description": "a short English name for the style, a-z (e.g. matrix, "
                                                       "tidb_hex); use: a kept name, or normal"},
-            "description": {"type": "string", "description": "make: the look the wearer wants, with every "
-                                                             "detail they gave (colours, motifs, feel)"}},
+            "request": {"type": "string", "description": "make: the look the wearer wants, with every detail "
+                                                         "they gave (colours, motifs, feel)"}},
             "required": ["action"]},
     },
     "turret_aim": {

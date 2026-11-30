@@ -282,9 +282,9 @@ async def tool(hv, args):
     if action == "list":
         return listing(hv.ctx)
     if action == "make":
-        if not str(args.get("description") or "").strip():
-            return {"ok": False, "error": "make needs the description: the look the wearer wants"}
-        return await make(hv, args.get("name") or "", args["description"])
+        if not str(args.get("request") or "").strip():
+            return {"ok": False, "error": "make needs request: the look the wearer wants, in their words"}
+        return await make(hv, args.get("name") or "", args["request"])
     if action == "use":
         return await use(hv, args.get("name") or "normal")
     if action == "remove":

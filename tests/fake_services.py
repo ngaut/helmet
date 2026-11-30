@@ -88,7 +88,7 @@ async def chat(request):
     elif last["role"] == "user" and "badge_face_style" in tools and "face style" in last["content"]:
         normal = "normal" in last["content"]
         args = json.dumps({"action": "use", "name": "normal"} if normal else
-                          {"action": "make", "name": "test squares", "description": last["content"]})
+                          {"action": "make", "name": "test squares", "request": last["content"]})
         await r.write(_sse({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_f", "type": "function",
                                                                    "function": {"name": "badge_face_style",
                                                                                 "arguments": args}}]}}]}))
