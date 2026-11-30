@@ -1115,22 +1115,15 @@ static int l_gfx_load(lua_State *L)
     return 2;
 }
 
-/* gfx.image(path, x, y [, sx, sy, sw, sh]) -> w, h: the picture (or the part sx, sy, sw, sh of it:
-   a sprite sheet) with its top-left at x, y; transparent parts let what is below show. */
-static int l_gfx_image(lua_State *L)
+/* Draw the part sx, sy, sw, sh of picture g with its top-left at x, y (clipped; transparent parts
+   let what is below show). false: a number out of range. */
+static bool blit(badge_script_t *s, const media_image_t *g, lua_Integer x, lua_Integer y, lua_Integer sx,
+                 lua_Integer sy, lua_Integer sw, lua_Integer sh)
 {
-    const char *path = app_path(L, 1, "pictures"), *why = NULL;
-    lua_Integer x = luaL_checkinteger(L, 2), y = luaL_checkinteger(L, 3);
-    badge_script_t *s = fb_of(L);
-    image_t *im = image_get(s, path, &why);
-    if (!im) return luaL_error(L, "gfx.image %s: %s", path, why);
-    const media_image_t *g = &im->img;
-    lua_Integer sx = luaL_optinteger(L, 4, 0), sy = luaL_optinteger(L, 5, 0);
-    lua_Integer sw = luaL_optinteger(L, 6, g->w - sx), sh = luaL_optinteger(L, 7, g->h - sy);
     lua_Integer far = 1 << 20;                             /* (no overflow in what follows) */
     if (x < -far || x > far || y < -far || y > far || sx < -far || sx > far || sy < -far || sy > far ||
         sw < -far || sw > far || sh < -far || sh > far)
-        return luaL_error(L, "gfx.image: a number out of range");
+        return false;
     if (sx < 0) sw += sx, x -= sx, sx = 0;                 /* the part inside the picture */
     if (sy < 0) sh += sy, y -= sy, sy = 0;
     if (sx + sw > g->w) sw = g->w - sx;
@@ -1159,6 +1152,22 @@ static int l_gfx_image(lua_State *L)
         }
         dirty(s, x0, y0, x1, y1);
     }
+    return true;
+}
+
+/* gfx.image(path, x, y [, sx, sy, sw, sh]) -> w, h: the picture (or the part sx, sy, sw, sh of it:
+   a sprite sheet) with its top-left at x, y; transparent parts let what is below show. */
+static int l_gfx_image(lua_State *L)
+{
+    const char *path = app_path(L, 1, "pictures"), *why = NULL;
+    lua_Integer x = luaL_checkinteger(L, 2), y = luaL_checkinteger(L, 3);
+    badge_script_t *s = fb_of(L);
+    image_t *im = image_get(s, path, &why);
+    if (!im) return luaL_error(L, "gfx.image %s: %s", path, why);
+    const media_image_t *g = &im->img;
+    lua_Integer sx = luaL_optinteger(L, 4, 0), sy = luaL_optinteger(L, 5, 0);
+    if (!blit(s, g, x, y, sx, sy, luaL_optinteger(L, 6, g->w - sx), luaL_optinteger(L, 7, g->h - sy)))
+        return luaL_error(L, "gfx.image: a number out of range");
     lua_pushinteger(L, g->w);
     lua_pushinteger(L, g->h);
     return 2;
@@ -1376,8 +1385,6 @@ static int l_gfx_video(lua_State *L)
         lua_pushnil(L);
         return 1;
     }
-    lua_Integer far = 1 << 20;
-    if (x < -far || x > far || y < -far || y > far) return luaL_error(L, "gfx.video: a number out of range");
     const media_video_t *v = &s->video.v;
     uint32_t f = s->video.ended ? v->frames - 1 : media_video_frame_at(v, video_clock(s), s->video.loop);
     if ((int32_t)f != s->video.shown) {
@@ -1387,12 +1394,8 @@ static int l_gfx_video(lua_State *L)
         if (why) return luaL_error(L, "gfx.video %s: frame %d: %s", s->video.path, (int)f, why);
         s->video.shown = (int32_t)f;
     }
-    int x0, y0, x1, y1;
-    if (clip(x, y, v->w, v->h, &x0, &y0, &x1, &y1)) {
-        for (int r = y0; r < y1; r++)
-            memcpy(s->fb + r * FB + x0, s->video.px + (size_t)(r - y) * v->w + (x0 - x), (size_t)(x1 - x0) * 2);
-        dirty(s, x0, y0, x1, y1);
-    }
+    const media_image_t frame = {.w = v->w, .h = v->h, .px = s->video.px};
+    if (!blit(s, &frame, x, y, 0, 0, v->w, v->h)) return luaL_error(L, "gfx.video: a number out of range");
     lua_pushinteger(L, v->w);
     lua_pushinteger(L, v->h);
     return 2;

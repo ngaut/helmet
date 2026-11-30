@@ -158,8 +158,7 @@ static int sp(void *file, size_t len, int volume, bool loop, const char **why, v
 static void ss(int id, void *u)
 {
     (void)u;
-    int done[MEDIA_MIXER_VOICES];
-    media_mixer_stop(&mixer, id, done);
+    media_mixer_stop(&mixer, id);
 }
 
 /* app_read: a window of what app_file has (the badge reads flash the same way) */
@@ -649,7 +648,8 @@ int main(void)
         CHECK(mix[0] == 100 + 500 + 1000 && mix[250] == 100 + 500 && mix[450] == 100 + 500 && ended == 1 && done[0] == b
               && media_mixer_playing(&mixer, a), "mixed with what was there, at their volumes; a loop goes on: %d %d %d",
               mix[0], mix[250], mix[450]);
-        CHECK(media_mixer_stop(&mixer, 0, done) == 1 && !media_mixer_active(&mixer), "stopped");
+        CHECK(!media_mixer_stop(&mixer, 0) && media_mixer_stop(&mixer, a) && !media_mixer_stop(&mixer, a) &&
+              !media_mixer_active(&mixer), "stopped by its id; not twice");
     }
     media_mixer_init(&mixer, 256, mixer_free);
     reset();

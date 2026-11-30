@@ -119,9 +119,8 @@ static int sim_play(void *file, size_t len, int volume, bool loop, const char **
 
 static void sim_stop(int id)
 {
-    int done[MEDIA_MIXER_VOICES];
     pthread_mutex_lock(&s_mix_mu);
-    int n = media_mixer_stop(&s_mixer, id, done);
+    int n = media_mixer_stop(&s_mixer, id);
     pthread_mutex_unlock(&s_mix_mu);
     printf("SOUND_STOP %d (%d)\n", id, n);
     fflush(stdout);

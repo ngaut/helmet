@@ -63,8 +63,8 @@ void media_mixer_init(media_mixer_t *m, int master, void (*release)(void *file))
    0..100. Returns its id (> 0), or 0 with *why. */
 int media_mixer_play(media_mixer_t *m, void *file, size_t len, int volume, bool loop, const char **why);
 
-/* Stop the sound `id` (0: all). The ids stopped go to done[] like ended ones; returns how many. */
-int media_mixer_stop(media_mixer_t *m, int id, int done[MEDIA_MIXER_VOICES]);
+/* Stop the sound `id`; false when it was not playing. */
+bool media_mixer_stop(media_mixer_t *m, int id);
 
 bool media_mixer_active(const media_mixer_t *m);
 bool media_mixer_playing(const media_mixer_t *m, int id);

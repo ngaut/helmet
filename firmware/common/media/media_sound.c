@@ -138,15 +138,14 @@ int media_mixer_play(media_mixer_t *m, void *file, size_t len, int volume, bool 
     return v->id;
 }
 
-int media_mixer_stop(media_mixer_t *m, int id, int done[MEDIA_MIXER_VOICES])
+bool media_mixer_stop(media_mixer_t *m, int id)
 {
-    int n = 0;
     for (int i = 0; i < MEDIA_MIXER_VOICES; i++) {
-        if (!m->v[i].id || (id && m->v[i].id != id)) continue;
-        done[n++] = m->v[i].id;
+        if (!id || m->v[i].id != id) continue;
         end_voice(m, &m->v[i]);
+        return true;
     }
-    return n;
+    return false;
 }
 
 bool media_mixer_active(const media_mixer_t *m)

@@ -336,9 +336,8 @@ int voice_sound_ms(int id)
 void voice_stop_sound(int id)
 {
     if (!s_audio_mu) return;
-    int done[MEDIA_MIXER_VOICES];
     jv_lock(s_audio_mu);
-    media_mixer_stop(&s_mixer, id, done);
+    media_mixer_stop(&s_mixer, id);
     jv_unlock(s_audio_mu);
 }
 
