@@ -22,8 +22,9 @@ from . import scripts
 log = logging.getLogger("jarvis.faces")
 NAME = re.compile(r"^[a-z0-9_]{1,24}$")
 NORMAL = {"normal", "default", "none", "builtin", "built_in", "off"}
-ERROR_WAIT = 3.0                 # a style that fails says so within this (home.lua tries every mood
-                                 # in every phase first, one a frame: about 1.1 s; face_error)
+ERROR_WAIT = 3.0                 # at most this for home.lua's verdict on a style: it tries every mood
+                                 # (in every phase for a code style), one a frame, then says face_ok
+                                 # (about 0.25 s for a spec, 1.1 s for code) or face_error
 GEN_TRIES = 3
 # Handed to the model as a finished thought (as Jarvis's turns do: needs Splash on our chat template),
 # so it writes the library at once: measured 2026-11-30 on Prime v1.1, its own reasoning before a
@@ -140,11 +141,18 @@ async def apply(hv):
         if not await scripts.push(sess, hv.ctx, scripts.wanted(hv.ctx, sess.helmet, sess.node)):
             return sess.script_error or "the badge did not take its program"
         try:
-            return await asyncio.wait_for(waiter, ERROR_WAIT)    # (a face_error: home.lua)
+            return await asyncio.wait_for(waiter, ERROR_WAIT)    # (face_ok or face_error: home.lua)
         except asyncio.TimeoutError:
             return None
     finally:
         sess.face_waiter = None
+
+
+def passed(sess):
+    """home.lua tried the style in every mood and it drew (from scripts.handle)."""
+    w = getattr(sess, "face_waiter", None)
+    if w is not None and not w.done():
+        w.set_result(None)
 
 
 def failed(sess, text):
@@ -264,7 +272,8 @@ Every field is optional; leave out what the description does not need. Colours a
  "brows": "mood" (shown when the mood needs them) | "always" | "none",
  "motion": {"blink": milliseconds between blinks (0 = never), "bob": 0-20 (pixels the eyes float up
    and down), "bob_speed": 0.1-5, "voice_pulse": true/false (eyes swell with the voice), "jitter":
-   0-8 (a glitchy shake)},
+   0-8 (a glitchy shake), "morph": 0-2 (how much letter and glyph eyes, a letter mouth and letter extras
+   bend, slant and stretch with the mood and ripple with the voice; 1 by default, 0 keeps them rigid)},
  "moods": {"<mood>": {"color": colour, "eyes": shape, "glyph": text, "letters": [..], "mouth": shape,
    "background_color": colour}}   (only to change what the renderer does for a mood by itself),
  "extras": [{"kind": "letter" | "glyph" | "text", "value": text, "x": 0-239, "y": 0-239, "size": 7-90,
@@ -364,7 +373,7 @@ def normalize(spec):
         "motion": lambda d: _clean(d, {
             "blink": lambda v: _number(v, 0, 20000), "bob": lambda v: _number(v, 0, 20),
             "bob_speed": lambda v: _number(v, 0.1, 5), "voice_pulse": lambda v: v if isinstance(v, bool) else None,
-            "jitter": lambda v: _number(v, 0, 8)}),
+            "jitter": lambda v: _number(v, 0, 8), "morph": lambda v: _number(v, 0, 2)}),
         "moods": lambda d: {m: c for m, c in ((m, _clean(v, {
             "color": colour, "eyes": _one_of(EYES), "glyph": lambda x: _text(x, 2), "letters": _letters,
             "mouth": _one_of(MOUTHS), "background_color": colour})) for m, v in d.items() if m in MOOD_NAMES) if c}

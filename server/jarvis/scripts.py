@@ -312,9 +312,9 @@ def handle(sess, ctx, m):
             log.info("%s/%s: script event %s %s", sess.helmet, sess.node, ev["name"],
                      json.dumps(ev["data"], ensure_ascii=False)[:200])
             d = ev["data"] if isinstance(ev["data"], dict) else {}
-            if ev["name"] == "face_error":                                 # home: the face style failed
+            if ev["name"] in ("face_error", "face_ok"):                   # home: the face style's trial
                 from . import faces
-                faces.failed(sess, ev["data"])
+                faces.failed(sess, ev["data"]) if ev["name"] == "face_error" else faces.passed(sess)
             if ev["name"] == "ask_answer" and sess.asking:                # home: a tap on badge_ask's options
                 sess.asking.tapped(d)
             if sess.widget and d.get("id") == sess.widget.get("id"):     # home: the widget's end

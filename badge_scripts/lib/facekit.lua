@@ -11,7 +11,8 @@
 --              shape: round, oval, rect, rounded, hex, diamond, heart, glyph, letter
 --   mouth      {shape, width, y, letter, color}   shape: line, curve, wave, dots, letter, none
 --   brows      "mood" (default: only when a mood needs them), "always" or "none"
---   motion     {blink, bob, bob_speed, voice_pulse, jitter}
+--   motion     {blink, bob, bob_speed, voice_pulse, jitter, morph}
+--              morph 0-2: how much letters and glyphs bend, slant and stretch with the mood (1)
 --   moods      {<mood> = {color, eyes, glyph, letters, mouth, background_color}}
 --   extras     {{kind = "letter" | "glyph" | "text", value, x, y, size, color}, ...}
 local K = {}
@@ -75,6 +76,71 @@ local function letter(ch, cx, cy, h, color, sy)
   end
 end
 K.letter = letter
+
+-- a block letter bent by a warp (moods, the voice): each block of the 5 x 7 font moves on its own.
+-- w = {sx, sy, shear, bend, lean, wave, ph, dx, dy}: sx, sy stretch; shear slants it (the top moves by
+-- shear blocks); bend arches it (the outer columns move bend blocks down, up when negative); lean tilts
+-- it (the right side moves lean blocks down); wave ripples the columns (wave blocks, at phase ph)
+local function wletter(ch, cx, cy, h, color, w)
+  local rows = FONT[(ch or '?'):upper()] or FONT['?']
+  local p = max(1, floor(h / 7))
+  local pw, ph = max(1, floor(p * w.sx + 0.5)), max(1, floor(p * w.sy + 0.5))
+  local ox, oy = cx + (w.dx or 0), cy + (w.dy or 0)
+  for c = 0, 4 do
+    local u = (c - 2) / 2
+    local yc = (w.bend * u * u + w.lean * u + w.wave * sin(c * 1.3 + w.ph)) * p
+    local x = ox + (c - 2.5) * pw
+    local bit = 16 >> c
+    local r = 1
+    while r <= 7 do
+      if rows[r] & bit ~= 0 then                -- a run down the column, slanted by shear
+        local s = r
+        while r <= 7 and rows[r] & bit ~= 0 do r = r + 1 end
+        if w.shear == 0 then
+          gfx.rect(floor(x), floor(oy + (s - 4.5) * ph + yc), pw, (r - s) * ph, color)
+        else
+          for q = s, r - 1 do
+            gfx.rect(floor(x - w.shear * (q - 4) / 3 * p), floor(oy + (q - 4.5) * ph + yc), pw, ph, color)
+          end
+        end
+      else
+        r = r + 1
+      end
+    end
+  end
+end
+K.wletter = wletter
+
+-- how letters bend for a mood and phase; side: 1 the left eye, -1 the right one, 0 the middle
+-- (the inner side, toward the nose, is +x for the left eye); amount: the spec's motion.morph
+local function warp(mood, phase, level, t, side, amount)
+  local sx, sy, shear, bend, lean, wave, dx, dy = 1, 1, 0, 0, 0, 0, 0, 0
+  if mood == 'happy' then
+    sx, sy, bend, dy = 1.1, 0.85, -0.6, -floor(abs(sin(t / 260)) * 4)
+  elseif mood == 'sad' then
+    sy, bend, lean, dy = 0.9, 0.6, -0.5 * side, 4
+  elseif mood == 'angry' then
+    sx, sy, shear, lean, dx = 1.12, 0.9, -0.6 * side, 0.5 * side, ((t // 70) % 2) * 2 - 1
+  elseif mood == 'surprised' then
+    sx, sy, dy = 0.85, 1.3, -6
+  elseif mood == 'sleepy' then
+    sy, lean, dy = 0.3, 0.4, 6
+  elseif mood == 'thinking' then
+    sx, shear, dy = 0.95, 0.7, side == -1 and -6 or 0
+  else
+    sy = 1 + 0.04 * sin(t / 600)                  -- neutral: breathing
+  end
+  if phase == 'speaking' then
+    wave = 0.2 + level / 120
+    sy = sy * (1 + level / 400)
+  elseif phase == 'listening' then
+    local b = 1 + 0.06 * sin(t / 200)
+    sx, sy = sx * b, sy * b
+  end
+  local a = amount
+  return {sx = 1 + (sx - 1) * a, sy = 1 + (sy - 1) * a, shear = shear * a, bend = bend * a, lean = lean * a,
+    wave = wave * a, ph = t / 90, dx = floor(dx * a), dy = floor(dy * a)}
+end
 
 -- shapes on the unit square (x, y in -1..1, y down)
 local function heart(x, y)
@@ -301,6 +367,7 @@ function K.new(spec)
   local blink = floor(num(mo.blink, 4200, 0, 20000))
   local bob, bob_speed = num(mo.bob, 0, 0, 20), num(mo.bob_speed, 1, 0.1, 5)
   local pulse, jitter = mo.voice_pulse ~= false, num(mo.jitter, 0, 0, 8)
+  local morph = num(mo.morph, 1, 0, 2)               -- how much letters bend with the mood
   local brows = spec.brows or 'mood'
   local moods = type(spec.moods) == 'table' and spec.moods or {}
   local extras = type(spec.extras) == 'table' and spec.extras or {}
@@ -316,21 +383,24 @@ function K.new(spec)
     return r
   end
 
-  local function draw_eye(i, cx, cy, mood, mm, color, k, scale, t)
+  local function draw_eye(i, cx, cy, mood, mm, color, k, scale, t, phase, level)
     local eshape = mm.eyes or shape
     if eshape == 'glyph' or eshape == 'letter' then
       if mood == 'love' and not mm.eyes then
         draw_runs(eye_runs('love', 'heart', 1, false), cx, cy, 1, scale, i == 2, color)
         return
       end
-      local sy = k * (mood == 'sleepy' and 0.25 or mood == 'happy' and 0.6 or 1)
+      local w = warp(mood, phase, level, t, i == 1 and 1 or -1, morph)
+      w.sy = w.sy * k
+      if morph == 0 and mood == 'sleepy' then w.sy = 0.25 * k elseif morph == 0 and mood == 'happy' then w.sy = 0.6 * k end
+      local sy = w.sy
       if eshape == 'letter' then
         local L = mm.letters or e.letters or {'O', 'O'}
-        letter(tostring(L[i] or L[1] or 'O'), cx, cy, floor(size * scale), color, sy)
+        wletter(tostring(L[i] or L[1] or 'O'), cx, cy, floor(size * scale), color, w)
       else
         local g = tostring(mm.glyph or e.glyph or 'O')
         if FONT[g:upper()] then                         -- big and bold, in the block font
-          letter(g, cx, cy, floor(size * scale), color, sy)
+          wletter(g, cx, cy, floor(size * scale), color, w)
         elseif sy < 0.5 then gfx.rect(cx - 14, cy, 28, 4, color)
         else
           local big = not g:find('[\128-\255]')     -- (size 32 has English letters and digits only)
@@ -378,7 +448,8 @@ function K.new(spec)
     if phase == 'speaking' then
       local o = 4 + floor(level * 0.32)
       if ms == 'letter' then
-        letter(tostring(m.letter or 'O'), 120, my, 28 + floor(level * 0.25), color, 1)
+        local w = warp(mood, phase, level, t, 0, max(morph, 0.5))
+        wletter(tostring(m.letter or 'O'), 120, my, 28 + floor(level * 0.25), color, w)
       else
         gfx.rect(120 - floor(mw * 0.3), my - o // 2, floor(mw * 0.6), o, color)
       end
@@ -386,8 +457,9 @@ function K.new(spec)
     end
     if ms == 'none' then return end
     if ms == 'letter' then
-      local sy = mood == 'surprised' and 1.3 or mood == 'sleepy' and 0.4 or 1
-      letter(tostring(m.letter or 'I'), 120, my, 28, color, sy)
+      local w = warp(mood, phase, level, t, 0, morph)
+      if morph == 0 then w.sy = mood == 'surprised' and 1.3 or mood == 'sleepy' and 0.4 or 1 end
+      wletter(tostring(m.letter or 'I'), 120, my, 28, color, w)
       return
     end
     local th = max(3, floor(mw / 14))
@@ -412,11 +484,13 @@ function K.new(spec)
     end
   end
 
-  local function draw_extras(color)
+  local function draw_extras(color, mood, phase, level, t)
     for _, x in ipairs(extras) do
       local c = col(x.color, color)
       local px, py = floor(num(x.x, 120, 0, 239)), floor(num(x.y, 120, 0, 239))
-      if x.kind == 'letter' then letter(tostring(x.value or 'T'), px, py, floor(num(x.size, 28, 7, 90)), c, 1)
+      if x.kind == 'letter' then
+        local side = px < 100 and 1 or px > 140 and -1 or 0
+        wletter(tostring(x.value or 'T'), px, py, floor(num(x.size, 28, 7, 90)), c, warp(mood, phase, level, t, side, morph))
       elseif x.kind == 'glyph' then
         local g = tostring(x.value or '*')
         local big = not g:find('[\128-\255]')
@@ -425,7 +499,7 @@ function K.new(spec)
     end
   end
 
-  local style = {}
+  local style = {kit = true}                      -- (home.lua: a facekit style)
   function style.draw(s, dt)
     local t, mood, phase, level = s.t or 0, s.mood or 'neutral', s.phase or 'idle', s.level or 0
     local mm = type(moods[mood]) == 'table' and moods[mood] or {}
@@ -435,7 +509,7 @@ function K.new(spec)
     if S.scanlines then
       for y = 0, 239, 4 do gfx.rect(0, y, 240, 1, S.scan) end
     end
-    draw_extras(color)
+    draw_extras(color, mood, phase, level, t)
     local k = 1                                   -- blink: the eyes close for 150 ms
     if blink > 0 and mood ~= 'sleepy' then
       local b = t % blink
@@ -447,7 +521,7 @@ function K.new(spec)
     local jx = jitter > 0 and (t // 90) % 11 == 0 and floor(jitter * sin(t)) or 0
     for i = 1, 2 do
       local cx, cy = 120 + (i == 1 and -1 or 1) * gap // 2 + jx, ey + dy
-      draw_eye(i, cx, cy, mood, mm, color, k, scale, t)
+      draw_eye(i, cx, cy, mood, mm, color, k, scale, t, phase, level)
       draw_brow(i, cx, cy, mood, color)
     end
     draw_mouth(mood, phase, level, col(m.color, color), t, mm)

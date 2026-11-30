@@ -689,7 +689,18 @@ async def main():
               const p = g.getImageData(Math.round(144 * c.width / 360), Math.round(170 * c.height / 360), 1, 1).data;
               return p[0] > 200 && p[1] < 60 && p[2] > 200 ? 'magenta' : p[0] < 60 && p[1] > 200 && p[2] > 200 ? 'cyan' : 'other';
             }""")
+        from jarvis import faces as faces_mod
+        applied, real_apply = [], faces_mod.apply
+
+        async def timed_apply(hv):
+            t0 = time.monotonic()
+            r = await real_apply(hv)
+            applied.append((round(time.monotonic() - t0, 2), r))
+            return r
+        faces_mod.apply = timed_apply
         said_f = await chat_turn("make my face style magenta squares, broken at first")
+        faces_mod.apply = real_apply
+        print(f"   face style: on the badge and tried in {applied and applied[0][0]} s")
         await asyncio.sleep(0.5)
         idle_px = await face_px()
         await page.locator("#left").screenshot(path=str(SHOTS / "1e_face_style.png"))
@@ -712,12 +723,13 @@ async def main():
         check("a face style made on request: Jarvis's model describes it (a facekit spec; its first answer does "
               "not parse and goes back to be fixed), the badge's home draws it with facekit, also while Jarvis "
               "thinks and speaks (its eyes stay); it is kept by name, with its spec; 'normal' brings the built-in "
-              "face back",
-              "Face:" in said_f and tries == [1, 2] and idle_px == "magenta" and ("speaking", "magenta") in busy_px
+              "face back; the badge's verdict on it (face_ok after each mood once) comes within a second",
+              "Face:" in said_f and tries == [1, 2] and len(applied) == 1 and applied[0][1] is None
+              and applied[0][0] < 1.0 and idle_px == "magenta" and ("speaking", "magenta") in busy_px
               and "test_squares.lua" in kept and "test_squares.json" in kept and "current.txt" in kept
               and normal_px == "other" and (tmp / "face_styles/current.txt").read_text().strip() == ""
               and "Face:" in said_n,
-              (said_f, tries, idle_px, busy_px, kept, normal_px, said_n))
+              (said_f, tries, applied, idle_px, busy_px, kept, normal_px, said_n))
         # realtime: a program draws where the finger is, every frame (on "frame", touch(), gfx);
         # from the press to the green square on the page's screen, counted in display frames
         rt = ("gfx.clear('black') gfx.present() "

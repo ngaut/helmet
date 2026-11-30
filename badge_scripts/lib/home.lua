@@ -97,16 +97,20 @@ if okf and type(style) == 'table' and type(style.draw) == 'function' then
   local st = {mood = 'neutral', phase = 'idle', level = 0, t = 0}
   local acc, showing, failed = 0, false, false
   -- First, every mood in every phase once (one a frame, before the real frame): a style that
-  -- fails in a mood it was not tried in is caught now, while Jarvis still listens for face_error.
+  -- fails in a mood it was not tried in is caught now, while Jarvis waits for face_ok or
+  -- face_error. A facekit style (style.kit) needs only each mood once: its phases only move what
+  -- every mood draws, and facekit's own tests try them all (about 0.25 s instead of 1 s).
   local MOODS = {'neutral', 'happy', 'sad', 'angry', 'surprised', 'sleepy', 'thinking', 'love'}
   local PHASES = {'idle', 'listening', 'thinking', 'speaking'}
-  local tried = 0
+  local tries = style.kit and #MOODS or #MOODS * #PHASES
+  local tried, told = 0, false              -- (told: face_ok sent)
   core.listen('mood', function(m) st.mood = m end)
   core.listen('phase', function(p) st.phase = p end)
   core.listen('frame', function(dt)
     if failed then return end
     if w or core.app_screen then                 -- a widget, or the program's own screen
       if showing then showing = false gfx.face(false) end
+      if not told then told = true send('face_ok', 0) end   -- (Jarvis need not wait: tried later)
       return
     end
     acc = acc + (dt or 16)
@@ -114,8 +118,8 @@ if okf and type(style) == 'table' and type(style.draw) == 'function' then
     st.t, st.level, st.dt = now(), voice_level(), acc
     acc = 0
     local ok, err = true, nil
-    if tried < #MOODS * #PHASES then
-      local m, p = MOODS[tried % #MOODS + 1], PHASES[tried // #MOODS + 1]
+    if tried < tries then
+      local m, p = MOODS[tried % #MOODS + 1], style.kit and 'speaking' or PHASES[tried // #MOODS + 1]
       tried = tried + 1
       ok, err = pcall(style.draw, {mood = m, phase = p, level = p == 'speaking' and 60 or 0, t = st.t, dt = 33}, 33)
       if not ok then err = 'in mood ' .. m .. ', phase ' .. p .. ': ' .. tostring(err) end
@@ -128,6 +132,7 @@ if okf and type(style) == 'table' and type(style.draw) == 'function' then
       core.release()
       return
     end
+    if tried == tries and not told then told = true send('face_ok', tries) end
     gfx.face(true)
     showing = true
     core.present()
