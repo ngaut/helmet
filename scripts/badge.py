@@ -14,6 +14,7 @@ import argparse
 import datetime
 import glob
 import hashlib
+import json
 import os
 import re
 import struct
@@ -25,9 +26,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIRMWARES = {"ear-motion": "right ear: head tracker for motion games (Bluetooth)",
              "ear-voice": "left ear: Jarvis's face, microphone and speaker (Wi-Fi)"}
 BACKUPS = os.path.join(ROOT, "logs", "backups")
-# Controllers the visor receiver (ESP32-C3, esp32c3supermini 28eb327) accepts: its build-time list.
-VISOR_PAIRED = {"00:00:00:00:00:00": "Sugarat 1 (SERVO_PEER_MAC)", "00:00:00:00:00:00": "Sugarat 2 (SERVO_ADDITIONAL_PEER_MAC)",
-                "00:00:00:00:00:00": "AMOLED 1.75 (SERVO_AMOLED_PEER_MAC)"}
+# This helmet's hardware addresses, private (not in git): {"visor_receiver": "<MAC>",
+# "visor_controllers": {"<MAC>": "<what it is>", ...}}: the receiver's own Wi-Fi MAC, which the
+# left badge sends to, and the controllers the receiver was built to accept (firmware/visor-receiver).
+LOCAL_HW = os.path.join(ROOT, "local", "hardware.json")
+# The receiver's MAC in the published ear-voice image (Kconfig JV_VISOR_RECEIVER_MAC): flash puts
+# this helmet's in its place.
+RECEIVER_PLACEHOLDER = b"00:00:00:00:00:00"
+MAC_RE = re.compile(r"^(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
 CHIP = "esp32s3"
 BAUD = "921600"
 FLASH_BYTES = 32 * 1024 * 1024
@@ -38,7 +44,91 @@ DATA_SUB = {0x00: "ota", 0x01: "phy", 0x02: "nvs", 0x03: "coredump", 0x04: "nvs_
             0x81: "fat", 0x82: "spiffs", 0x83: "littlefs"}
 
 
+# ---------------------------------------------------------------- this helmet's addresses
+def local_hw(path=None):
+    try:
+        with open(path or LOCAL_HW) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_local_hw(d, path=None):
+    path = path or LOCAL_HW
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(d, f, indent=1)
+
+
+def visor_paired(path=None):
+    c = local_hw(path).get("visor_controllers") or {}
+    return {str(k).lower(): str(v) for k, v in c.items()} if isinstance(c, dict) else {}
+
+
+def receiver_mac(path=None, ask=input):
+    """The visor receiver's MAC for the left badge: local/hardware.json, else asked once and kept."""
+    d = local_hw(path)
+    mac = str(d.get("visor_receiver") or "")
+    if MAC_RE.match(mac):
+        print(f"Visor receiver: {mac} (local/hardware.json)")
+        return mac.upper()
+    mac = ask("The visor receiver's Wi-Fi MAC (aa:bb:cc:dd:ee:ff; Enter: no visor for now): ").strip()
+    if not mac:
+        return None
+    if not MAC_RE.match(mac):
+        sys.exit(f"Not a MAC: {mac}")
+    d["visor_receiver"] = mac.upper()
+    save_local_hw(d, path)
+    print("Kept in local/hardware.json (private: not in git).")
+    return mac.upper()
+
+
 # ---------------------------------------------------------------- pure helpers (tested in the cloud)
+def image_layout(data):
+    """An ESP-IDF app image: (offset of its checksum byte, whether a SHA-256 follows it, [(offset, length)]
+    of the segments' data). Header 24 bytes; each segment an 8-byte header and its data; then padding
+    so the checksum is the last byte of a 16-byte block."""
+    if len(data) < 24 or data[0] != 0xE9:
+        raise ValueError("not an ESP-IDF app image")
+    n, pos, segs = data[1], 24, []
+    for _ in range(n):
+        _, length = struct.unpack("<II", data[pos:pos + 8])
+        segs.append((pos + 8, length))
+        pos += 8 + length
+    chk = pos + (15 - pos % 16)
+    return chk, bool(data[23]), segs
+
+
+def image_ok(data):
+    """True when the image's checksum (and its SHA-256, if appended) are right."""
+    chk, hashed, segs = image_layout(data)
+    x = 0xEF
+    for off, length in segs:
+        for b in data[off:off + length]:
+            x ^= b
+    if data[chk] != x:
+        return False
+    return not hashed or hashlib.sha256(data[:chk + 1]).digest() == data[chk + 1:chk + 33]
+
+
+def patch_image(data, old, new):
+    """The image with `old` (found exactly once) replaced by `new` of the same length, its checksum
+    and appended SHA-256 recomputed, so the bootloader accepts it."""
+    if len(old) != len(new):
+        raise ValueError("the replacement must have the same length")
+    if data.count(old) != 1:
+        raise ValueError(f"{old!r} is in the image {data.count(old)} times, not once")
+    out = bytearray(data.replace(old, new))
+    chk, hashed, segs = image_layout(out)
+    x = 0xEF
+    for off, length in segs:
+        for b in out[off:off + length]:
+            x ^= b
+    out[chk] = x
+    if hashed:
+        out[chk + 1:chk + 33] = hashlib.sha256(bytes(out[:chk + 1])).digest()
+    return bytes(out)
 def parse_partitions(raw):
     """ESP-IDF partition table: 32-byte entries, magic bytes AA 50, ends at 0xFFFF or the MD5 entry (0xEBEB)."""
     out = []
@@ -141,10 +231,13 @@ def inspect(port):
     name = app_name(read(port, factory["offset"], 0x100)) if factory else None
     launcher = is_launcher(parts, name)
     print(f"\nChip: {chip}\nMAC: {mac}\nFlash: {size}")
-    slot = VISOR_PAIRED.get(mac.lower())
-    print("Visor receiver: this MAC is the Wi-Fi STA MAC; " + (f"it is in the receiver's list as {slot}." if slot else
-          "it is NOT in the receiver's list: as the left badge it cannot move the visor until the receiver is "
-          "rebuilt with it (firmware/visor-receiver)."))
+    paired = visor_paired()
+    slot = paired.get(mac.lower())
+    print("Visor receiver: this MAC is the Wi-Fi STA MAC; " + (
+        f"it is in the receiver's list as {slot}." if slot else
+        "local/hardware.json lists none of the receiver's controllers yet (see firmware/visor-receiver)." if not paired else
+        "it is NOT in the receiver's list: as the left badge it cannot move the visor until the receiver is "
+        "rebuilt with it (firmware/visor-receiver)."))
     print("Partitions:")
     for p in parts:
         print(f"  {p['label']:<12} {p['type']:<5} {p['subtype']:<10} 0x{p['offset']:07x}  {p['size'] // 1024} KiB")
@@ -218,6 +311,17 @@ def flash(port, skip_backup, firmware):
         print("\nPlan: write the full firmware: bootloader, partition table, app, boot selection.")
         print("  The partition table changes, so the current app" + (" and the launcher" if dev["launcher"] else "")
               + " will be replaced. The app data partition is not written.")
+    if firmware == "ear-voice":                 # this helmet's visor receiver goes into the app image
+        mac = receiver_mac()
+        app = next(f for off, f in files if off == app_off)
+        data = open(app, "rb").read()
+        if mac:
+            patched = os.path.join(tempfile.mkdtemp(), os.path.basename(app))
+            with open(patched, "wb") as fo:
+                fo.write(patch_image(data, RECEIVER_PLACEHOLDER, mac.encode()))
+            writes = [(off, patched if f == app else f) for off, f in writes]
+        else:
+            print("No visor receiver: the badge runs without the visor link (flash again to add it).")
     for off, f in writes:
         print(f"  0x{off:07x}  {os.path.relpath(f, ROOT)}  ({os.path.getsize(f)} bytes)")
     if dev["launcher"]:

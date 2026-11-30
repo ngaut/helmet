@@ -32,3 +32,5 @@ badge_apps/*/
 # face styles Jarvis writes on request (faces.py): local data
 face_styles/
 dist/
+local/
+firmware/reactor/dist/

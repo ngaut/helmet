@@ -16,6 +16,6 @@ changes that:
 - `servo_radio` gets a hook for packets that are not from the receiver (the lighting frames);
   the lighting broadcast uses the current channel instead of a fixed 6.
 
-`dist/sugarat_reactor.bin` is the patched app image (ESP-IDF 5.5.4), installed into a launcher
-slot like the original `firmware/sugarat_reactor.bin` of that branch. `build.sh` rebuilds it
-from the branch and the patch. Not tested on the hardware yet.
+`build.sh` builds the patched app image (ESP-IDF 5.5.4) into `dist/sugarat_reactor.bin`, installed
+into a launcher slot like the original `firmware/sugarat_reactor.bin` of that branch. The image is
+not kept in git: it carries the receiver's address from the branch's configuration. Not tested on the hardware yet.

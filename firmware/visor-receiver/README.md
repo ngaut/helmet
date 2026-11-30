@@ -2,8 +2,10 @@
 
 The visor receiver is JonahXplorer/esp32c3supermini (`esp32c3/`, commit `28eb327`). It accepts
 commands only from up to three controllers, by Wi-Fi STA MAC, fixed when it is built:
-`SERVO_PEER_MAC` 00:00:00:00:00:00 (Sugarat 1), `SERVO_ADDITIONAL_PEER_MAC` 00:00:00:00:00:00
-(Sugarat 2), `SERVO_AMOLED_PEER_MAC` 00:00:00:00:00:00 (AMOLED 1.75).
+`SERVO_PEER_MAC` (Sugarat 1), `SERVO_ADDITIONAL_PEER_MAC` (Sugarat 2), `SERVO_AMOLED_PEER_MAC`
+(AMOLED 1.75). This helmet's addresses are private and stay out of git: `local/hardware.json`
+keeps the receiver's own MAC (`visor_receiver`, which `8-badge-flash` writes into the left badge's
+image) and its controllers (`visor_slots`, `visor_controllers`).
 
 Check the left badge with `7-badge-inspect`: it prints the MAC and whether it is in this list.
 If it is, nothing needs to change here. If not:

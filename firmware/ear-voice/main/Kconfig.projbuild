@@ -12,6 +12,10 @@ config JV_VISOR_RECEIVER_MAC
     string "Visor receiver Wi-Fi STA MAC"
     depends on JV_VISOR
     default "00:00:00:00:00:00"
+    help
+        Left as 00:00:00:00:00:00 in the published image: scripts/badge.py flash writes this
+        helmet's receiver MAC there (from local/hardware.json, which is not in git). Without
+        one, the badge runs without the visor link.
 
 config JV_VISOR_OPEN_SPEED
     int "Visor servo speed when opening (5-50)"

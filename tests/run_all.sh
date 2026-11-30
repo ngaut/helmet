@@ -11,6 +11,7 @@ python3 tests/test_grants.py | tail -1
 python3 tests/test_sim_web.py | tail -1
 python3 tests/test_sim_virtual.py | tail -1
 python3 tests/test_cloud.py | tail -1
+python3 tests/test_badge_tool.py | tail -1
 python3 tests/test_extension.py | tail -2 | head -1
 bash firmware/common/helmet_light/tests/run.sh | tail -1
 bash firmware/common/badge_script/tests/run.sh | tail -1

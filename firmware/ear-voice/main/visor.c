@@ -37,6 +37,7 @@ static struct { uint8_t glow; lighting_style_t style; } s_shown;
 static portMUX_TYPE s_shown_lock = portMUX_INITIALIZER_UNLOCKED;
 static bool s_started;
 static uint8_t s_receiver[ESP_NOW_ETH_ALEN];
+static bool s_has_receiver;          /* false: the image's MAC is the placeholder 00:00:00:00:00:00 */
 static QueueHandle_t s_inbox;
 
 /* Wi-Fi task: servo replies from the receiver, lighting broadcasts from anyone (a reactor). */
@@ -53,6 +54,7 @@ static void on_receive(const esp_now_recv_info_t *info, const uint8_t *data, int
 
 static void send_packet(const jv_servo_msg_t *m, void *user)
 {
+    if (!s_has_receiver) return;          /* (never answers, so the visor cap never comes) */
     jv_servo_msg_t out = *m;
     uint8_t primary = 0;
     wifi_second_chan_t second;
@@ -110,6 +112,10 @@ esp_err_t visor_start(jv_client_t *client, const char *base_caps)
         ESP_LOGE(TAG, "bad receiver MAC \"%s\"", CONFIG_JV_VISOR_RECEIVER_MAC);
         return ESP_ERR_INVALID_ARG;
     }
+    /* The published image holds 00:00:00:00:00:00: scripts/badge.py flash writes this helmet's
+       receiver MAC (local/hardware.json) in its place. Without one, everything but the visor runs. */
+    static const uint8_t none[ESP_NOW_ETH_ALEN] = {0};
+    s_has_receiver = memcmp(s_receiver, none, sizeof none) != 0;
     uint8_t own[6];
     esp_wifi_get_mac(WIFI_IF_STA, own);
     /* The receiver must list this MAC as a controller (its SERVO_*_PEER_MAC build options). */
@@ -121,7 +127,8 @@ esp_err_t visor_start(jv_client_t *client, const char *base_caps)
     if (err != ESP_OK) return err;
     esp_now_peer_info_t peer = {.channel = 0, .ifidx = WIFI_IF_STA, .encrypt = false};   /* 0 = current channel */
     memcpy(peer.peer_addr, s_receiver, sizeof s_receiver);
-    err = esp_now_add_peer(&peer);
+    err = s_has_receiver ? esp_now_add_peer(&peer) : ESP_OK;
+    if (!s_has_receiver) ESP_LOGW(TAG, "no visor receiver MAC in this image: the visor stays off");
     if (err == ESP_OK) {
         memcpy(peer.peer_addr, BROADCAST, sizeof BROADCAST);          /* lighting frames, visor status */
         err = esp_now_add_peer(&peer);
