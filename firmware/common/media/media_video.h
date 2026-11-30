@@ -35,14 +35,16 @@ typedef struct {
     int w, h;
     uint32_t frames, frame_us;
     uint32_t audio_at, audio_len;
+    uint32_t size;                                 /* the file's bytes */
 } media_video_t;
 
 /* Read the header of a file of file_len bytes (head: its first MEDIA_VIDEO_HEADER bytes). NULL, or
    why the badge cannot play it (a static string). */
 const char *media_video_parse(const uint8_t *head, size_t file_len, media_video_t *out);
 
-/* Check the index (frames + 1 offsets, as read from the file; turned to the CPU's order in place)
-   and find the largest frame. NULL, or why it is damaged. */
+/* Check the index (frames + 1 offsets, as read from the file; turned to the CPU's order in place:
+   the frames in order, inside the file, before the sound) and find the largest frame. NULL, or why
+   it is damaged. */
 const char *media_video_index(const media_video_t *v, uint32_t *index, size_t *largest);
 
 /* The frame to show at ms into the video (looping: from the start again; not: the last one). */

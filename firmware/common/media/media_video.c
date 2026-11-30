@@ -12,8 +12,10 @@ const char *media_video_parse(const uint8_t *head, size_t file_len, media_video_
 {
     memset(out, 0, sizeof *out);
     if (file_len < MEDIA_VIDEO_HEADER || memcmp(head, "VID1", 4)) return "not a video (the app builder converts them)";
+    if (file_len > UINT32_MAX) return "a video is at most 4 GB";
     media_video_t v = {.w = head[4] | head[5] << 8, .h = head[6] | head[7] << 8, .frames = le32(head + 8),
-                       .frame_us = le32(head + 12), .audio_at = le32(head + 16), .audio_len = le32(head + 20)};
+                       .frame_us = le32(head + 12), .audio_at = le32(head + 16), .audio_len = le32(head + 20),
+                       .size = (uint32_t)file_len};
     if (v.w < 1 || v.h < 1 || v.w > MEDIA_VIDEO_MAX_SIDE || v.h > MEDIA_VIDEO_MAX_SIDE)
         return "a video is at most 240 x 240";
     if (v.frames < 1 || v.frames > MEDIA_VIDEO_MAX_FRAMES) return "a video has 1 to 18000 frames";
@@ -29,10 +31,10 @@ const char *media_video_parse(const uint8_t *head, size_t file_len, media_video_
 const char *media_video_index(const media_video_t *v, uint32_t *index, size_t *largest)
 {
     uint32_t start = MEDIA_VIDEO_HEADER + (v->frames + 1) * 4;
-    uint32_t end = v->audio_len ? v->audio_at : UINT32_MAX;
+    uint32_t end = v->audio_len ? v->audio_at : v->size;
     *largest = 0;
     for (uint32_t i = 0; i <= v->frames; i++) index[i] = le32((const uint8_t *)&index[i]);
-    if (index[0] != start || index[v->frames] > end) return "a damaged video (its index)";
+    if (index[0] != start || index[v->frames] > end) return "a damaged video (its index, or cut short)";
     for (uint32_t i = 0; i < v->frames; i++) {
         if (index[i + 1] <= index[i]) return "a damaged video (its index)";
         size_t n = index[i + 1] - index[i];

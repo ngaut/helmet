@@ -71,7 +71,7 @@ _LUA_TOKEN = re.compile(r"""
 PICTURES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}
 SOUNDS = {".wav", ".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac", ".aif", ".aiff", ".caf"}
 VIDEOS = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}
-VIDEO_SIDE, VIDEO_QUALITY, VIDEO_FPS, MAX_VIDEO_FPS = 240, 75, 15, 30     # media_video.h
+VIDEO_SIDE, VIDEO_QUALITY, VIDEO_FPS, MAX_VIDEO_FPS = 240, 4, 15, 30      # media_video.h; ffmpeg's -q:v
 MAX_VIDEO_FRAMES, MAX_VIDEO_FRAME = 30 * 600, 128 * 1024
 MAX_SOUND_S = 240               # badge_script.h: a sound is at most 2 MB (IMA ADPCM, 16 kHz: 4 min 22 s)
 MAX_FILES, MAX_FILE, MAX_APP, MAX_MANIFEST = 256, 12 * 1024 * 1024, 14 * 1024 * 1024, 48 * 1024   # apps.c
@@ -315,92 +315,71 @@ def ffmpeg_path():
     return found
 
 
-def _ffmpeg():
-    found = ffmpeg_path()
-    if not found:
-        raise ValueError("converting a video needs ffmpeg (pip install imageio-ffmpeg, or brew install ffmpeg)")
-    return found
-
-
-def _source_fps(src):
-    """The video's frame rate as ffmpeg reports it, None when it does not say."""
+def _source_fps(ffmpeg, src):
+    """The video's frame rate as ffmpeg reports it, None when it does not say. Raises ValueError
+    when it is not a video."""
     import subprocess
-    r = subprocess.run([_ffmpeg(), "-hide_banner", "-i", str(src)], capture_output=True, timeout=60)
-    text = r.stderr.decode(errors="replace")
+    text = subprocess.run([ffmpeg, "-hide_banner", "-i", str(src)], capture_output=True, timeout=60).stderr.decode(errors="replace")
     if not re.search(r"Stream #\S+.*Video:", text):
         raise ValueError("not a video ffmpeg reads")
     m = re.search(r"Video:.*?([\d.]+) fps", text) or re.search(r"Video:.*?([\d.]+) tbr", text)
     return float(m.group(1)) if m and float(m.group(1)) > 0 else None
 
 
-def _png_frames(stream):
-    """The PNG pictures in a stream of them, one after another, as they come."""
-    end = b"IEND\xaeB`\x82"
+def _jpeg_frames(stream):
+    """The JPEGs in ffmpeg's stream of them, as they come (each ends at the first FF D9: ffmpeg's
+    carry no thumbnails, and the coded data never holds one)."""
     buf = b""
-    while True:
-        chunk = stream.read(1 << 16)
-        if chunk:
-            buf += chunk
-        while (i := buf.find(end)) >= 0:
-            yield buf[:i + len(end)]
-            buf = buf[i + len(end):]
-        if not chunk:
-            return
+    while chunk := stream.read(1 << 16):
+        buf += chunk
+        while (i := buf.find(b"\xff\xd9")) >= 0:
+            yield buf[:i + 2]
+            buf = buf[i + 2:]
 
 
 def _video(data, suffix, max_side, fps_max):
-    """A video file -> (the badge's video format, note). Frames fit in max_side x max_side (at
-    most 240 x 240), at the video's rate or fps_max a second, whichever is less; the sound is
-    made as long as the frames. Raises ValueError."""
+    """A video file -> (the badge's video format, note). Frames: baseline JPEGs from ffmpeg that fit
+    in max_side x max_side (at most 240 x 240), at the video's rate or fps_max a second, whichever
+    is less; the sound (_decoded) made as long as the frames. Raises ValueError."""
     import subprocess
     import tempfile
     import numpy as np
     from PIL import Image
+    ffmpeg = ffmpeg_path()
+    if not ffmpeg:
+        raise ValueError("converting a video needs ffmpeg (brew install ffmpeg, or pip install imageio-ffmpeg)")
     side = min(max_side, VIDEO_SIDE)
     with tempfile.TemporaryDirectory() as d:
         src = Path(d) / f"in{suffix}"
         src.write_bytes(data)
-        fps = min(fps_max, _source_fps(src) or fps_max)
-        frame_us = int(round(1e6 / fps))
+        frame_us = int(round(1e6 / min(fps_max, _source_fps(ffmpeg, src) or fps_max)))
         vf = f"fps={1e6 / frame_us:.6f},scale='min(iw,{side})':'min(ih,{side})':force_original_aspect_ratio=decrease"
-        cmd = [_ffmpeg(), "-v", "error", "-i", str(src), "-an", "-vf", vf, "-f", "image2pipe", "-c:v", "png", "-"]
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        frames, size, total = [], None, 0
+        proc = subprocess.Popen([ffmpeg, "-v", "error", "-i", str(src), "-an", "-vf", vf, "-pix_fmt", "yuvj420p",
+                                 "-c:v", "mjpeg", "-q:v", str(VIDEO_QUALITY), "-f", "image2pipe", "-"],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        frames, total = [], 0
         try:
-            for png in _png_frames(proc.stdout):
-                im = Image.open(io.BytesIO(png)).convert("RGB")
-                size = size or im.size
-                if im.size != size:
-                    im = im.resize(size)
-                buf = io.BytesIO()
-                im.save(buf, "JPEG", quality=VIDEO_QUALITY, progressive=False, optimize=False)
-                frames.append(buf.getvalue())
-                total += len(frames[-1])
+            for f in _jpeg_frames(proc.stdout):
+                frames.append(f)
+                total += len(f)
+                if len(f) > MAX_VIDEO_FRAME:
+                    raise ValueError("a frame over 128 KB")
                 if len(frames) > MAX_VIDEO_FRAMES or total > MAX_FILE:
                     raise ValueError(f"too long for the badge: over {len(frames) * frame_us / 1e6:.0f} s, "
                                      f"{total // 1024} KB (a file is at most {MAX_FILE // 1024 // 1024} MB)")
-                if len(frames[-1]) > MAX_VIDEO_FRAME:
-                    raise ValueError("a frame over 128 KB")
         finally:
             proc.kill()
-            err = proc.stderr.read().decode(errors="replace").strip()
             proc.wait()
-        if not frames:
-            raise ValueError(f"no frames ({err[:120] or 'ffmpeg made none'})")
-        dst = Path(d) / "sound.wav"
-        r = subprocess.run([_ffmpeg(), "-v", "error", "-y", "-i", str(src), "-vn", "-ac", "1", "-ar", str(RATE),
-                            "-c:a", "pcm_s16le", str(dst)], capture_output=True, timeout=600)
-        pcm = None
-        if not r.returncode and dst.is_file():
-            import wave
-            with wave.open(str(dst)) as w:
-                pcm = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2")
+    if not frames:
+        raise ValueError("ffmpeg made no frames of it")
+    try:
+        pcm = _decoded(data, suffix)
+    except ValueError:                      # no sound in it
+        pcm = np.zeros(0, dtype=np.int16)
     n = len(frames) * frame_us * RATE // 1000000
-    audio = b""
-    if pcm is not None and len(pcm) and np.abs(pcm).max() > 0:
-        pcm = np.concatenate([pcm[:n], np.zeros(max(0, n - len(pcm)), dtype=np.int16)])
-        audio = ima_encode(pcm)
-    w, h = size
+    audio = ima_encode(np.concatenate([pcm[:n], np.zeros(max(0, n - len(pcm)), dtype=np.int16)])) \
+        if len(pcm) and np.abs(pcm).max() > 0 else b""
+    w, h = Image.open(io.BytesIO(frames[0])).size
     secs = len(frames) * frame_us / 1e6
     return video_file(frames, w, h, frame_us, audio), \
         f"video {w}x{h}, {1e6 / frame_us:.3g} fps, {secs:.1f} s, {'with sound' if audio else 'silent'}"

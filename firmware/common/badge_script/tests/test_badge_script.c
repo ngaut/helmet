@@ -149,19 +149,16 @@ static char *af(const char *app, const char *path, size_t *len, void *u)
 
 /* A speaker: media_sound's mixer, rendered by the test */
 static media_mixer_t mixer;
-static int plays, stops_all;
 static void mixer_free(void *f) { free(f); }
 static int sp(void *file, size_t len, int volume, bool loop, const char **why, void *u)
 {
     (void)u;
-    plays++;
     return media_mixer_play(&mixer, file, len, volume, loop, why);
 }
 static void ss(int id, void *u)
 {
     (void)u;
     int done[MEDIA_MIXER_VOICES];
-    if (!id) stops_all++;
     media_mixer_stop(&mixer, id, done);
 }
 
@@ -656,7 +653,6 @@ int main(void)
     }
     media_mixer_init(&mixer, 256, mixer_free);
     reset();
-    plays = stops_all = 0;
     e = badge_script_load(s, "snd", "app 'game' local a = sound.play('tone.wav') local b = sound.play('flat.wav', {volume = 50, loop = true}) "
                                     "print('ids', a ~= nil, b ~= nil, sound.playing(), sound.playing(a)) "
                                     "print(sound.play('nothing.wav')) print(sound.play('level.txt')) "
@@ -679,9 +675,8 @@ int main(void)
     CHECK(strstr(logbuf, "done\ttrue\tfalse\ttrue") && strstr(logbuf, "after\tfalse") && !media_mixer_active(&mixer),
           "on('sound_done', id) when one ends; sound.stop stops the loop: %s", logbuf);
     e = badge_script_load(s, "snd2", "app 'game' sound.play('flat.wav', {loop = true})");
-    stops_all = 0;
     badge_script_load(s, "after", "x = 1");
-    CHECK(!e && stops_all == 1 && !media_mixer_active(&mixer), "a program's sounds stop when it goes");
+    CHECK(!e && !media_mixer_active(&mixer), "a program's sounds stop when it goes");
     e = badge_script_load(s, "snd3", "sound.play('tone.wav')");
     CHECK(e && strstr(e, "come from an app"), "sounds come from an app: %s", e ? e : "");
     reset();

@@ -1166,10 +1166,33 @@ static int l_gfx_image(lua_State *L)
 
 /* ---- sounds of the app (sound.play): the host's mixer plays them; it reports each end as the
    event "sound_done" (dispatch_p keeps the ids playing). */
-static void sound_forget(badge_script_t *s, int id)
+static int *sound_slot(badge_script_t *s, int id)  /* the program's sound id (0: a free slot), NULL: none */
 {
     for (int i = 0; i < MEDIA_MIXER_VOICES; i++)
-        if (s->sounds[i] && (!id || s->sounds[i] == id)) s->sounds[i] = 0;
+        if (s->sounds[i] == id) return &s->sounds[i];
+    return NULL;
+}
+
+/* The options of sound.play / video.play at idx: {volume = 0..100 (100), loop = bool (false),
+   sound = bool (true)}. */
+typedef struct {
+    int volume;
+    bool loop, sound;
+} play_opts_t;
+
+static play_opts_t play_opts(lua_State *L, int idx)
+{
+    play_opts_t o = {.volume = 100, .sound = true};
+    if (lua_isnoneornil(L, idx)) return o;
+    luaL_checktype(L, idx, LUA_TTABLE);
+    lua_getfield(L, idx, "volume");
+    o.volume = (int)luaL_optinteger(L, -1, 100);
+    lua_getfield(L, idx, "loop");
+    o.loop = lua_toboolean(L, -1);
+    lua_getfield(L, idx, "sound");
+    o.sound = lua_isnil(L, -1) || lua_toboolean(L, -1);
+    lua_pop(L, 3);
+    return o;
 }
 
 /* sound.play(path [, {volume = 0..100, loop = bool}]) -> id | nil, error */
@@ -1177,37 +1200,26 @@ static int l_sound_play(lua_State *L)
 {
     badge_script_t *s = self(L);
     const char *path = app_path(L, 1, "sounds");
-    int volume = 100;
-    bool loop = false;
-    if (!lua_isnoneornil(L, 2)) {
-        luaL_checktype(L, 2, LUA_TTABLE);
-        lua_getfield(L, 2, "volume");
-        volume = (int)luaL_optinteger(L, -1, 100);
-        lua_getfield(L, 2, "loop");
-        loop = lua_toboolean(L, -1);
-        lua_pop(L, 2);
-    }
+    play_opts_t o = play_opts(L, 2);
     if (!s->h.sound_play) {
         lua_pushnil(L);
         lua_pushstring(L, "this badge plays no sounds");
         return 2;
     }
-    int slot = -1;
-    for (int i = 0; i < MEDIA_MIXER_VOICES && slot < 0; i++)
-        if (!s->sounds[i]) slot = i;
+    int *slot = sound_slot(s, 0);
     size_t len = 0;
-    char *file = slot >= 0 && s->h.app_file ? s->h.app_file(s->app, path, &len, s->h.user) : NULL;
-    const char *why = slot < 0 ? "4 sounds at once at most" : !file ? "no such file in the app" : NULL;
+    char *file = slot && s->h.app_file ? s->h.app_file(s->app, path, &len, s->h.user) : NULL;
+    const char *why = !slot ? "4 sounds at once at most" : !file ? "no such file in the app" : NULL;
     if (!why && len > MAX_SOUND) why = "a sound is at most 2 MB (about 4 minutes)";
     int id = 0;
     if (why) free(file);
-    else id = s->h.sound_play(file, len, volume, loop, &why, s->h.user);     /* (it owns the file now) */
+    else id = s->h.sound_play(file, len, o.volume, o.loop, &why, s->h.user);     /* (it owns the file now) */
     if (!id) {
         lua_pushnil(L);
         lua_pushfstring(L, "%s: %s", path, why ? why : "it does not play");
         return 2;
     }
-    s->sounds[slot] = id;
+    *slot = id;
     lua_pushinteger(L, id);
     return 1;
 }
@@ -1231,7 +1243,7 @@ static int l_sound_playing(lua_State *L)
     badge_script_t *s = self(L);
     int id = (int)luaL_optinteger(L, 1, 0);
     bool yes = false;
-    for (int i = 0; i < MEDIA_MIXER_VOICES && !yes; i++) yes = s->sounds[i] && (!id || s->sounds[i] == id);
+    for (int i = 0; i < MEDIA_MIXER_VOICES; i++) yes |= s->sounds[i] && (!id || s->sounds[i] == id);
     lua_pushboolean(L, yes);
     return 1;
 }
@@ -1286,7 +1298,6 @@ static const char *video_open(badge_script_t *s, const char *path)
     if (!s->video.index) return "no memory for the video";
     if (!video_read(s, MEDIA_VIDEO_HEADER, s->video.index, n)) return "a damaged video (cut short)";
     if ((why = media_video_index(v, s->video.index, &largest))) return why;
-    if (s->video.index[v->frames] > (uint32_t)size) return "a damaged video (cut short)";
     s->video.jpeg = image_mem(NULL, largest, s);
     s->video.px = image_mem(NULL, (size_t)v->w * v->h * 2, s);
     if (!s->video.jpeg || !s->video.px) return "no memory for the video";
@@ -1295,40 +1306,32 @@ static const char *video_open(badge_script_t *s, const char *path)
     return NULL;
 }
 
+/* Start the open video's sound track on the host's mixer. NULL, or why not. */
+static const char *video_sound(badge_script_t *s, play_opts_t o)
+{
+    const media_video_t *v = &s->video.v;
+    if (!o.sound || !v->audio_len || !s->h.sound_play) return NULL;          /* (silent) */
+    if (v->audio_len > MAX_SOUND) return "its sound is over 2 MB";
+    void *file = s->h.realloc ? s->h.realloc(NULL, v->audio_len) : malloc(v->audio_len);
+    if (!file) return "no memory for its sound";
+    if (!video_read(s, v->audio_at, file, v->audio_len)) {
+        free(file);
+        return "a damaged video (its sound)";
+    }
+    const char *why = NULL;
+    s->video.sound = s->h.sound_play(file, v->audio_len, o.volume, o.loop, &why, s->h.user);   /* (it owns the file) */
+    return s->video.sound ? NULL : why ? why : "its sound does not play";
+}
+
 /* video.play(path [, {loop = bool, volume = 0..100, sound = bool}]) -> id, w, h | nil, error */
 static int l_video_play(lua_State *L)
 {
     badge_script_t *s = self(L);
     const char *path = app_path(L, 1, "videos");
-    int volume = 100;
-    bool loop = false, sound = true;
-    if (!lua_isnoneornil(L, 2)) {
-        luaL_checktype(L, 2, LUA_TTABLE);
-        lua_getfield(L, 2, "volume");
-        volume = (int)luaL_optinteger(L, -1, 100);
-        lua_getfield(L, 2, "loop");
-        loop = lua_toboolean(L, -1);
-        lua_getfield(L, 2, "sound");
-        sound = lua_isnil(L, -1) || lua_toboolean(L, -1);
-        lua_pop(L, 3);
-    }
+    play_opts_t o = play_opts(L, 2);
     const char *why = video_open(s, path);
+    if (!why) why = video_sound(s, o);
     const media_video_t *v = &s->video.v;
-    if (!why && sound && v->audio_len && s->h.sound_play) {       /* its sound track */
-        if (v->audio_len > MAX_SOUND) {
-            why = "its sound is over 2 MB";
-        } else {
-            void *file = s->h.realloc ? s->h.realloc(NULL, v->audio_len) : malloc(v->audio_len);
-            if (!file) {
-                why = "no memory for its sound";
-            } else if (!video_read(s, v->audio_at, file, v->audio_len)) {
-                free(file);
-                why = "a damaged video (its sound)";
-            } else {
-                s->video.sound = s->h.sound_play(file, v->audio_len, volume, loop, &why, s->h.user);
-            }
-        }
-    }
     if (why) {
         video_close(s);
         lua_pushnil(L);
@@ -1337,7 +1340,7 @@ static int l_video_play(lua_State *L)
     }
     s->video.id = ++s->next_video;
     if (s->next_video >= 0x3fffffff) s->next_video = 0;
-    s->video.loop = loop;
+    s->video.loop = o.loop;
     s->video.base_ms = 0, s->video.base_at = now_ms(s);
     lua_pushinteger(L, s->video.id);
     lua_pushinteger(L, v->w);
@@ -1373,6 +1376,8 @@ static int l_gfx_video(lua_State *L)
         lua_pushnil(L);
         return 1;
     }
+    lua_Integer far = 1 << 20;
+    if (x < -far || x > far || y < -far || y > far) return luaL_error(L, "gfx.video: a number out of range");
     const media_video_t *v = &s->video.v;
     uint32_t f = s->video.ended ? v->frames - 1 : media_video_frame_at(v, video_clock(s), s->video.loop);
     if ((int32_t)f != s->video.shown) {
@@ -1382,8 +1387,6 @@ static int l_gfx_video(lua_State *L)
         if (why) return luaL_error(L, "gfx.video %s: frame %d: %s", s->video.path, (int)f, why);
         s->video.shown = (int32_t)f;
     }
-    lua_Integer far = 1 << 20;
-    if (x < -far || x > far || y < -far || y > far) return luaL_error(L, "gfx.video: a number out of range");
     int x0, y0, x1, y1;
     if (clip(x, y, v->w, v->h, &x0, &y0, &x1, &y1)) {
         for (int r = y0; r < y1; r++)
@@ -1695,12 +1698,11 @@ static void unload(badge_script_t *s)
     if (s->held_show && s->h.show) s->h.show(NULL, 0, 0, s->h.user);
     if (s->held_draw && s->h.draw) s->h.draw(NULL, s->h.user);
     if (s->held_brightness && s->h.brightness) s->h.brightness(-1, s->h.user);
-    bool sounding = s->video.sound != 0;
-    for (int i = 0; i < MEDIA_MIXER_VOICES; i++) sounding |= s->sounds[i] != 0;
-    if (sounding && s->h.sound_stop) s->h.sound_stop(0, s->h.user);    /* its sounds go with it */
-    sound_forget(s, 0);
-    s->video.sound = 0;
-    video_close(s);
+    video_close(s);                                /* its video and sounds go with it */
+    for (int i = 0; i < MEDIA_MIXER_VOICES; i++) {
+        if (s->sounds[i] && s->h.sound_stop) s->h.sound_stop(s->sounds[i], s->h.user);
+        s->sounds[i] = 0;
+    }
     s->held_face = s->held_light = s->held_show = s->held_draw = s->held_brightness = false;
     s->name[0] = 0;
 }
@@ -1818,11 +1820,9 @@ static int dispatch_p(lua_State *L)
     }
     if (!strcmp(name, "sound_done")) {            /* [id]: the host's mixer finished one */
         const cJSON *id = cJSON_GetArrayItem(a, 0);
-        if (cJSON_IsNumber(id) && s->video.sound && id->valueint == s->video.sound) return 0;   /* video_clock sees it */
-        bool mine = false;
-        for (int i = 0; i < MEDIA_MIXER_VOICES && cJSON_IsNumber(id) && !mine; i++) mine = s->sounds[i] == id->valueint;
-        if (!mine) return 0;                       /* (a sound of an earlier program, or stopped) */
-        sound_forget(s, id->valueint);
+        int *slot = cJSON_IsNumber(id) && id->valueint ? sound_slot(s, id->valueint) : NULL;
+        if (!slot) return 0;                       /* (the video's track, a sound of an earlier program, or stopped) */
+        *slot = 0;
     }
     if (!strcmp(name, "_invoke")) {                /* [id, name, args]: Jarvis runs one of the script's commands */
         lua_rawgeti(L, LUA_REGISTRYINDEX, s->sys);

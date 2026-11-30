@@ -154,7 +154,7 @@ typedef struct {
     char *(*app_file)(const char *app, const char *path, size_t *len, void *user);
     /* An app's sounds (sound.play): sound_play takes a file's bytes (malloc'd; the host frees them
        when the sound ends, or at once when it cannot play it) and returns the sound's id (> 0), or
-       0 with *why. sound_stop: id 0 = all. The host reports each sound that ends by itself with
+       0 with *why. sound_stop: that sound. The host reports each sound that ends by itself with
        badge_script_event(s, "sound_done", "[id]"). Any thread. NULL: no speaker. */
     int (*sound_play)(void *file, size_t len, int volume, bool loop, const char **why, void *user);
     void (*sound_stop)(int id, void *user);

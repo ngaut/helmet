@@ -737,7 +737,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     demo_sounds = [l for l in tout6 if l.startswith("SOUND_")]
     check("the demo plays its music (an MP3 converted on the Mac) in a loop, and it stops when its program goes",
           any(l.startswith("SOUND_PLAY") and l.split()[3:5] == ["40", "1"] for l in demo_sounds)
-          and any(l.startswith("SOUND_STOP 0 (") for l in demo_sounds), demo_sounds)
+          and any(l.startswith("SOUND_STOP ") and l.endswith("(1)") for l in demo_sounds), demo_sounds)
     check("badge_app: list names the apps; run installs the demo and makes `app \"demo\"` the program (its "
           "frames reach the screen); an unknown app is refused; remove takes the app and its program away",
           t6.get("list", {}).get("apps") == ["demo", "game"] and t6.get("run", {}).get("ok")
