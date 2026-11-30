@@ -8,7 +8,7 @@ import time
 
 from . import protocol as P
 from .helmet import Helmet
-from . import scripts, standing, tools
+from . import grants, scripts, standing, tools
 
 log = logging.getLogger("jarvis.turn")
 
@@ -206,9 +206,14 @@ def system_prompt(cfg, caps, helmet_camera=False):
     return SYSTEM_PROMPT.format(name=cfg["jarvis"]["name"], parts=parts)
 
 
-async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
+async def run_turn(sess, ctx, text=None, pcm=None, eyes=None, origin="wearer", allowed=None):
     """eyes: a camera capture the gateway already started while the wearer was talking, because
-    a partial transcript asked for eyes. Used if the final transcript still does, else dropped."""
+    a partial transcript asked for eyes. Used if the final transcript still does, else dropped.
+    origin: who started the turn: "wearer", "standing" (an instruction the wearer gave earlier) or
+    "program" (a badge program's tell(): its tools are what `allowed` permits, grants.py)."""
+    allowed = frozenset(grants.PERMS if allowed is None else allowed)
+    grants.origin.set((origin, allowed))                     # (this turn's task: tools.execute checks it)
+    cam_ok = "camera" in allowed
     cfg, asr, llm, tts = ctx["cfg"], ctx["asr"], ctx["llm"], ctx["tts"]
     t0 = time.monotonic()
     m = {"input": "text" if text is not None else "audio"}
@@ -239,7 +244,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
             eyes = None                                      # camera is about to turn elsewhere
         elif eyes:
             m["eyes_early"] = True
-        elif cam and wants_eyes(text) and not aims_turret(hv, text):
+        elif cam and cam_ok and wants_eyes(text) and not aims_turret(hv, text):
             eyes = asyncio.create_task(_snap(cam))
 
         async def speak():
@@ -286,10 +291,14 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
                 seen = [eyes_message(frame)]
         tool_list = [t for t in tools.schemas(caps) if t["function"]["name"] not in STATUS_TOOLS] \
             + scripts.command_schemas(hv)              # what the badges' scripts added (command())
+        if origin == "program":                        # a program's turn: its own permissions, no more
+            ok_tools = grants.tools_for(allowed) - grants.ADMIN_TOOLS
+            tool_list = [t for t in tool_list if t["function"]["name"] in ok_tools
+                         or t["function"]["name"].startswith("cmd_") and "commands" in allowed]
         thought = pick_thought(cfg["llm"], text)
         m["tools"] = []
         done = False
-        local = None if eyes else local_command(text, caps, cfg["jarvis"]["name"])
+        local = None if eyes or origin == "program" else local_command(text, caps, cfg["jarvis"]["name"])
         if local:                                            # no LLM: run it, say it, done
             calls = [{"id": f"local_{i}", "name": n, "arguments": json.dumps(a)} for i, (n, a) in enumerate(local)]
             ack = quick_ack(text, calls)
@@ -335,7 +344,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
             if not calls:
                 # It said it would look but did not call look ("我先看看外面的情况。", seen in 4 of 5
                 # answers to a weather question with either Inkling): keep the promise.
-                if (not seen and promises_to_look(content) and "camera" in hv.caps
+                if (not seen and cam_ok and promises_to_look(content) and "camera" in hv.caps
                         and camera_for(sess, ctx)):
                     result = await look(ctx, sess, text, json.dumps({"question": text}), on_text, m)
                     for s in splitter.flush():
@@ -357,7 +366,9 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
                     say(early)                               # (the history keeps the call as generated)
             for c in sorted(calls, key=lambda c: c["name"] == "look"):     # actions first, then look
                 t1 = time.monotonic()
-                if c["name"] == "look" and seen:
+                if c["name"] == "look" and not cam_ok:
+                    result = {"ok": False, "error": "a conversation the badge program started may not use look"}
+                elif c["name"] == "look" and seen:
                     result = {"ok": False, "error": "the camera picture is already in the conversation, right "
                                                     "before the user's message; answer from it"}
                 elif c["name"] == "look":
@@ -378,7 +389,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None):
             turned = any(c["name"] in ("turret_aim", "turret_home") for c in calls)
             if (looked is None and turned and all(r.get("ok") for r in results)
                     and not any(c["name"] == "look" for c in calls) and "camera" in hv.caps
-                    and asks_to_see(text) and camera_for(sess, ctx)):
+                    and cam_ok and asks_to_see(text) and camera_for(sess, ctx)):
                 # The camera sits on the turret: once it has arrived, look where it now points
                 # and answer, instead of only saying that the turret turned.
                 if not replies:
@@ -531,6 +542,9 @@ def live_status(hv, caps):
     for s in hv.nodes():                       # what the badges' programs report (status())
         if getattr(s, "script_status", None):
             bits.append(f"badge program: {s.script_status}")
+        if getattr(s, "script_hash", None) and hasattr(hv, "ctx"):     # what it may do through Jarvis (grants.py)
+            perms = grants.clean(grants.running(hv.ctx, s))
+            bits.append("the badge program may use: " + (", ".join(perms) if perms else "nothing beyond the badge"))
     for s in hv.nodes():                       # what badge_show put on the screen
         line = scripts.widget_status(s) if getattr(s, "widget", None) else ""
         if line:

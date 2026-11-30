@@ -146,9 +146,10 @@ async def api_device(request):
     return web.json_response({"ok": True})
 
 
-async def start_turn(sess, ctx, text=None, pcm=None, eyes=None):
+async def start_turn(sess, ctx, text=None, pcm=None, eyes=None, origin="wearer", allowed=None):
     await sess.cancel_turn()
-    sess.turn_task = asyncio.create_task(run_turn(sess, ctx, text=text, pcm=pcm, eyes=eyes))
+    sess.turn_task = asyncio.create_task(run_turn(sess, ctx, text=text, pcm=pcm, eyes=eyes, origin=origin,
+                                                  allowed=allowed))
 
 
 PEEK_BYTES = int(P.AUDIO_RATE * 2 * 0.6)       # transcribe what has been said so far every 0.6 s

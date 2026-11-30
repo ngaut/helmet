@@ -56,6 +56,9 @@ def main():
     ad = Path(cfg["server"]["apps_dir"])
     if not ad.is_absolute():
         cfg["server"]["apps_dir"] = str(ROOT / ad)
+    gf = Path(cfg["server"]["grants_file"])
+    if not gf.is_absolute():
+        cfg["server"]["grants_file"] = str(ROOT / gf)
     stf = Path(cfg["server"]["standing_file"])
     if not stf.is_absolute():
         cfg["server"]["standing_file"] = str(ROOT / stf)

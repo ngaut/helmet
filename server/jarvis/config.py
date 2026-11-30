@@ -19,6 +19,7 @@ DEFAULTS = {
         "devices_file": "devices.json",   # paired badges and their keys (private; relative to the repo)
         "log_dir": "logs",
         "standing_file": "standing.json",  # standing instructions (standing.py; local data, relative to the repo)
+        "grants_file": "grants.json",      # what badge programs and apps may do (grants.py; local data)
         "scripts_dir": "badge_scripts",   # Lua for the badges: <dir>/<helmet>/<node>.lua (scripts.py; relative to the repo)
         "apps_dir": "badge_apps",   # apps for the badges: <dir>/<name>/main.lua, pictures... (apps.py; relative to the repo)
         "admin_from_lan": False,    # admin page / API: localhost only by default

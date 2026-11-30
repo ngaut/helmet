@@ -39,7 +39,9 @@
  *   battery() -> percent | nil
  *   mic_level() -> 0..100 | nil   how loud it is around the wearer now
  *   brightness(percent) / brightness(nil)   the screen's backlight (5..100)
- *   Through Jarvis (on the Mac; fn(result) or fn(nil, error); false when it cannot be sent):
+ *   Through Jarvis (on the Mac; fn(result) or fn(nil, error); false when it cannot be sent). The
+ *   Mac decides what a program may do (server/jarvis/grants.py: camera, move, internet, speak,
+ *   converse, commands); a call it was not granted gets fn(nil, "not allowed: ..."):
  *     say(text)                 Jarvis says it
  *     ask(prompt, fn)           an answer from Jarvis's language model (a request: 64 KB of JSON)
  *     jarvis(tool, args, fn)    a helmet tool: visor_set, turret_aim, turret_home, look, badge_face,

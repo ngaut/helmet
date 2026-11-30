@@ -5,8 +5,9 @@ import datetime
 import json
 import math
 
-from . import standing
+from . import grants, standing
 
+PERMS = ["camera", "move", "internet", "speak", "converse", "commands"]     # grants.PERMS
 MOODS = ["neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", "love"]
 
 SPECS = {
@@ -67,7 +68,14 @@ SPECS = {
             "request": {"type": "string", "description": "the behaviour wanted, with every detail the wearer "
                                                          "gave; say 'Jarvis' for yourself and 'the wearer' "
                                                          "for the user, never 'you' or 'I'"},
-            "reset": {"type": "boolean", "description": "true = remove the program, back to normal"}},
+            "reset": {"type": "boolean", "description": "true = remove the program, back to normal"},
+            "allow": {"type": "array", "items": {"type": "string", "enum": PERMS},
+                      "description": "what the program may use through Jarvis, only what the wearer's request "
+                                     "needs: camera (look, pictures), move (visor, turret), internet (web pages "
+                                     "and APIs), speak (Jarvis says its words), converse (it starts a "
+                                     "conversation), commands (new voice commands). Screen, lights, sound, "
+                                     "touch, head motion, timers, memory and questions to your language "
+                                     "model need none"}},
             "required": ["request"]},
     },
     "badge_app": {
@@ -79,7 +87,21 @@ SPECS = {
                        "reset.",
         "parameters": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["list", "run", "remove"]},
-            "name": {"type": "string", "description": "the app's name, as list gives it"}},
+            "name": {"type": "string", "description": "the app's name, as list gives it"},
+            "allow": {"type": "array", "items": {"type": "string", "enum": PERMS},
+                      "description": "run: permissions the app asked for that the wearer has just agreed to "
+                                     "(only after asking them)"}},
+            "required": ["action"]},
+    },
+    "badge_permissions": {
+        "cap": "script",
+        "description": "What the ear badge's program or an app may do through Jarvis (camera, move, internet, "
+                       "speak, converse, commands): list it, revoke some when the wearer says so, or grant some "
+                       "when the wearer asks to.",
+        "parameters": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["list", "grant", "revoke"]},
+            "permissions": {"type": "array", "items": {"type": "string", "enum": PERMS}},
+            "app": {"type": "string", "description": "an app's name; empty = the program the badge runs"}},
             "required": ["action"]},
     },
     "badge_show": {
@@ -151,6 +173,12 @@ def _check(name, args):
                 raise ValueError(f"{k} must be a finite number")
             if ("minimum" in p and v < p["minimum"]) or ("maximum" in p and v > p["maximum"]):
                 raise ValueError(f"{k}={v} is outside {p.get('minimum')}..{p.get('maximum')}")
+        if p["type"] == "array":
+            if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+                raise ValueError(f"{k} must be a list of words")
+            bad = [x for x in v if "enum" in p.get("items", {}) and x not in p["items"]["enum"]]
+            if bad:
+                raise ValueError(f"{k}: {bad} are not among {p['items']['enum']}")
         if "enum" in p and v not in p["enum"]:
             raise ValueError(f"{k}={v} is not one of {p['enum']}")
         clean[k] = v
@@ -159,6 +187,9 @@ def _check(name, args):
 
 async def execute(session, name, arguments):
     """Return the result handed back to the LLM (a dict). Errors are dicts too, so Jarvis can say them."""
+    who, allowed = grants.origin.get()
+    if who == "program" and name.startswith("cmd_") and "commands" not in allowed:
+        return {"ok": False, "error": f"a conversation the badge program started may not use {name}"}
     if name.startswith("cmd_") and hasattr(session, "ctx"):        # a command of a badge's script
         from . import scripts
         try:
@@ -166,6 +197,10 @@ async def execute(session, name, arguments):
         except json.JSONDecodeError:
             args = {}
         return await scripts.invoke(session, name, args if isinstance(args, dict) else {})
+    who, allowed = grants.origin.get()
+    if who == "program" and (name in grants.ADMIN_TOOLS or name not in grants.tools_for(allowed)
+                             and not (name.startswith("cmd_") and "commands" in allowed)):
+        return {"ok": False, "error": f"a conversation the badge program started may not use {name}"}
     if name not in SPECS:
         return {"ok": False, "error": f"no such tool: {name}"}
     spec = SPECS[name]
@@ -196,9 +231,14 @@ async def execute(session, name, arguments):
             return {"ok": False, "error": "not available here"}
         from . import scripts
         return await scripts.app_tool(session, args)
+    if name == "badge_permissions":
+        if not hasattr(session, "ctx"):
+            return {"ok": False, "error": "not available here"}
+        from . import scripts
+        return await scripts.permissions_tool(session, args)
     if name == "badge_program":
         if not hasattr(session, "ctx"):
             return {"ok": False, "error": "not available here"}
         from . import scripts                        # (scripts imports nothing of ours that imports tools)
-        return await scripts.program(session, str(args["request"]), bool(args.get("reset")))
+        return await scripts.program(session, str(args["request"]), bool(args.get("reset")), args.get("allow") or ())
     return await session.call(name, args)

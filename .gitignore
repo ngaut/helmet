@@ -4,6 +4,8 @@ config.toml.old
 devices.json
 standing.json
 standing.tmp
+grants.json
+grants.tmp
 devices.tmp
 helmet_model.bin
 helmet_model.tmp

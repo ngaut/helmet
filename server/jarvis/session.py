@@ -63,6 +63,7 @@ class Session:
         self.app_inbox = None       # the install's answers (apps.handle)
         self.app_progress = None    # {name, done, total, t} while installing
         self.script_home = False    # the badge's program runs on the home library (badge_show works)
+        self.programs = {}          # SHA-256 of what the badge runs -> the program's code (grants.running)
         self.widget = None          # what badge_show put on the screen, for the status note
 
     @property

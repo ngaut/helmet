@@ -7,6 +7,7 @@ import copy
 import json
 import math
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -45,6 +46,7 @@ async def start(app, port):
 
 async def jarvis(cfg_over):
     cfg = copy.deepcopy(config.DEFAULTS)
+    cfg["server"]["grants_file"] = tempfile.mktemp(prefix="jarvis_grants_", suffix=".json")  # (never the repo's)
     config._merge(cfg, cfg_over)
     ctx = {"cfg": cfg}
     http = aiohttp.ClientSession()

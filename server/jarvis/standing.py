@@ -320,7 +320,7 @@ async def _run(ctx, it, why):
     log.info("standing #%d (%s): %s", it["id"], why, it["text"][:80])
     ctx.setdefault("standing_events", collections.deque(maxlen=50)).appendleft(
         {"id": it["id"], "why": why, "t": time.strftime("%H:%M:%S"), "session": sess.id})
-    await start_turn(sess, ctx, text=PREFIX + it["text"])
+    await start_turn(sess, ctx, text=PREFIX + it["text"], origin="standing")
     return True
 
 

@@ -146,6 +146,9 @@ again whenever the file changes through `POST /api/script`:
 - `script_msg {data}` (Jarvis → badge): any JSON value for the script's `on("message")`.
 - `script_event {name, data}` (badge → Jarvis): the script's `send(name, data)` (at most 16 KB of
   JSON). `name` `script_error` carries a run-time error as text; the badge carries on.
+- What a script may ask of Jarvis (`script_call`) is decided on the Mac by the permissions its
+  program or app was granted (`server/jarvis/grants.py`); one it lacks is answered
+  `script_reply {id, ok: false, error: "not allowed: ..."}`. Nothing changes on the wire.
 
 ### Files: the scripts' libraries
 

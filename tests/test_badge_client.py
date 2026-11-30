@@ -688,7 +688,160 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     check("no memory errors in the apps (AddressSanitizer)",
           all("ERROR: AddressSanitizer" not in e and "runtime error" not in e for e in (aerr1, aerr3, aerr4, terr6, aerr7)),
           [e[-400:] for e in (aerr1, aerr3, aerr4, terr6, aerr7) if "AddressSanitizer" in e or "runtime error" in e])
-    shutil.rmtree(adir)
+
+    # Permissions (server/jarvis/grants.py): what a program may do through Jarvis
+    from jarvis import grants as jgrants
+    asks_all = ("on('start', function() say('hi') fetch('https://example.com/x', function() end) "
+                "jarvis('visor_set', {open = true}, function() end) tell('hello') picture('camera') "
+                "command('ping', 'answers pong', function() return 'pong' end) "
+                "ask('what is 2+2', function(a, e) send('asked', {a = a, e = e}) end) "
+                "remember('k', 1) after(600, function() send('done', {}) end) end)\n")
+
+    async def in_origin(who, allowed, fn):
+        jgrants.origin.set((who, frozenset(allowed)))
+        return await fn()
+
+    def denied():
+        return sorted({e["data"]["permission"] for e in ctx["script_events"] if e["name"] == "denied"})
+
+    async def perms_run(sess):
+        out = {}
+        for _ in range(100):
+            if sess.script_hash is not None and sess.sync_task and sess.sync_task.done():
+                break
+            await asyncio.sleep(0.05)
+        hv = Helmet(ctx, sess)
+        for label, allow in (("none", []), ("all", list(jgrants.PERMS))):
+            ctx["script_events"].clear()
+            async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"helmet": "main", "node": "left-badge",
+                                                                           "code": asks_all, "allow": allow}) as r:
+                out[label + "_push"] = r.status
+            for _ in range(60):
+                if any(e["name"] == "done" for e in ctx["script_events"]):
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.3)
+            out[label] = denied()
+            out[label + "_asked"] = next((e["data"] for e in ctx["script_events"] if e["name"] == "asked"), None)
+            out[label + "_note"] = __import__("jarvis.turn", fromlist=["x"]).live_status(hv, sess.caps)
+            out[label + "_cmds"] = [t["function"]["name"] for t in js.command_schemas(hv)]
+            await sess.cancel_turn()
+        # a turn the program started: only its own tools (its commands only with "commands"; never
+        # badge_program, badge_app or standing_add)
+        for label, allow in (("talk", ["converse"]), ("talkcmd", ["converse", "commands"])):
+            code = ("command('ping', 'answers pong', function() return 'pong' end) "
+                    "on('start', function() after(300, function() tell('make the badge show a happy face') end) end)\n")
+            async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"helmet": "main", "node": "left-badge",
+                                                                           "code": code, "allow": allow}) as r:
+                pass
+            seq, n = ctx["turn_seq"], len(fake["llm_requests"])
+            for _ in range(100):
+                if ctx["turn_seq"] > seq:
+                    break
+                await asyncio.sleep(0.05)
+            body = fake["llm_requests"][n] if len(fake["llm_requests"]) > n else {}
+            out[label] = sorted(t["function"]["name"] for t in body.get("tools", []))
+        async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"helmet": "main", "node": "left-badge",
+                                                                       "code": ""}) as r:
+            pass
+        # who may grant: badge_program's allow counts in the wearer's turn, not a standing instruction's
+        # or a program's
+        fake["program_requests"].clear()
+        out["by_wearer"] = await asyncio.create_task(in_origin("wearer", jgrants.PERMS, lambda: execute(
+            hv, "badge_program", json.dumps({"request": "make the badge show a happy face", "allow": ["camera"]}))))
+        out["by_standing"] = await asyncio.create_task(in_origin("standing", jgrants.PERMS, lambda: execute(
+            hv, "badge_program", json.dumps({"request": "make the badge show a happy face", "allow": ["internet"]}))))
+        out["by_program"] = await asyncio.create_task(in_origin("program", jgrants.PERMS, lambda: execute(
+            hv, "badge_program", json.dumps({"request": "make the badge show a happy face", "allow": ["internet"]}))))
+        out["gen_note"] = "does NOT have permission" in (fake["program_requests"][0]["system"] if fake["program_requests"] else "")
+        # an app: what its app.json declares, once the wearer agreed; revoked; granted back
+        out["app_ask"] = await asyncio.create_task(in_origin("wearer", jgrants.PERMS, lambda: execute(
+            hv, "badge_app", json.dumps({"action": "run", "name": "netapp"}))))
+        out["app_standing"] = await asyncio.create_task(in_origin("standing", jgrants.PERMS, lambda: execute(
+            hv, "badge_app", json.dumps({"action": "run", "name": "netapp", "allow": ["internet", "speak"]}))))
+        out["app_yes"] = await asyncio.create_task(in_origin("wearer", jgrants.PERMS, lambda: execute(
+            hv, "badge_app", json.dumps({"action": "run", "name": "netapp", "allow": ["internet", "speak", "camera"]}))))
+        ctx["script_events"].clear()
+        async with http.post(f"http://127.0.0.1:{JV}/api/script-msg", json={"helmet": "main", "node": "left-badge",
+                                                                          "data": {}}) as r:
+            pass
+        await asyncio.sleep(0.8)
+        out["app_denied"] = denied()
+        out["list"] = await execute(hv, "badge_permissions", json.dumps({"action": "list"}))
+        out["revoke"] = await execute(hv, "badge_permissions", json.dumps({"action": "revoke", "permissions": ["internet"]}))
+        ctx["script_events"].clear()
+        async with http.post(f"http://127.0.0.1:{JV}/api/script-msg", json={"helmet": "main", "node": "left-badge",
+                                                                          "data": {}}) as r:
+            pass
+        await asyncio.sleep(0.8)
+        out["revoked_denied"] = denied()
+        out["grant_by_program"] = await asyncio.create_task(in_origin("program", ["internet"], lambda: execute(
+            hv, "badge_permissions", json.dumps({"action": "grant", "permissions": ["internet"]}))))
+        out["grant_back"] = await execute(hv, "badge_permissions", json.dumps({"action": "grant", "permissions": ["internet"]}))
+        out["mem"] = sorted(p.name for p in (sdir / "main").glob("*.memory.json"))
+        # badge_show's spoken end is Jarvis's own words: said even for a program without speak
+        shutil.copytree(ROOT / "badge_scripts" / "lib", sdir / "lib")
+        async with http.post(f"http://127.0.0.1:{JV}/api/script", json={"helmet": "main", "node": "left-badge",
+                                                                       "code": "x = 1\n", "allow": []}) as r:
+            out["home_push"] = r.status
+        ctx["script_events"].clear()
+        out["show"] = await execute(hv, "badge_show", json.dumps({"kind": "countdown", "seconds": 1,
+                                                                  "say_at_end": "Tea is ready"}))
+        await asyncio.sleep(2.5)
+        out["show_denied"] = denied()
+        out["show_said"] = (next((e["data"] for e in ctx["script_events"] if e["name"] == "call:say"), {}) or {}).get("args")
+        shutil.rmtree(sdir / "lib")
+        return out
+    netapp = adir / "netapp"
+    netapp.mkdir(parents=True)
+    (netapp / "app.json").write_text('{"permissions": ["internet", "speak"]}')
+    (netapp / "main.lua").write_text("on('message', function() fetch('https://example.com/y', function() end) "
+                                     "remember('mine', 1) end)\n")
+    (sdir / "main" / "left-badge.lua").unlink(missing_ok=True)
+    pr, pout, perr = await script_run(36, perms_run, env=dict(aenv, JV_FILES_DIR=str(tmp / 'perm_files')))
+    check("a program granted nothing (the admin API naming none): say, fetch, visor, tell, the camera and "
+          "commands are refused; ask() and remember() are free",
+          pr.get("none_push") == 200 and pr.get("none") == ["camera", "commands", "converse", "internet", "move", "speak"]
+          and (pr.get("none_asked") or {}).get("a") and "may use: nothing beyond the badge" in pr.get("none_note", ""),
+          {k: pr.get(k) for k in ("none_push", "none", "none_asked")})
+    check("granted everything (the admin API's default): nothing refused, its voice command is Jarvis's",
+          pr.get("all") == [] and pr.get("all_cmds") == ["cmd_ping"] and pr.get("none_cmds") == []
+          and "may use: camera, move, internet, speak, converse, commands" in pr.get("all_note", ""),
+          {k: pr.get(k) for k in ("all", "all_cmds", "none_cmds")})
+    check("a conversation a program starts offers only the tools its permissions allow: never badge_program, "
+          "badge_app or standing_add; its own commands only with the commands permission",
+          pr.get("talk") and "badge_show" in pr["talk"] and not {"badge_program", "badge_app", "badge_permissions",
+                                                                    "standing_add", "cmd_ping"} & set(pr["talk"])
+          and "cmd_ping" in (pr.get("talkcmd") or []) and "badge_program" not in (pr.get("talkcmd") or []),
+          (pr.get("talk"), pr.get("talkcmd")))
+    check("badge_program grants what the wearer asked for in the wearer's turn; not in a standing "
+          "instruction's turn; a program's turn may not call it; the program writer is told what is missing",
+          pr.get("by_wearer", {}).get("ok") and pr["by_wearer"].get("permissions") == ["camera"]
+          and pr.get("by_standing", {}).get("permissions") == ["camera"]
+          and not pr.get("by_program", {}).get("ok") and pr.get("gen_note"),
+          {k: pr.get(k) for k in ("by_wearer", "by_standing", "by_program", "gen_note")})
+    check("an app asks for what it declares: refused until the wearer agrees (not in a standing "
+          "instruction's turn), then it gets that and no more (camera was not declared)",
+          pr.get("app_ask", {}).get("needs_permission") == ["internet", "speak"]
+          and pr.get("app_standing", {}).get("needs_permission") == ["internet", "speak"]
+          and pr.get("app_yes", {}).get("ok") and pr["app_yes"].get("permissions") == ["internet", "speak"]
+          and pr.get("app_denied") == [] and pr.get("list", {}).get("granted") == ["internet", "speak"],
+          {k: pr.get(k) for k in ("app_ask", "app_standing", "app_yes", "app_denied", "list")})
+    check("the wearer takes internet back: refused again; a program cannot grant it back, the wearer can",
+          pr.get("revoke", {}).get("granted") == ["speak"] and pr.get("revoked_denied") == ["internet"]
+          and not pr.get("grant_by_program", {}).get("ok") and pr.get("grant_back", {}).get("granted") == ["internet", "speak"],
+          {k: pr.get(k) for k in ("revoke", "revoked_denied", "grant_by_program", "grant_back")})
+    check("an app keeps its own memory, apart from the badge's programs'",
+          "left-badge.app-netapp.memory.json" in pr.get("mem", []) and "left-badge.memory.json" in pr.get("mem", []),
+          pr.get("mem"))
+    check("badge_show's spoken end (Jarvis's own words) is said even when the program has no speak",
+          pr.get("home_push") == 200 and pr.get("show", {}).get("ok") and pr.get("show_denied") == []
+          and (pr.get("show_said") or {}).get("text") == "Tea is ready",
+          {k: pr.get(k) for k in ("home_push", "show", "show_denied", "show_said")})
+    check("no memory errors with permissions", "ERROR: AddressSanitizer" not in perr and "runtime error" not in perr,
+          perr[-400:])
+    shutil.rmtree(netapp)
+    (sdir / "main" / "left-badge.lua").unlink(missing_ok=True)
 
     # The left badge's IMU (head.c): imu() for programs; a nod goes to the program and to Jarvis,
     # where a standing instruction on "nod" runs

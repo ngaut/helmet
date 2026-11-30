@@ -10,11 +10,14 @@ An app is a folder on this machine (server.apps_dir, default badge_apps/):
                                 alpha, firmware/common/media) when they have transparent parts.
                                 gfx.image("ship.png", x, y) draws one.
         anything else           data the app reads with readfile(path)
-        app.json                optional: {"memory_kb": 1024, "version": "2", "max_side": 240}
+        app.json                optional: {"memory_kb": 1024, "version": "2", "max_side": 240,
+                                "permissions": ["internet", "speak"]}
                                 memory_kb: the Lua memory it needs (default 256, at most 2048);
                                 max_side: a picture larger than this on both sides is scaled down to
                                 fit max_side x max_side (default 240, the screen); a strip or sheet
-                                with one short side keeps its size (up to the badge's 1024 a side)
+                                with one short side keeps its size (up to the badge's 1024 a side);
+                                permissions: what it may do through Jarvis (grants.py), once the
+                                wearer agreed
 
 build() turns the folder into a manifest {name, version, memory_kb, files: {path: {size, sha256}}}
 and the files' bytes. install() sends them (PROTOCOL.md "app"): the manifest signed with the
@@ -70,10 +73,15 @@ def names(ctx):
         if d.is_dir() else []
 
 
+def lua_tokens(code):
+    """Lua source as tokens: names, strings (with their quotes), comments, single characters."""
+    return [m.group(0) for m in _LUA_TOKEN.finditer(code or "")]
+
+
 def uses(code):
     """The apps a program runs: calls app "name" / app("name") / app 'name', not words in its
     comments or strings, nor a field or a function of its own called app."""
-    toks = [m.group(0) for m in _LUA_TOKEN.finditer(code or "") if not m.group(0).startswith("--")]
+    toks = [t for t in lua_tokens(code) if not t.startswith("--")]
     found = set()
     for i, t in enumerate(toks):
         if t != "app" or (i and toks[i - 1] in (".", ":", "function", "local")):
@@ -93,6 +101,7 @@ class Built:
         self.blobs = {}             # sha256 -> bytes
         self.files = {}             # path -> {size, sha256}
         self.notes = []             # what was converted
+        self.permissions = []       # what app.json asks for (grants.py)
         self.error = None
 
 
@@ -168,6 +177,10 @@ def _settings(folder):
         raise ValueError(f"app.json: memory_kb is 0 to {MAX_MEMORY_KB}")
     if not 16 <= max_side <= MAX_SIDE:
         raise ValueError(f"app.json: max_side is 16 to {MAX_SIDE}")
+    from .grants import PERMS
+    perms = s.get("permissions", [])
+    if not isinstance(perms, list) or any(p not in PERMS for p in perms):
+        raise ValueError(f"app.json: permissions is a list of {', '.join(PERMS)}")
     return s, memory_kb, max_side
 
 
@@ -210,6 +223,7 @@ def build(ctx, name):
         return b
     try:
         settings, memory_kb, max_side = _settings(folder)
+        b.permissions = list(dict.fromkeys(settings.get("permissions", [])))
         for rel, p in _files(folder):
             if not PATH.match(rel):
                 raise ValueError(f"{rel}: a path in an app is letters, digits, _ - . and / (63 at most)")
@@ -238,6 +252,18 @@ def build(ctx, name):
         return b
     b.hash = hashlib.sha256(b.manifest.encode()).hexdigest()
     return b
+
+
+def declared(ctx, name):
+    """The permissions the app `name` declares (app.json), none when it has no valid one. Read
+    only app.json (on every program call: no build)."""
+    folder = apps_dir(ctx) / str(name)
+    if not NAME.match(str(name)) or not (folder / "main.lua").is_file():
+        return set()
+    try:
+        return set(_settings(folder)[0].get("permissions", []))
+    except ValueError:
+        return set()
 
 
 async def build_async(ctx, name):
