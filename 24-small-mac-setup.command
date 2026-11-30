@@ -1,17 +1,21 @@
 #!/bin/bash
-# Set up this folder on a Mac with 16 GB of memory to run its own Jarvis with a smaller Inkling:
-# IQ2_M (11.2 GB) instead of Q4_K_M (17.8 GB, too big for 16 GB). It is lossy: its model page says
-# it solved all its debugging tasks but wrote no code in 5.6% of turns (Q4_K_M: 0%).
+# Set up this folder on a Mac with 16 GB of memory to run its own Jarvis with a smaller Inkling
+# (Q4_K_M, 17.8 GB, is too big for 16 GB). All of these are lossy. Choices (sizes and numbers from
+# the model pages; "same top token": how often it picks the full model's next word):
+#   1. unsloth Inkling-2-Mini UD-Q2_K_XL   9.1 GB  same top token 91.6% (Q4: 97.9%)  fits macOS's
+#      default GPU limit; the original Inkling, without Prime's fix against thinking loops
+#   2. unsloth Inkling-2-Mini UD-IQ3_XXS  11.7 GB  94.7%; needs step 2
+#   3. Inkling-2-Mini-Prime IQ2_M          11.2 GB  no code written in 5.6% of its test turns; step 2
+#   4. unsloth Inkling-2-Mini UD-IQ1_M     8.0 GB  90.2%: the smallest that is still usable
 # Asks before each change:
-#   1. config.toml: [llm] model -> Inkling-2-Mini-Prime IQ2_M, history_tokens 8000 (less memory for
-#      the conversation). The old file is kept as config.toml.bak.
+#   1. config.toml: [llm] model -> the choice, history_tokens 8000 (less memory for the
+#      conversation). The old file is kept as config.toml.bak.
 #   2. let the GPU use up to 13 GB of the 16 (macOS allows about 10.7 GB by default, less than the
 #      model): sudo sysctl iogpu.wired_limit_mb=13312. Until the Mac restarts: run this again then.
-# Then start, each in its own window: 15-splash-fast.command (downloads 11.2 GB the first time),
+# Then start, each in its own window: 15-splash-fast.command (downloads the model the first time),
 # 1-speech-service.command (downloads ~3 GB the first time), 3-jarvis-server.command.
 cd "$(dirname "$0")"
 export PATH="$HOME/.local/bin:$HOME/.homebrew/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-MODEL="nokeepai/Inkling-2-Mini-Prime-GGUF:IQ2_M"
 ask() { read -r -p "$1 [y/N] " a; [[ "$a" == "y" || "$a" == "Y" ]]; }
 
 MEM_GB=$(( $(sysctl -n hw.memsize) / 1073741824 ))
@@ -26,11 +30,24 @@ if [ ! -f config.toml ]; then
   sed "s/device_key = \"change-me\"/device_key = \"$KEY\"/" config.example.toml > config.toml
   echo "Created config.toml (device key: $KEY)"
 fi
+echo "Smaller Inklings (Q4_K_M, 17.8 GB, does not fit 16 GB):"
+echo "  1. unsloth UD-Q2_K_XL   9.1 GB  same top token 91.6%  (recommended: fits without step 2)"
+echo "  2. unsloth UD-IQ3_XXS  11.7 GB  94.7%  (needs step 2; tight with speech running)"
+echo "  3. Prime IQ2_M         11.2 GB  lossy, with Prime's fix against loops (needs step 2)"
+echo "  4. unsloth UD-IQ1_M     8.0 GB  90.2%  (the smallest)"
+read -r -p "Which one [1]? " C
+case "${C:-1}" in
+  1) MODEL="unsloth/Inkling-2-Mini-GGUF:UD-Q2_K_XL" ;;
+  2) MODEL="unsloth/Inkling-2-Mini-GGUF:UD-IQ3_XXS" ;;
+  3) MODEL="nokeepai/Inkling-2-Mini-Prime-GGUF:IQ2_M" ;;
+  4) MODEL="unsloth/Inkling-2-Mini-GGUF:UD-IQ1_M" ;;
+  *) echo "No such choice."; exit 1 ;;
+esac
 NOW=$(sed -n '/^\[llm\]/,/^\[/s/^model *= *"\([^"]*\)".*/\1/p' config.toml | head -1)
 echo "Inkling in config.toml now: $NOW"
 if [ "$NOW" = "$MODEL" ]; then
   echo "Already the small one."
-elif ask "1. Use $MODEL (11.2 GB) and remember 8000 tokens of the conversation?"; then
+elif ask "1. Use $MODEL and remember 8000 tokens of the conversation?"; then
   cp config.toml config.toml.bak
   python3 - "$MODEL" <<'EOF'
 import re, sys
