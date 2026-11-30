@@ -85,7 +85,7 @@ end
 local SHAPES = {
   round = function(x, y) return x * x + y * y <= 1 end,
   oval = function(x, y) return x * x + y * y <= 1 end,
-  rect = function() return true end,
+  rect = function(x, y) return abs(x) <= 1 and abs(y) <= 1 end,
   rounded = function(x, y)
     local a, b = max(0, abs(x) - 0.55), max(0, abs(y) - 0.55)
     return a * a + b * b <= 0.2025
