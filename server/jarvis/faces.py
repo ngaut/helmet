@@ -26,6 +26,9 @@ GEN_TRIES = 3
 # so it writes the library at once: measured 2026-11-30 on Prime v1.1, its own reasoning before a
 # style was 3000-4900 characters, as long as the code itself (~45% of the 3100-3500 tokens). "" = off.
 THOUGHT = "Thought done. Reply with the whole library in one lua code block, nothing else."
+# The model's recommended sampling (Inkling-2-Mini-Prime's card: temperature 0.6, top_p 1.0; not
+# greedy: this family can loop at 0). [llm] face_sampling in config.toml replaces it (A/B tests).
+SAMPLING = {"temperature": 0.6, "top_p": 1.0}
 MAX_STYLES = 32
 
 
@@ -242,11 +245,12 @@ async def make(hv, name, description):
                 {"role": "user", "content": f"The wearer wants: {str(description)[:2000]}"}]
     t0 = time.monotonic()
     err = None
+    sampling = {**SAMPLING, **(ctx["cfg"]["llm"].get("face_sampling") or {})}
     for attempt in range(GEN_TRIES):
         stats, t1 = {}, time.monotonic()
         try:
             text, _ = await ctx["llm"].stream(messages, None, lambda s: None, stats=stats, thought=THOUGHT,
-                                              overrides={"temperature": 0.3})
+                                              overrides=sampling)
         except Exception as e:                                        # noqa: BLE001
             return {"ok": False, "error": f"could not write it: {e}"}
         llm_s = time.monotonic() - t1
@@ -262,9 +266,12 @@ async def make(hv, name, description):
             _set_current(ctx, n)
             err = await apply(hv)
         # Where the time goes: the model's own reasoning, its answer, the code, the try on the badge
-        log.info("face style %s, attempt %d: llm %.1f s (reasoning %d chars, answer %d chars, code %d bytes, "
-                 "timings %s), try %.1f s", n, attempt + 1, llm_s, stats.get("reasoning_chars", 0), len(text or ""),
-                 len(src.encode()), stats.get("timings"), time.monotonic() - t2)
+        tm = stats.get("timings") or {}
+        log.info("face style %s, attempt %d: llm %.1f s (sampling %s, reasoning %d chars, answer %d chars, code %d "
+                 "bytes, %s tokens at %.0f tok/s, draft accepted %s), try %.1f s", n, attempt + 1, llm_s, sampling,
+                 stats.get("reasoning_chars", 0), len(text or ""), len(src.encode()), tm.get("predicted_n"),
+                 tm.get("predicted_per_second") or 0,
+                 f"{tm['draft_n_accepted'] / tm['draft_n']:.0%}" if tm.get("draft_n") else "?", time.monotonic() - t2)
         log.info("face style %s, attempt %d for %r: %s", n, attempt + 1, str(description)[:80], err or "running")
         scripts._events(ctx).appendleft({"name": "face_style", "data": {"name": n, "attempt": attempt + 1,
                                          "error": err}, "t": time.strftime("%H:%M:%S")})
