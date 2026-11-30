@@ -573,6 +573,11 @@ def live_status(hv, caps):
         line = scripts.widget_status(s) if getattr(s, "widget", None) else ""
         if line:
             bits.append(line)
+    if hasattr(hv, "ctx") and "script" in caps:          # the face styles (badge_face_style's names)
+        from . import faces
+        kept = faces.names(hv.ctx)
+        if kept:
+            bits.append("badge face styles kept: " + ", ".join(kept) + "; in use: " + (faces.current(hv.ctx) or "normal"))
     if hasattr(hv, "ctx") and hasattr(hv.sess, "helmet"):
         line = standing.status_line(hv)
         if line:

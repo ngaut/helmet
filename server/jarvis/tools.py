@@ -29,8 +29,9 @@ SPECS = {
         "description": "Change how the face on the ear badge's screen looks (its style, in every mood and "
                        "while listening, thinking and speaking); badge_face only picks the mood. make: design "
                        "a new style from the wearer's description (e.g. 'Matrix style: green code rain', "
-                       "'TiDB-themed', 'pixel cat eyes') and show it; make with a kept style's name changes that "
-                       "style ('make the matrix eyes bigger'); it takes several seconds. use: switch "
+                       "'TiDB-themed', 'pixel cat eyes') and show it; whenever the wearer describes a look or asks to "
+                       "change, fix or redo one, it is make (a kept style's exact name changes that style, a new "
+                       "name keeps the others); it takes several seconds. use: only to switch, without changes, "
                        "to a kept style by name, or 'normal' for the built-in face. list: the kept styles. "
                        "remove: delete one.",
         "parameters": {"type": "object", "properties": {
