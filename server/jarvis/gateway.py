@@ -337,7 +337,9 @@ async def handle(sess, ctx, m):
             await sess.cancel_turn()
             await sess.set_phase("idle")
     elif t == P.TEXT and _asking(sess, ctx):         # typed in the simulator: an answer, like speech
-        _asking(sess, ctx).said(str(m.get("text") or ""))
+        text = str(m.get("text") or "").strip()
+        await sess.send(P.TRANSCRIPT, text=text)
+        _asking(sess, ctx).said(text)
     elif t == P.TEXT:
         await start_turn(sess, ctx, text=str(m.get("text") or ""))
     elif t == P.GESTURE:

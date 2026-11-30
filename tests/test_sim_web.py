@@ -675,6 +675,7 @@ async def main():
               "answers, and the question leaves the screen",
               page1 and page2 and page3 and "Answers: 面条; 水果+面包; said 八点半." in said
               and shown[2] > 180 and shown[1] > 150 and shown[0] < 150
+              and await page.locator(".msg.you", has_text="八点半").count() == 1
               and sess.asking is None and sess.widget is None,
               (page1, page2, page3, shown, said, sess.widget,
                [(r["messages"][-1].get("content"), [t["function"]["name"] for t in r.get("tools", [])])
