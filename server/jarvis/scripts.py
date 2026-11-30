@@ -25,6 +25,7 @@ an error goes back to the LLM to fix (twice at most). Only a script the badge to
 one before it is kept in <dir>/<helmet>/.history/.
 """
 import asyncio
+import contextlib
 import collections
 import hashlib
 import json
@@ -306,6 +307,8 @@ def handle(sess, ctx, m):
             log.info("%s/%s: script event %s %s", sess.helmet, sess.node, ev["name"],
                      json.dumps(ev["data"], ensure_ascii=False)[:200])
             d = ev["data"] if isinstance(ev["data"], dict) else {}
+            if ev["name"] == "ask_answer" and sess.asking:                # home: a tap on badge_ask's options
+                sess.asking.tapped(d)
             if sess.widget and d.get("id") == sess.widget.get("id"):     # home: the widget's end
                 if ev["name"] == "widget_closed":
                     sess.widget = None
@@ -1245,6 +1248,113 @@ def widget_of(args):
     return w
 
 
+# ---------------------------------------------------------------- badge_ask: ask, wait for the answers
+ASK_WAIT = 180                      # seconds for all the answers
+
+
+def _units(s):
+    """How wide text is on the badge: a letter 1 (8 px), a Chinese character 2 (16 px)."""
+    return sum(1 if ord(c) < 128 else 2 for c in s)
+
+
+def questions_of(args):
+    """badge_ask's questions, checked (raises ValueError)."""
+    qs = args.get("questions")
+    if not isinstance(qs, list) or not 1 <= len(qs) <= 4:
+        raise ValueError("questions: a list of 1 to 4")
+    out = []
+    for q in qs:
+        if not isinstance(q, dict):
+            raise ValueError("each question is {question, options, recommended, multi_select}")
+        text = str(q.get("question") or "").strip()
+        opts = q.get("options")
+        if isinstance(opts, str):
+            opts = re.split(r"[\n;/,]+", opts)
+        opts = [str(o).strip() for o in (opts if isinstance(opts, list) else []) if str(o).strip()]
+        if not text or _units(text) > 36:
+            raise ValueError(f"a question is 1 to 18 Chinese characters or 36 letters: {text!r}")
+        if not 2 <= len(opts) <= 4 or len(set(opts)) != len(opts):
+            raise ValueError(f"{text!r} needs 2 to 4 different options")
+        long = [o for o in opts if _units(o) > 18]
+        if long:
+            raise ValueError(f"options are at most 9 Chinese characters or 18 letters: {long}")
+        bad = undrawable(text + "".join(opts))
+        if bad:
+            raise ValueError(f"the badge's screen cannot draw {''.join(bad[:12])}: say it with other words")
+        multi = q.get("multi_select") in (True, "true", "True")
+        rec = q.get("recommended")
+        out.append({"question": text, "options": opts, "multi": multi,
+                    "rec": opts.index(rec) + 1 if rec in opts else None})
+    return out
+
+
+class Asking:
+    """The questions badge_ask is waiting on: one page each on the badge; a tap on an option (the
+    badge's "ask_answer") or what the wearer says or types instead answers the page showing."""
+
+    def __init__(self, questions):
+        self.questions, self.answers, self.widget_id = questions, [], None
+        self.came = asyncio.Queue()
+
+    def tapped(self, d):
+        """ask_answer from the badge: taken when it is for the page showing and names its options."""
+        q = self.questions[len(self.answers)] if len(self.answers) < len(self.questions) else None
+        picked = d.get("picked")
+        picked = [] if picked == {} else picked          # (an empty Lua table is an object in JSON)
+        if (q and d.get("id") == self.widget_id and isinstance(picked, list) and all(p in q["options"] for p in picked)
+                and (len(picked) == 1 or q["multi"]) and len(set(picked)) == len(picked)):
+            self.came.put_nowait({"picked": picked})
+        else:
+            log.warning("badge_ask: an answer that is not for this question: %s", json.dumps(d, ensure_ascii=False)[:200])
+
+    def said(self, text):
+        if text.strip():
+            self.came.put_nowait({"said": text.strip()})
+
+
+async def ask(hv, args):
+    """badge_ask: show the questions one at a time on the badge and wait for their answers."""
+    sess = _home_node(hv)
+    if sess is None:
+        return {"ok": False, "error": "the badge's home screen is not running"}
+    try:
+        qs = questions_of(args if isinstance(args, dict) else {})
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+    zh = any(_units(c) == 2 for q in qs for c in q["question"])
+    a = sess.asking = Asking(qs)
+    end = time.monotonic() + ASK_WAIT
+    try:
+        while len(a.answers) < len(qs):
+            q = qs[len(a.answers)]
+            a.widget_id = next(_widget_ids)
+            w = {"kind": "ask", "id": a.widget_id, "question": q["question"], "options": q["options"],
+                 "multi": q["multi"], "hint": "按住说别的" if zh else "Hold to talk", "ok": "好" if zh else "OK"}
+            if q["rec"]:
+                w["rec"] = q["rec"]
+            if len(qs) > 1:
+                w["page"] = f"{len(a.answers) + 1}/{len(qs)}"
+            await sess.send(P.SCRIPT_MSG, data={"widget": w})
+            sess.widget = dict(w, shown_at=time.time())
+            if hasattr(hv, "sess"):                   # waiting for the wearer (after a spoken answer, too)
+                await hv.sess.set_phase("idle")
+            try:
+                got = await asyncio.wait_for(a.came.get(), max(0.1, end - time.monotonic()))
+            except TimeoutError:
+                return {"ok": True, "answers": a.answers, "timeout": True,
+                        "unanswered": [q["question"] for q in qs[len(a.answers):]],
+                        "note": f"no answer for {ASK_WAIT // 60} minutes"}
+            a.answers.append({"question": q["question"], **got})
+            log.info("%s/%s: badge_ask answer %s", sess.helmet, sess.node, json.dumps(a.answers[-1], ensure_ascii=False))
+        return {"ok": True, "answers": a.answers}
+    finally:
+        sess.asking = None
+        if sess.widget and sess.widget.get("kind") == "ask":
+            sess.widget = None
+            with contextlib.suppress(Exception):
+                await sess.send(P.SCRIPT_MSG, data={"widget": {"kind": "clear", "id": next(_widget_ids)}})
+
+
 def _home_node(hv):
     return next((s for s in hv.nodes() if getattr(s, "script_home", False)), None)
 
@@ -1268,7 +1378,7 @@ async def show(hv, args):
 def widget_status(sess):
     """For the status note: what badge_show put on the screen, or ""."""
     w = sess.widget
-    if not w:
+    if not w or w["kind"] == "ask":                # (asked in the turn going on)
         return ""
     what = f"{w['kind']}" + (f" '{w['title']}'" if w.get("title") else "")
     if w["kind"] == "countdown":

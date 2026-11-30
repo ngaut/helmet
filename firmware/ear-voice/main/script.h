@@ -61,8 +61,9 @@ void script_set_hooks(const script_hooks_t *hooks);
 bool script_show(char text[96], uint32_t *rgb, uint32_t *seq);
 bool script_drawing(uint32_t *seq, char **json, uint16_t **pic, int *w, int *h);
 
-/* A touch on the face for the script: "tap", "double_tap". */
-void script_touch(const char *kind);
+/* A touch on the face for the script: "tap", "double_tap", at x, y on the 240 x 240 canvas (outside
+   it: the ring around it). */
+void script_touch(const char *kind, int x, int y);
 
 /* The frame loop (realtime programs). The screen, once per display frame:
      script_frame()              runs the script's on("frame") now (on its task, woken at once;

@@ -1,4 +1,5 @@
--- home: the badge's own screen under every program; shows what Jarvis puts on it (badge_show)
+-- home: the badge's own screen under every program; shows what Jarvis puts on it (badge_show), and
+-- the questions it asks (badge_ask: a tap on an option answers; the wearer may say it instead)
 local core, ui, sfx = use 'core', use 'ui', use 'sfx'
 local w, timer, gone                       -- the widget showing, its every(), its auto-close
 
@@ -26,13 +27,35 @@ local function close(why)
   send('widget_closed', {id = id, why = why})
 end
 
-local KINDS = {card = true, countdown = true, counter = true, list = true, progress = true}
+local KINDS = {card = true, countdown = true, counter = true, list = true, progress = true, ask = true}
+
+-- a tap on the question (badge_ask): an option answers it (multi: ticks it; "ok" answers)
+local function ask_tap(x, y)
+  if w.answered then return end
+  for _, h in ipairs(w.hits or {}) do
+    if x >= h[1] - 10 and x < h[1] + h[3] + 10 and y >= h[2] - 2 and y < h[2] + h[4] + 2 then
+      local picked
+      if h[5] == 0 then
+        picked = {}
+        for i, o in ipairs(w.options) do if w.checked[i] then picked[#picked + 1] = o end end
+      elseif w.multi then
+        w.checked[h[5]] = not w.checked[h[5]] or nil
+        return render()
+      else
+        picked = {w.options[h[5]]}
+      end
+      w.answered = true                          -- (Jarvis sends the next question, or takes it away)
+      return send('ask_answer', {id = w.id, picked = picked})
+    end
+  end
+end
 
 local function open(d)
   if d.kind == 'clear' then return close('jarvis') end
   if not KINDS[d.kind] then return end
   stop()
   w = d
+  if w.kind == 'ask' then w.checked = {} end
   if w.kind == 'countdown' then
     w.total = (d.total or d.seconds or 0) * 1000
     w.ends = now() + (d.seconds or 0) * 1000
@@ -58,8 +81,10 @@ end
 core.listen('message', function(d)
   if type(d) == 'table' and type(d.widget) == 'table' then open(d.widget) end
 end)
-core.listen('touch', function(kind)          -- a tap on the widget closes it
-  if w and not core.app_screen then close('tap') end
+core.listen('touch', function(kind, x, y)    -- a tap on the widget closes it; on a question, answers
+  if not w or core.app_screen then return end
+  if w.kind ~= 'ask' then return close('tap') end
+  if x and y then ask_tap(x, y) end
 end)
 core.on_release(render)
 

@@ -146,6 +146,15 @@ async def api_device(request):
     return web.json_response({"ok": True})
 
 
+def _asking(sess, ctx):
+    """The badge_ask waiting for an answer from this wearer (the question is on the helmet's badge,
+    the voice may come through another node of the helmet), or None."""
+    for s in ctx["sessions"].values():
+        if s.helmet == sess.helmet and getattr(s, "asking", None):
+            return s.asking
+    return None
+
+
 async def start_turn(sess, ctx, text=None, pcm=None, eyes=None, origin="wearer", allowed=None):
     await sess.cancel_turn()
     sess.turn_task = asyncio.create_task(run_turn(sess, ctx, text=text, pcm=pcm, eyes=eyes, origin=origin,
@@ -291,7 +300,11 @@ async def handle(sess, ctx, m):
             sess.set_caps(m["caps"])
     elif t == P.TURN:
         action = m.get("action")
-        if action == "start":                     # the wearer starts talking: interrupts any reply
+        if action == "start" and _asking(sess, ctx):   # an answer to badge_ask: the turn waits for it
+            sess.rec = bytearray()
+            sess.listening = True
+            await sess.set_phase("listening")
+        elif action == "start":                   # the wearer starts talking: interrupts any reply
             await sess.cancel_turn()
             drop_eyes(sess)
             sess.rec = bytearray()
@@ -307,6 +320,15 @@ async def handle(sess, ctx, m):
                     eyes.cancel()
                 await sess.set_phase("idle")
                 return
+            if _asking(sess, ctx):
+                if eyes:
+                    eyes.cancel()
+                await sess.set_phase("thinking")
+                text = (await ctx["asr"].transcribe(pcm) or "").strip()
+                await sess.send(P.TRANSCRIPT, text=text)
+                if _asking(sess, ctx):
+                    _asking(sess, ctx).said(text)
+                return
             await start_turn(sess, ctx, pcm=pcm, eyes=eyes)
         elif action == "cancel":
             sess.listening = False
@@ -314,6 +336,8 @@ async def handle(sess, ctx, m):
             sess.rec = bytearray()
             await sess.cancel_turn()
             await sess.set_phase("idle")
+    elif t == P.TEXT and _asking(sess, ctx):         # typed in the simulator: an answer, like speech
+        _asking(sess, ctx).said(str(m.get("text") or ""))
     elif t == P.TEXT:
         await start_turn(sess, ctx, text=str(m.get("text") or ""))
     elif t == P.GESTURE:

@@ -94,8 +94,62 @@ function ui.progress(t)
   return s
 end
 
+-- text in lines at most n wide (a letter is 1, a Chinese character 2), broken at spaces where it can
+function ui.wrap(text, n)
+  local out, line, w, space = {}, '', 0, nil
+  for _, c in utf8.codes(tostring(text or '')) do
+    local ch, cw = utf8.char(c), c < 128 and 1 or 2
+    if w + cw > n and line ~= '' then
+      if space and c ~= 32 then                     -- carry the last word over
+        out[#out + 1], line = line:sub(1, space - 1), line:sub(space + 1)
+        w = 0
+        for _, k in utf8.codes(line) do w = w + (k < 128 and 1 or 2) end
+      else
+        out[#out + 1], line, w = line, '', 0
+      end
+      space = nil
+    end
+    if not (c == 32 and line == '') then
+      if c == 32 then space = #line + 1 end
+      line, w = line .. ch, w + cw
+    end
+  end
+  if line ~= '' then out[#out + 1] = line end
+  return out
+end
+
+-- {question, options, rec, multi, checked, page, ok, hint}: a question of Jarvis's (badge_ask) with
+-- its options as buttons; t.hits gets where they are ({x, y, w, h, i}, i = 0: the "ok" button)
+local BX, BW, BH, GAP, TOP = 40, 160, 28, 4, 80
+function ui.ask(t)
+  local s = frame('cyan')
+  t.hits = {}
+  if t.page then s[#s + 1] = {'text', 120, 14, t.page, 'gray', 16, 'center'} end
+  local lines = ui.wrap(t.question, 20)
+  for i = 1, math.min(2, #lines) do
+    s[#s + 1] = {'text', 120, (#lines > 1 and 34 or 48) + (i - 1) * 20, lines[i], 'white', 16, 'center'}
+  end
+  for i, label in ipairs(t.options or {}) do
+    local y, on = TOP + (i - 1) * (BH + GAP), t.multi and t.checked and t.checked[i]
+    local fill = on and 'green' or (not t.multi and t.rec == i) and 'cyan' or nil
+    s[#s + 1] = {'rect', BX, y, BW, BH, fill or (t.rec == i and 'yellow' or 'cyan'), fill ~= nil}
+    s[#s + 1] = {'text', 120, y + 6, label, fill and 'black' or 'white', 16, 'center'}
+    t.hits[#t.hits + 1] = {BX, y, BW, BH, i}
+  end
+  local below = TOP + #(t.options or {}) * (BH + GAP) + 2
+  if t.multi then
+    s[#s + 1] = {'rect', 88, below, 64, 24, 'cyan', true}
+    s[#s + 1] = {'text', 120, below + 4, t.ok or 'OK', 'black', 16, 'center'}
+    t.hits[#t.hits + 1] = {88, below, 64, 24, 0}
+  elseif t.hint then
+    s[#s + 1] = {'text', 120, below + 4, t.hint, 'gray', 16, 'center'}
+  end
+  return s
+end
+
 -- one line of text for a widget, when the screen is not free (the program holds it)
 function ui.line(t)
+  if t.kind == 'ask' then return t.question .. ' ' .. table.concat(t.options or {}, ' / ') end
   if t.kind == 'countdown' then return (t.title and t.title .. ' ' or '') .. ui.clock(t.left or 0) end
   if t.kind == 'counter' then return (t.title and t.title .. ': ' or '') .. tostring(t.value or 0) end
   if t.kind == 'progress' then return (t.title and t.title .. ' ' or '') .. tostring(t.value or 0) .. '/' .. tostring(t.max or 100) end

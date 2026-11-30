@@ -20,7 +20,8 @@
  *                                 "text"     (kind, text)           "transcript" (what Jarvis heard) / "reply"
  *                                 "message"  (data)                 a script_msg from Jarvis (any JSON value)
  *                                 "visor"    ({online, open, moving})
- *                                 "touch"    (kind)                 "tap" / "double_tap" on the face
+ *                                 "touch"    (kind, x, y)           "tap" / "double_tap" on the face, x, y on
+ *                                                                    the 240 x 240 canvas (outside: the ring)
  *   face(mood)                  show a mood (neutral, happy, sad, surprised, thinking, sleepy, ...);
  *                               face(nil) gives the face back to Jarvis and the firmware
  *   light(style, glow)          the side lighting: style "core" / "ring" / "arcs", glow 0..255 (both

@@ -126,6 +126,25 @@ SPECS = {
             "for_seconds": {"type": "number", "description": "close it by itself after this long (optional)"}},
             "required": ["kind"]},
     },
+    "badge_ask": {
+        "cap": "script",
+        "description": "Ask the wearer on the ear badge's screen and wait for the answers, then go on with "
+                       "them: 1 to 4 questions, shown one at a time, each with 2 to 4 short options the wearer "
+                       "taps (or several, with multi_select); they may also say a different answer instead. "
+                       "Use it when you need the wearer's choice before you can go on (which one, how many, "
+                       "what next). First say one short line such as 'Have a look at the badge' (do not read "
+                       "the options out). It waits up to 3 minutes; the result has each answer ('picked' "
+                       "options, or what they 'said'). Never use it for a permission: only a spoken yes grants "
+                       "one. Same characters as badge_show; keep questions and options short.",
+        "parameters": {"type": "object", "properties": {
+            "questions": {"type": "array", "description": "1 to 4", "items": {"type": "object", "properties": {
+                "question": {"type": "string", "description": "short, ends with a question mark"},
+                "options": {"type": "array", "items": {"type": "string"}, "description": "2 to 4, a few words each"},
+                "recommended": {"type": "string", "description": "the option you suggest (optional)"},
+                "multi_select": {"type": "boolean", "description": "the wearer may pick several"}},
+                "required": ["question", "options"]}}},
+            "required": ["questions"]},
+    },
     "status_get": {
         "cap": None, "local": True,
         "description": "Read the helmet status: battery, visor, which parts are online.",
@@ -171,7 +190,10 @@ def _check(name, args):
                 raise ValueError(f"{k} must be a finite number")
             if ("minimum" in p and v < p["minimum"]) or ("maximum" in p and v > p["maximum"]):
                 raise ValueError(f"{k}={v} is outside {p.get('minimum')}..{p.get('maximum')}")
-        if p["type"] == "array":
+        if p["type"] == "array" and p.get("items", {}).get("type") == "object":
+            if not isinstance(v, list):                # (its items: the tool checks them)
+                raise ValueError(f"{k} must be a list")
+        elif p["type"] == "array":
             if isinstance(v, str):                     # (models sometimes send one word for a list)
                 v = [x.strip() for x in v.split(",") if x.strip()]
             if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
@@ -199,6 +221,8 @@ async def _jarvis_side(session, name, args):
         return standing.tool(session, name, args)
     if name == "badge_show":
         return await scripts.show(session, args)
+    if name == "badge_ask":
+        return await scripts.ask(session, args)
     if name == "badge_app":
         return await badge_tools.app_tool(session, args)
     if name == "badge_permissions":
@@ -208,7 +232,7 @@ async def _jarvis_side(session, name, args):
     return None
 
 
-JARVIS_SIDE = {"badge_show", "badge_app", "badge_permissions", "badge_program", *standing.SPECS}
+JARVIS_SIDE = {"badge_show", "badge_ask", "badge_app", "badge_permissions", "badge_program", *standing.SPECS}
 
 
 async def execute(session, name, arguments):

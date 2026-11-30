@@ -183,14 +183,18 @@ static void on_gesture(const char *name)
 static void *screen(void *arg)
 {
     char last_face[20] = "-", last_light[32] = "-";
-    /* JV_TAPS="1500,4000": a tap on the face at these ms after start (tests) */
+    /* JV_TAPS="1500,4000" or "1500@120:86,...": a tap at these ms after start, at x:y on the canvas
+       (default 120:120) (tests) */
     const char *taps = getenv("JV_TAPS");
     uint32_t t0 = jv_now_ms();
     for (;;) {
         while (taps && *taps && jv_now_ms() - t0 >= (uint32_t)atoi(taps)) {
-            printf("TAP\n");
-            script_touch("tap");
-            taps = strchr(taps, ',');
+            int x = 120, y = 120;
+            const char *at = strchr(taps, '@'), *comma = strchr(taps, ',');
+            if (at && (!comma || at < comma)) sscanf(at + 1, "%d:%d", &x, &y);
+            printf("TAP %d %d\n", x, y);
+            script_touch("tap", x, y);
+            taps = comma;
             if (taps) taps++;
         }
         script_tick();

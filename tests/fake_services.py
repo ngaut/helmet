@@ -86,6 +86,18 @@ async def chat(request):
         name = next(t for t in tools if t.startswith("cmd_"))
         await r.write(_sse({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_c", "type": "function",
                                                                    "function": {"name": name, "arguments": '{"details": "until lunch"}'}}]}}]}))
+    elif last["role"] == "tool" and "badge_ask" in called:
+        res = json.loads(last["content"])
+        got = ["+".join(a["picked"]) if "picked" in a else "said " + a["said"] for a in res.get("answers", [])]
+        await say(f"Answers: {'; '.join(got)}." if res.get("ok") else f"It did not work: {res.get('error')}.")
+    elif last["role"] == "user" and "badge_ask" in tools and "ask me about dinner" in last["content"]:
+        await say("Have a look at the badge.", step=40)
+        args = json.dumps({"questions": [
+            {"question": "晚上吃什么？", "options": ["面条", "面包", "不吃了"], "recommended": "面条"},
+            {"question": "要什么？", "options": ["水果", "白水", "面包"], "multi_select": True},
+            {"question": "几点吃？", "options": ["六点", "十点"]}]}, ensure_ascii=False)
+        await r.write(_sse({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_a", "type": "function",
+                                                                   "function": {"name": "badge_ask", "arguments": args}}]}}]}))
     elif last["role"] == "tool" and "badge_show" in called:
         res = json.loads(last["content"])
         await say(f"On the badge: {res.get('shown')}." if res.get("ok") else f"It did not work: {res.get('error')}.")

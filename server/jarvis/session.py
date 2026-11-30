@@ -65,6 +65,7 @@ class Session:
         self.script_home = False    # the badge's program runs on the home library (badge_show works)
         self.programs = {}          # SHA-256 of what the badge runs -> the program's code (grants.running)
         self.widget = None          # what badge_show put on the screen, for the status note
+        self.asking = None          # scripts.Asking: badge_ask is waiting for the wearer's answers
 
     @property
     def history_key(self):

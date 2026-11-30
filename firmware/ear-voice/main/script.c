@@ -565,10 +565,10 @@ bool script_drawing(uint32_t *seq, char **json, uint16_t **pic, int *w, int *h)
     return changed;
 }
 
-void script_touch(const char *kind)
+void script_touch(const char *kind, int x, int y)
 {
-    char a[40];
-    snprintf(a, sizeof a, "[\"%s\"]", kind);
+    char a[64];
+    snprintf(a, sizeof a, "[\"%s\",%d,%d]", kind, x, y);
     script_event("touch", a);
 }
 

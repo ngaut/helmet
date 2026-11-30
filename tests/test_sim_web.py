@@ -628,6 +628,57 @@ async def main():
         await asyncio.sleep(0.8)
         check("a card in common Chinese is taken (the badge's fonts have it)",
               zh.get("ok") is True, zh)
+        # badge_ask: Jarvis asks on the badge and waits; a tap answers, ticks, "OK"; typing (or
+        # speaking) answers instead; then the same turn goes on with the answers
+        await page.fill("#text", "ask me about dinner")
+        await page.press("#text", "Enter")
+
+        async def asked(k):
+            for _ in range(400):
+                if sess.asking and len(sess.asking.answers) == k and (sess.widget or {}).get("kind") == "ask":
+                    return True
+                await asyncio.sleep(0.05)
+            return False
+
+        async def tap(x, y):                                # x, y on the 240 x 240 canvas
+            await page.evaluate(f"window.__badges.left.pointer({60 + x}, {60 + y}, true)")
+            await asyncio.sleep(0.06)
+            await page.evaluate(f"window.__badges.left.pointer({60 + x}, {60 + y}, false)")
+            await asyncio.sleep(0.45)
+        page1 = await asked(0)
+        await asyncio.sleep(0.8)
+        await page.locator("#left").screenshot(path=str(SHOTS / "1d_badge_ask.png"))
+        shown = await page.evaluate("""() => {          // the recommended option, filled cyan, at 60, 84
+          const c = document.getElementById('left'), g = c.getContext('2d');
+          const p = g.getImageData(Math.round(120 * c.width / 360), Math.round(144 * c.height / 360), 1, 1).data;
+          return [p[0], p[1], p[2]];
+        }""")
+        await tap(120, 94)                                  # the first option (the recommended one)
+        page2 = await asked(1)
+        await asyncio.sleep(0.3)
+        await tap(120, 94)                                  # tick the first and the third, then OK
+        await tap(120, 158)
+        await tap(120, 190)
+        page3 = await asked(2)
+        await page.fill("#text", "八点半")                  # a different answer, typed (like speaking)
+        await page.press("#text", "Enter")
+        try:
+            await page.wait_for_function("[...document.querySelectorAll('.msg.ai')].some(m => m.textContent.includes('Answers'))",
+                                         timeout=30000)
+        except Exception:                                   # noqa: BLE001 (the check below says what came)
+            pass
+        await asyncio.sleep(0.6)
+        said = await page.locator(".msg.ai").last.text_content()
+        check("badge_ask: Jarvis says its line, then waits with the question on the badge (not its talking "
+              "face); a tap on an option answers, a multiple choice "
+              "takes ticks and OK, a typed (or spoken) answer counts too; then the same turn goes on with the "
+              "answers, and the question leaves the screen",
+              page1 and page2 and page3 and "Answers: 面条; 水果+面包; said 八点半." in said
+              and shown[2] > 180 and shown[1] > 150 and shown[0] < 150
+              and sess.asking is None and sess.widget is None,
+              (page1, page2, page3, shown, said, sess.widget,
+               [(r["messages"][-1].get("content"), [t["function"]["name"] for t in r.get("tools", [])])
+                for r in fake["llm_requests"][-3:]]))
         # realtime: a program draws where the finger is, every frame (on "frame", touch(), gfx);
         # from the press to the green square on the page's screen, counted in display frames
         rt = ("gfx.clear('black') gfx.present() "
@@ -719,6 +770,7 @@ async def main():
                 w.setnchannels(1), w.setsampwidth(2), w.setframerate(16000)
                 w.writeframes((_np.sin(2 * _np.pi * hz * _np.arange(int(16000 * secs)) / 16000) * 20000).astype("<i2").tobytes())
         (sdir_ / "main.lua").write_text(
+            "gfx.clear('black') gfx.present()\n"            # (it holds the screen: a press in it is its touch())
             "sound.play('loop.wav', {loop = true, volume = 50})\n"
             "local was = false\n"
             "on('frame', function() local d = touch() if d and not was then sound.play('tone.wav') end was = d end)\n"

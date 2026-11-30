@@ -45,7 +45,7 @@ log = logging.getLogger("jarvis.grants")
 
 PERMS = ("camera", "move", "internet", "speak", "converse", "commands")
 PERM_TOOLS = {"camera": {"look"}, "move": {"visor_set", "turret_aim", "turret_home"}}
-FREE_TOOLS = {"badge_face", "status_get", "time_now", "badge_show", "standing_list"}
+FREE_TOOLS = {"badge_face", "status_get", "time_now", "badge_show", "badge_ask", "standing_list"}
 # Never in a turn a program started: they change what runs, or what may.
 ADMIN_TOOLS = {"badge_program", "badge_app", "badge_permissions", "standing_add", "standing_remove"}
 KEEP_PROGRAMS = 64

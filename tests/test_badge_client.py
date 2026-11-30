@@ -495,7 +495,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     check("while the program holds the screen a widget is a line of text; when it lets go, the card is drawn",
           hr.get("card", {}).get("ok") and "SCRIPT_SHOW Hello ffffff" in south
           and any('"Hello"' in l and '"under the program"' in l for l in draws), (hr.get("card"), draws[-3:]))
-    check("a tap closes the widget, and Jarvis knows", hr.get("after_tap") is None and "TAP" in south
+    check("a tap closes the widget, and Jarvis knows", hr.get("after_tap") is None and "TAP 120 120" in south
           and any(c.get("why") == "tap" for c in hr.get("closed") or []), (hr.get("after_tap"), hr.get("closed")))
 
     # again: nothing is sent (the badge names what it keeps); a changed library is sent, and the

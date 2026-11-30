@@ -234,7 +234,7 @@ static void on_press(lv_event_t *e)
         } else if (code == LV_EVENT_RELEASED) {         /* a tap, for the script */
             int64_t now = esp_timer_get_time();
             bool second = now - s_last_tap_us < DOUBLE_TAP_US;
-            script_touch(second ? "double_tap" : "tap");
+            script_touch(second ? "double_tap" : "tap", x, y);
             s_last_tap_us = second ? 0 : now;
         }
     }

@@ -257,6 +257,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None, origin="wearer", a
                     mark("first_audio_ms")
                     await sess.set_phase("speaking")
                     await sess.send_audio(chunk)
+                queue.task_done()
             await sess.send(P.AUDIO_END)
 
         speaker = asyncio.create_task(speak())
@@ -266,6 +267,16 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None, origin="wearer", a
             mark("first_sentence_ms")
             replies.append(s)
             queue.put_nowait(s)
+
+        async def heard():
+            """Before badge_ask: what was said so far plays to its end; then Jarvis waits (idle: the
+            badge shows the question instead of the talking face)."""
+            for s in splitter.flush():
+                say(s)
+            await queue.join()
+            await asyncio.sleep(max(0.0, getattr(sess, "_play_until", 0.0) - time.monotonic()))
+            await sess.send(P.AUDIO_END)
+            await sess.set_phase("idle")
 
         def on_text(piece):
             mark("llm_first_ms")
@@ -381,7 +392,11 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None, origin="wearer", a
                     if result.get("ok"):
                         looked = result["answer"]
                 else:
+                    if c["name"] == "badge_ask":
+                        await heard()
                     result = await tools.execute(hv, c["name"], c["arguments"])
+                    if c["name"] == "badge_ask":
+                        await sess.set_phase("thinking")
                 results.append(result)
                 m["tools"].append({"name": c["name"], "args": c["arguments"], "ok": result.get("ok"),
                                    "ms": round((time.monotonic() - t1) * 1000)})
