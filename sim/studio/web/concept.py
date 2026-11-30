@@ -307,8 +307,10 @@ def music(total):
     """A dark pulse at 100 bpm: a low drone, a sub on every beat, a soft arpeggio, swells."""
     n = int(total * SR)
     mix = np.zeros(n, "float32")
-    put = lambda x, t: mix.__setitem__(slice(int(t * SR), int(t * SR) + len(x[: n - int(t * SR)])),
-                                       mix[int(t * SR):int(t * SR) + len(x[: n - int(t * SR)])] + x[: n - int(t * SR)])
+    def put(x, t):
+        a = int(t * SR)
+        if 0 <= a < n:
+            mix[a:a + len(x)] += x[: n - a]
     roots = [55.0, 43.65, 65.41, 49.0]                     # A, F, C, G
     bar = BEAT * 8
     k, t = 0, 0.0
