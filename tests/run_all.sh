@@ -1,6 +1,6 @@
 #!/bin/bash
 # Every test suite: server end to end, the badge client against the server, the web simulator in
-# headless Chrome (live, and on its virtual clock), the motion extension, and the firmware host tests
+# headless Chrome (live, on its virtual clock, and the web version for Vercel), the motion extension, and the firmware host tests
 # (side lighting, Lua scripts, turret controller, visor status broadcast, turret IMU calibration, motion).
 set -e
 cd "$(dirname "$0")/.."
@@ -10,6 +10,7 @@ python3 tests/test_standing.py | tail -1
 python3 tests/test_grants.py | tail -1
 python3 tests/test_sim_web.py | tail -1
 python3 tests/test_sim_virtual.py | tail -1
+python3 tests/test_cloud.py | tail -1
 python3 tests/test_extension.py | tail -2 | head -1
 bash firmware/common/helmet_light/tests/run.sh | tail -1
 bash firmware/common/badge_script/tests/run.sh | tail -1

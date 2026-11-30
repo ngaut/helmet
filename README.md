@@ -299,12 +299,16 @@ the visor receiver, the crown turret with its controller and camera,
 the 3D helmet from the CAD and the room the camera sees, talking to this Jarvis. See
 `sim/web/README.md`.
 
+The same simulator also runs as a website, without a Mac: on Vercel, with its own Jarvis in the
+page and a cloud model behind an access code (`sim/cloud/README.md`: how to deploy it).
+
 ## Version control
 
-This folder is a git repository (`main`). Changes made in Claude's workspace arrive as a bundle:
-`bash scripts/sync_from_bundle.sh <file.bundle>` fast-forwards only, so local edits are never
-overwritten. The CAD project is its own repository, `~/projects/helmet-cad`. `.gitignore` keeps
-private and generated files out (config.toml, devices.json, logs, helmet_model.bin, venvs, builds).
+The project is on GitHub (`ngaut/helmet`, public), the CAD in `cad/`. `22-update-from-github.command`
+brings a Mac up to date (fast-forward only, so local edits are never overwritten). `.gitignore` keeps
+private and generated files out (config.toml, devices.json, grants.json, standing.json, face_styles,
+logs, helmet_model.bin, venvs, builds). Keys, passwords and the like never go in the repository: on a
+Mac they live in config.toml or the environment, on Vercel in the project's environment variables.
 
 ## Tests (no models needed)
 

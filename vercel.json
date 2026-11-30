@@ -1,0 +1,20 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "echo 'nothing to install (the build installs what it needs)'",
+  "buildCommand": "python3 -m pip install --quiet --target /tmp/pydeps numpy trimesh || true; PYTHONPATH=/tmp/pydeps python3 sim/cloud/build.py dist",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/*.mjs": { "maxDuration": 60 }
+  },
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Referrer-Policy", "value": "no-referrer" },
+        { "key": "Permissions-Policy", "value": "microphone=(self), camera=(self)" }
+      ]
+    }
+  ]
+}
