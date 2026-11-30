@@ -8,6 +8,7 @@
 
 #include "cJSON.h"
 #include "media_image.h"
+#include "media_sound.h"
 #include "lauxlib.h"
 #include "lua.h"
 #include "lualib.h"
@@ -30,6 +31,7 @@ enum {
     MAX_SOUND_MS = 8000,
     MAX_IMAGES = 48,            /* pictures held for gfx.image */
     IMAGE_BYTES = 2 * 1024 * 1024,   /* and their decoded bytes (outside the Lua heap) */
+    MAX_SOUND = 2 * 1024 * 1024,     /* a sound file (IMA ADPCM: about 4 minutes) */
 };
 
 typedef struct {
@@ -57,6 +59,7 @@ struct badge_script {
     size_t cap;                 /* and may: h.mem_limit, more for an app that asks */
     char app[25];               /* the app this program is (app()), "" = none */
     image_t images[MAX_IMAGES];
+    int sounds[MEDIA_MIXER_VOICES];      /* the ids of the sounds playing (sound.play), 0 = none */
     size_t image_bytes;
     uint32_t image_clock;
     uint32_t steps;             /* VM instructions in the current call */
@@ -1148,6 +1151,79 @@ static int l_gfx_image(lua_State *L)
     return 2;
 }
 
+/* ---- sounds of the app (sound.play): the host's mixer plays them; it reports each end as the
+   event "sound_done" (dispatch_p keeps the ids playing). */
+static void sound_forget(badge_script_t *s, int id)
+{
+    for (int i = 0; i < MEDIA_MIXER_VOICES; i++)
+        if (s->sounds[i] && (!id || s->sounds[i] == id)) s->sounds[i] = 0;
+}
+
+/* sound.play(path [, {volume = 0..100, loop = bool}]) -> id | nil, error */
+static int l_sound_play(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    const char *path = luaL_checkstring(L, 1);
+    luaL_argcheck(L, badge_script_path_ok(path), 1, "a path in the app (letters, digits, _ - . and /)");
+    int volume = 100;
+    bool loop = false;
+    if (!lua_isnoneornil(L, 2)) {
+        luaL_checktype(L, 2, LUA_TTABLE);
+        lua_getfield(L, 2, "volume");
+        volume = (int)luaL_optinteger(L, -1, 100);
+        lua_getfield(L, 2, "loop");
+        loop = lua_toboolean(L, -1);
+        lua_pop(L, 2);
+    }
+    if (!s->app[0]) return luaL_error(L, "sounds come from an app (app(name))");
+    if (!s->h.sound_play) {
+        lua_pushnil(L);
+        lua_pushstring(L, "this badge plays no sounds");
+        return 2;
+    }
+    int slot = -1;
+    for (int i = 0; i < MEDIA_MIXER_VOICES && slot < 0; i++)
+        if (!s->sounds[i]) slot = i;
+    size_t len = 0;
+    char *file = slot >= 0 && s->h.app_file ? s->h.app_file(s->app, path, &len, s->h.user) : NULL;
+    const char *why = slot < 0 ? "4 sounds at once at most" : !file ? "no such file in the app" : NULL;
+    if (!why && len > MAX_SOUND) why = "a sound is at most 2 MB (about 4 minutes)";
+    int id = 0;
+    if (why) free(file);
+    else id = s->h.sound_play(file, len, volume, loop, &why, s->h.user);     /* (it owns the file now) */
+    if (!id) {
+        lua_pushnil(L);
+        lua_pushfstring(L, "%s: %s", path, why ? why : "it does not play");
+        return 2;
+    }
+    s->sounds[slot] = id;
+    lua_pushinteger(L, id);
+    return 1;
+}
+
+/* sound.stop([id]): one sound, or all of them */
+static int l_sound_stop(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    int id = (int)luaL_optinteger(L, 1, 0);
+    bool mine = !id;
+    for (int i = 0; i < MEDIA_MIXER_VOICES && !mine; i++) mine = s->sounds[i] == id;
+    if (mine && s->h.sound_stop) s->h.sound_stop(id, s->h.user);
+    sound_forget(s, id);
+    return 0;
+}
+
+/* sound.playing([id]) -> bool: that sound, or any */
+static int l_sound_playing(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    int id = (int)luaL_optinteger(L, 1, 0);
+    bool yes = false;
+    for (int i = 0; i < MEDIA_MIXER_VOICES && !yes; i++) yes = s->sounds[i] && (!id || s->sounds[i] == id);
+    lua_pushboolean(L, yes);
+    return 1;
+}
+
 /* gfx.text(x, y, text, color [, size [, align]]) -> width. align "center" / "right": x is the
    middle / the right end. */
 static int l_gfx_text(lua_State *L)
@@ -1386,6 +1462,11 @@ static int open_sandbox(lua_State *L)
     };
     luaL_newlib(L, gfx);
     lua_setfield(L, -2, "gfx");
+    static const luaL_Reg sound[] = {
+        {"play", l_sound_play}, {"stop", l_sound_stop}, {"playing", l_sound_playing}, {NULL, NULL},
+    };
+    luaL_newlib(L, sound);
+    lua_setfield(L, -2, "sound");
     lua_pushcfunction(L, l_pcall);
     lua_setfield(L, -2, "pcall");
     lua_pushcfunction(L, l_xpcall);
@@ -1438,6 +1519,10 @@ static void unload(badge_script_t *s)
     if (s->held_show && s->h.show) s->h.show(NULL, 0, 0, s->h.user);
     if (s->held_draw && s->h.draw) s->h.draw(NULL, s->h.user);
     if (s->held_brightness && s->h.brightness) s->h.brightness(-1, s->h.user);
+    bool sounding = false;
+    for (int i = 0; i < MEDIA_MIXER_VOICES; i++) sounding |= s->sounds[i] != 0;
+    if (sounding && s->h.sound_stop) s->h.sound_stop(0, s->h.user);    /* its sounds go with it */
+    sound_forget(s, 0);
     s->held_face = s->held_light = s->held_show = s->held_draw = s->held_brightness = false;
     s->name[0] = 0;
 }
@@ -1552,6 +1637,13 @@ static int dispatch_p(lua_State *L)
             break;
         }
         return 0;
+    }
+    if (!strcmp(name, "sound_done")) {            /* [id]: the host's mixer finished one */
+        const cJSON *id = cJSON_GetArrayItem(a, 0);
+        bool mine = false;
+        for (int i = 0; i < MEDIA_MIXER_VOICES && cJSON_IsNumber(id) && !mine; i++) mine = s->sounds[i] == id->valueint;
+        if (!mine) return 0;                       /* (a sound of an earlier program, or stopped) */
+        sound_forget(s, id->valueint);
     }
     if (!strcmp(name, "_invoke")) {                /* [id, name, args]: Jarvis runs one of the script's commands */
         lua_rawgeti(L, LUA_REGISTRYINDEX, s->sys);

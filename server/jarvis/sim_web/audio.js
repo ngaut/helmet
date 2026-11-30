@@ -64,7 +64,12 @@ export class Audio {
   }
 
   play(int16) {
-    if (!this.ctx || !int16.length) return;
+    if (!int16.length) return;
+    if (!this.ctx) {                    // no sound yet (no click on the page): keep the badge's pace
+      const now = performance.now() / 1000;
+      this.idleNext = Math.max(this.idleNext || 0, now) + int16.length / 16000;
+      return;
+    }
     const f = new Float32Array(int16.length);
     let sum = 0;
     for (let i = 0; i < int16.length; i++) {
@@ -92,9 +97,16 @@ export class Audio {
     this.sources = [];
     this.levels = [];
     this.next = 0;
+    this.idleNext = 0;
   }
 
   playing() { return !!this.ctx && this.ctx.currentTime < this.next; }
+
+  // Samples queued ahead of the speaker (the badge keeps this short while an app's sounds play).
+  queued() {
+    const ahead = this.ctx ? this.next - this.ctx.currentTime : (this.idleNext || 0) - performance.now() / 1000;
+    return Math.max(0, Math.round(ahead * 16000));
+  }
 
   speakerLevel() {
     if (!this.ctx) return 0;

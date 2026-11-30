@@ -44,6 +44,7 @@ static sim_imu_t imu;
 
 SIM_IMPORT(audio_out) void js_audio_out(const int16_t *pcm, size_t n);
 SIM_IMPORT(audio_flush) void js_audio_flush(void);
+SIM_IMPORT(audio_queued) int js_audio_queued(void);                 /* samples the page has ahead */
 SIM_IMPORT(speaker_level) int js_speaker_level(void);           /* -1: nothing playing */
 SIM_IMPORT(light_tx) void js_light_tx(const uint8_t *frame, int len, int channel);
 SIM_IMPORT(status_tx) void js_status_tx(const uint8_t *frame, int len, int channel);   /* visor status broadcast */
@@ -119,6 +120,7 @@ size_t sugarat_audio_stream_write(const int16_t *samples, size_t count)
 }
 
 void sugarat_audio_stream_flush(void) { js_audio_flush(); }
+size_t sugarat_audio_stream_queued(void) { int n = js_audio_queued(); return n > 0 ? (size_t)n : 0; }
 
 bool sugarat_audio_get_status(sugarat_audio_status_t *st)
 {

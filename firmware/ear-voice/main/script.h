@@ -39,10 +39,14 @@ void script_on_invoke(int id, const char *name, const char *args_json, void *use
 void script_on_picture(int w, int h, const char *rgb565_base64, void *user);
 const char *script_on_file(const char *name, const char *data, size_t len, void *user);   /* the libraries */
 
-/* What only the platform has: the speaker (notes JSON [[freq, ms, volume], ...], false = not now)
-   and the battery (percent, -1 unknown). Either may be NULL. */
+/* What only the platform has: the speaker (notes JSON [[freq, ms, volume], ...], false = not now;
+   an app's sounds: play takes the file (freed by the platform) and returns an id or 0 with *why,
+   stop takes an id or 0 for all, and the platform reports an end with
+   script_event("sound_done", "[id]")) and the battery (percent, -1 unknown). Any may be NULL. */
 typedef struct {
     bool (*sound)(const char *notes_json);
+    int (*play)(void *file, size_t len, int volume, bool loop, const char **why);
+    void (*stop)(int id);
     int (*battery)(void);
     void (*brightness)(int percent);     /* the backlight, -1 = the firmware's own */
     int (*mic_level)(void);              /* 0..100, -1 unknown */

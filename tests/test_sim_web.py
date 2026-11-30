@@ -693,13 +693,19 @@ async def main():
           }
           return {hull, blue};
         }""")
+        queued = await page.evaluate("""async () => {
+          let most = 0;
+          for (let i = 0; i < 20; i++) { most = Math.max(most, window.__sim.speakerQueued()); await new Promise(r => setTimeout(r, 50)); }
+          return most;
+        }""")
         sess = node("left-badge")
-        print(f"   app: {app_run} in {app_s:.1f} s, ship {ship}")
+        print(f"   app: {app_run} in {app_s:.1f} s, ship {ship}, speaker queue up to {queued} samples")
         await page.screenshot(path=str(SHOTS / "1e_app_demo.png"), full_page=True)
-        check("an app in the page: Jarvis installs the demo (pictures, a module) and runs it: the ship sprite "
-              "over the JPEG background",
+        check("an app in the page: Jarvis installs the demo (pictures, sounds, a module) and runs it: the ship "
+              "sprite over the JPEG background, its music kept a little ahead of the speaker (not seconds)",
               app_run[0] == 200 and app_run[1].get("ok") and "demo" in (sess.apps or {})
-              and ship.get("hull", 0) >= 3 and ship.get("blue", 0) >= 8, (app_run, ship, sess and sess.apps))
+              and ship.get("hull", 0) >= 3 and ship.get("blue", 0) >= 8 and 1000 < queued <= 6000,
+              (app_run, ship, queued, sess and sess.apps))
         shutil.rmtree(tmp / "badge_scripts" / "lib")
         async with http.post(f"{api}/script", json={"helmet": "sim", "node": "left-badge", "code": demo}) as r:
             assert r.status == 200

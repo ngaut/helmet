@@ -12,5 +12,6 @@ typedef struct {
 typedef struct { bool out_active; uint8_t out_level_percent; } sugarat_audio_status_t;
 esp_err_t sugarat_audio_stream_start(const sugarat_audio_stream_config_t *config);
 size_t sugarat_audio_stream_write(const int16_t *samples, size_t count);
+size_t sugarat_audio_stream_queued(void);
 void sugarat_audio_stream_flush(void);
 bool sugarat_audio_get_status(sugarat_audio_status_t *st);

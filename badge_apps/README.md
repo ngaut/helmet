@@ -9,6 +9,7 @@ badge_apps/<name>/          name: a-z, 0-9 and _ (24 at most)
     main.lua                the program
     enemies.lua, lib/*.lua  modules: use "enemies", use "lib/path"
     img/ship.png ...        pictures (.png .jpg .gif .bmp .webp): gfx.image("img/ship.png", x, y)
+    snd/boom.mp3 ...        sounds (.wav .mp3 .m4a .aac .ogg .opus .flac .aiff .caf): sound.play("snd/boom.mp3")
     level.txt ...           data: readfile("level.txt")
     app.json                optional: {"memory_kb": 1024, "version": "2", "max_side": 240,
                             "permissions": ["internet", "speak"]}
@@ -35,8 +36,15 @@ badge_apps/<name>/          name: a-z, 0-9 and _ (24 at most)
   Removing the app drops its grants. The screen, lights, sound,
   touch, head motion, timers, ask() and remember() need none; an app's remember() is its own.
   The admin API's run grants what the app declares.
+- Sounds are converted on the Mac and keep their names: IMA ADPCM, 16 kHz mono (8 KB a second;
+  4 minutes at most a sound). A 16-bit WAV converts with nothing installed; MP3, M4A and the others
+  need macOS's afconvert (always there) or ffmpeg. `sound.play(path, {volume = 0..100, loop =
+  true})` returns an id; up to 4 play at once, mixed with melody(); `sound.stop([id])`,
+  `sound.playing([id])`, `on("sound_done", function(id) ... end)`. They pause while the wearer
+  talks or Jarvis speaks, and stop when the program goes. The speaker's queue is kept about a
+  quarter of a second ahead while sounds play, so an effect starts within about that.
 - Memory: Lua gets `memory_kb` (default 256 KB, at most 2048); pictures have their own 2 MB.
 - Limits: 256 files, 12 MB a file, 14 MB an app, 32 apps on a badge. The badge keeps apps in its 16 MB appdata partition.
 - The folders here are local data and not in git (like `badge_scripts/<helmet>/`), except `demo`.
 
-`demo/` is a small game: drag the ship (or tilt your head) to dodge the rocks.
+`demo/` is a small game with music and a crash sound: drag the ship (or tilt your head) to dodge the rocks.

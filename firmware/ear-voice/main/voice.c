@@ -19,6 +19,7 @@
 #include "apps.h"
 #include "script.h"
 #include "cJSON.h"
+#include "media_sound.h"
 
 static const char *TAG = "voice";
 
@@ -44,6 +45,12 @@ static struct {
     int16_t chunk[320];
     size_t chunk_len, chunk_at;         /* generated, not yet accepted by the stream */
 } s_tune;
+
+/* An app's sounds (sound.play), mixed with the melody by voice_audio_pump(). While they play, the
+   speaker's queue is kept short (SOUND_AHEAD), so a sound starts within about that long. */
+static media_mixer_t s_mixer;
+static void sound_free(void *file) { free(file); }
+#define SOUND_AHEAD 4000                /* samples: 250 ms (the stream starts once 200 ms are queued) */
 
 static const char *MOODS[] = {"neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", "love"};
 
@@ -228,8 +235,9 @@ esp_err_t voice_start(void)
     if (!s_client) {
         return ESP_ERR_NO_MEM;
     }
-    script_hooks_t hooks2 = {.sound = voice_play_notes, .battery = voice_battery_percent,
-                             .brightness = set_brightness, .mic_level = mic_level};
+    media_mixer_init(&s_mixer, PEAK * 256 / 32768, sound_free);     /* (full scale: the amplifier's headroom) */
+    script_hooks_t hooks2 = {.sound = voice_play_notes, .play = voice_play_sound, .stop = voice_stop_sound,
+                             .battery = voice_battery_percent, .brightness = set_brightness, .mic_level = mic_level};
     script_set_hooks(&hooks2);
     head_on_gesture(on_gesture);
     script_init(s_client);
@@ -299,36 +307,77 @@ bool voice_play_notes(const char *notes_json)
 
 static bool tune_busy(void) { return s_tune.i < s_tune.n || s_tune.chunk_at < s_tune.chunk_len; }
 
+int voice_play_sound(void *file, size_t len, int volume, bool loop, const char **why)
+{
+    if (!s_audio_mu) {
+        free(file);
+        *why = "the speaker is not ready";
+        return 0;
+    }
+    jv_lock(s_audio_mu);
+    int id = media_mixer_play(&s_mixer, file, len, volume, loop, why);
+    jv_unlock(s_audio_mu);
+    return id;
+}
+
+void voice_stop_sound(int id)
+{
+    if (!s_audio_mu) return;
+    int done[MEDIA_MIXER_VOICES];
+    jv_lock(s_audio_mu);
+    media_mixer_stop(&s_mixer, id, done);
+    jv_unlock(s_audio_mu);
+}
+
+/* The melody's next samples into out (at most max). */
+static size_t tune_fill(int16_t *out, size_t max)
+{
+    size_t k = 0;
+    while (k < max && s_tune.i < s_tune.n) {
+        const uint16_t f = s_tune.notes[s_tune.i].freq;
+        const uint32_t len = s_tune.notes[s_tune.i].ms * 16u, ramp = 80;      /* 5 ms fades */
+        const float amp = PEAK * s_tune.notes[s_tune.i].vol / 100.0f;
+        for (; k < max && s_tune.at < len; k++, s_tune.at++) {
+            float env = 1.0f;
+            if (s_tune.at < ramp) env = (float)s_tune.at / ramp;
+            else if (len - s_tune.at < ramp) env = (float)(len - s_tune.at) / ramp;
+            out[k] = f ? (int16_t)(amp * env * sinf(s_tune.phase)) : 0;
+            s_tune.phase += 2.0f * 3.14159265f * f / 16000.0f;
+            if (s_tune.phase > 6.2831853f) s_tune.phase -= 6.2831853f;
+        }
+        if (s_tune.at >= len) {
+            s_tune.i++;
+            s_tune.at = 0;
+        }
+    }
+    return k;
+}
+
 void voice_audio_pump(void)
 {
-    if (!s_audio_mu || !tune_busy()) return;
+    if (!s_audio_mu || (!tune_busy() && !media_mixer_active(&s_mixer))) return;   /* (a glance: idle most frames) */
     taskENTER_CRITICAL(&s_lock);
-    bool speaking = s_snap.phase == VOICE_SPEAKING;
+    voice_phase_t phase = s_snap.phase;
     taskEXIT_CRITICAL(&s_lock);
+    int done[MEDIA_MIXER_VOICES * 4], ended = 0;
     jv_lock(s_audio_mu);
-    if (speaking) {                                    /* Jarvis started talking: stop */
+    if (phase == VOICE_SPEAKING) {                     /* Jarvis started talking: the melody stops */
         s_tune.i = s_tune.n;
         s_tune.chunk_at = s_tune.chunk_len;
     }
-    for (int chunks = 0; chunks < 25 && tune_busy(); chunks++) {      /* up to 0.5 s a call */
+    /* An app's sounds pause while the wearer talks (the microphone would hear them) and while
+       Jarvis speaks (its voice is in the same queue), and go on after. */
+    bool sounds = media_mixer_active(&s_mixer) && phase != VOICE_SPEAKING && phase != VOICE_LISTENING;
+    for (int chunks = 0; chunks < 25 && (tune_busy() || sounds); chunks++) {      /* up to 0.5 s a call */
         if (s_tune.chunk_at == s_tune.chunk_len) {      /* the next 20 ms */
-            size_t k = 0;
-            while (k < 320 && s_tune.i < s_tune.n) {
-                const uint16_t f = s_tune.notes[s_tune.i].freq;
-                const uint32_t len = s_tune.notes[s_tune.i].ms * 16u, ramp = 80;      /* 5 ms fades */
-                const float amp = PEAK * s_tune.notes[s_tune.i].vol / 100.0f;
-                for (; k < 320 && s_tune.at < len; k++, s_tune.at++) {
-                    float env = 1.0f;
-                    if (s_tune.at < ramp) env = (float)s_tune.at / ramp;
-                    else if (len - s_tune.at < ramp) env = (float)(len - s_tune.at) / ramp;
-                    s_tune.chunk[k] = f ? (int16_t)(amp * env * sinf(s_tune.phase)) : 0;
-                    s_tune.phase += 2.0f * 3.14159265f * f / 16000.0f;
-                    if (s_tune.phase > 6.2831853f) s_tune.phase -= 6.2831853f;
-                }
-                if (s_tune.at >= len) {
-                    s_tune.i++;
-                    s_tune.at = 0;
-                }
+            if (sounds && sugarat_audio_stream_queued() >= SOUND_AHEAD) break;
+            size_t k = tune_fill(s_tune.chunk, 320);
+            if (sounds) {
+                memset(s_tune.chunk + k, 0, (320 - k) * sizeof s_tune.chunk[0]);
+                if (ended <= (int)(sizeof done / sizeof done[0]) - MEDIA_MIXER_VOICES)
+                    ended += media_mixer_render(&s_mixer, s_tune.chunk, 320, done + ended);
+                k = 320;
+                sounds = media_mixer_active(&s_mixer);
             }
             s_tune.chunk_len = k;
             s_tune.chunk_at = 0;
@@ -338,6 +387,11 @@ void voice_audio_pump(void)
         if (s_tune.chunk_at < s_tune.chunk_len) break;  /* the queue is full: more next time */
     }
     jv_unlock(s_audio_mu);
+    for (int i = 0; i < ended; i++) {                  /* (not under the lock: the script's queue takes its own) */
+        char a[16];
+        snprintf(a, sizeof a, "[%d]", done[i]);
+        script_event("sound_done", a);
+    }
 }
 
 int voice_battery_percent(void)

@@ -543,6 +543,11 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     (game / "words.lua").write_text("return {hello = 'hi'}\n")
     (game / "level.txt").write_text("#..#")
     (game / "empty.txt").write_text("")                                                # nothing to send: made on the badge
+    import wave as _wave
+    with _wave.open(str(game / "beep.wav"), "wb") as w:                                # 44.1 kHz stereo: converted on the Mac
+        w.setnchannels(2), w.setsampwidth(2), w.setframerate(44100)
+        tt = np.arange(int(44100 * 0.3)) / 44100
+        w.writeframes(np.repeat((np.sin(2 * np.pi * 660 * tt) * 20000).astype("<i2"), 2).tobytes())
     (game / "app.json").write_text('{"memory_kb": 1024, "version": "1"}')
     (game / "main.lua").write_text(
         "local w = use 'words'\n"
@@ -550,6 +555,8 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         "local sw, sh = gfx.load('img/ship.png')\n"
         "big = ('x'):rep(400 * 1024)\n"
         "gfx.image('img/bg.png', 0, 0) gfx.image('img/ship.png', 0, 0) gfx.present()\n"
+        "local beep = sound.play('beep.wav', {volume = 50}) "
+        "on('sound_done', function(id) send('beeped', {mine = id == beep}) end) "
         "on('start', function() send('app', {w = w.hello, level = readfile('level.txt'), bg = {bw, bh}, ship = {sw, sh},"
         " blob = #readfile('blob.bin'), empty = readfile('empty.txt'), mem = perf().memory_kb, img = perf().image_kb}) end)\n"
         "-- not an app to install: the app 'nothing' in a comment, nor say('app \"none\"')\n")
@@ -564,14 +571,19 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
                 break
             await asyncio.sleep(0.05)
         await asyncio.sleep(0.3)
+        for _ in range(30):                                     # its beep ends
+            if any(e["name"] == "beeped" for e in list(ctx["script_events"])[:5]):
+                break
+            await asyncio.sleep(0.05)
         ev = next((e["data"] for e in ctx["script_events"] if e["name"] == "app"), None)
+        beeped = next((e["data"] for e in ctx["script_events"] if e["name"] == "beeped"), None)
         ctx["script_events"].clear()
-        return {"apps": dict(sess.apps or {}), "ev": ev, "error": sess.script_error}
+        return {"apps": dict(sess.apps or {}), "ev": ev, "beeped": beeped, "error": sess.script_error}
     a1, aout1, aerr1 = await script_run(8, app_settle, env=aenv)
     built = japps.build(ctx, "game")
     blobs = sorted(p.name for p in (apps_store / "blobs").iterdir()) if (apps_store / "blobs").exists() else []
     screens = [l for l in aout1 if l.startswith("SCRIPT_SCREEN")]
-    check("an app: Jarvis installs it before the program that runs it (6 files, a 100 KB one in pieces, and an "
+    check("an app: Jarvis installs it before the program that runs it (7 files, a 100 KB one in pieces, and an "
           "empty one the badge makes itself), and the program runs it: modules, readfile, a 1 MB memory limit, "
           "pictures converted on the Mac; `app` in a comment or a string is not an app to install "
           "(a 400 x 300 PNG to a 240 x 180 JPEG, a sprite with transparent parts)",
@@ -579,12 +591,20 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
           and a1["ev"].get("w") == "hi" and a1["ev"].get("level") == "#..#" and a1["ev"].get("bg") == [240, 180]
           and a1["ev"].get("ship") == [16, 8] and a1["ev"].get("blob") == 100 * 1024 and a1["ev"].get("mem", 0) > 400
           and a1["ev"].get("empty") == ""
-          and fetched(aerr1) == ["game: 6 files to fetch (" + str(sum(f["size"] for f in built.files.values()) // 1024) + " KB)"]
+          and fetched(aerr1) == ["game: 7 files to fetch (%.0f KB)" % (sum(f["size"] for f in built.files.values()) / 1024)]
           and (apps_store / "game.json").read_text() == built.manifest
           and blobs == sorted(f["sha256"][:32] for f in built.files.values()),
           (a1, fetched(aerr1), blobs, aerr1[-800:]))
     check("the app's pictures on the screen: the sprite's solid red over the blue JPEG",
           any(l.endswith(" f800") for l in screens), screens[:3])
+    plays = [l for l in aout1 if l.startswith("SOUND_")]
+    done_peak = next((int(l.split()[-1]) for l in plays if l.startswith("SOUND_DONE")), 0)
+    check("an app's sound: a 44.1 kHz stereo WAV converted on the Mac (IMA ADPCM, 16 kHz mono) plays at "
+          "half volume, and its end reaches the program (on 'sound_done')",
+          any(n.startswith("beep.wav: IMA ADPCM 0.3 s") for n in built.notes)
+          and any(l.startswith("SOUND_PLAY 1 ") and l.split()[3] == "50" for l in plays)
+          and 8000 < done_peak < 11500 and a1.get("beeped") == {"mine": True},
+          (built.notes, plays, done_peak))
     a2, aout2, aerr2 = await script_run(4, app_settle, env=aenv)
     # an update whose only new file is empty (the empty file's copy gone): nothing to send, made there
     empty_blob = apps_store / "blobs" / hashlib.sha256(b"").hexdigest()[:32]
@@ -599,7 +619,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     check("again: nothing is sent; a changed module is the only file sent, and the program loads again",
           fetched(aerr2) == [] and "jarvis: app game" not in aerr2 and fetched(aerr3) == ["game: 1 files to fetch (0 KB)"]
           and (a3.get("ev") or {}).get("w") == "hello again"
-          and len(list((apps_store / "blobs").iterdir())) == 7, (fetched(aerr2), fetched(aerr3), a3.get("ev")))
+          and len(list((apps_store / "blobs").iterdir())) == 8, (fetched(aerr2), fetched(aerr3), a3.get("ev")))
     # An install picks up where it stopped: the first 64 KB of a file already on the badge
     (game / "blob.bin").write_bytes(os.urandom(200 * 1024))
     nb = japps.build(ctx, "game")
@@ -609,7 +629,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     check("an install picks up where it stopped (64 KB of a 200 KB file kept: 136 KB sent)",
           fetched(aerr4) == ["game: 1 files to fetch (136 KB)"] and (a4.get("ev") or {}).get("blob") == 200 * 1024
           and not any(p.suffix == ".part" for p in (apps_store / "blobs").iterdir())
-          and len(list((apps_store / "blobs").iterdir())) == 7, (fetched(aerr4), a4.get("ev")))
+          and len(list((apps_store / "blobs").iterdir())) == 8, (fetched(aerr4), a4.get("ev")))
 
     # Refused: not enough room; a forged manifest; the tool: list, run (the repo's demo), remove
     async def room(sess):
@@ -671,6 +691,10 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         return out
     t6, tout6, terr6 = await script_run(20, tool_run, env=aenv)
     demo_screens = [l for l in tout6 if l.startswith("SCRIPT_SCREEN")]
+    demo_sounds = [l for l in tout6 if l.startswith("SOUND_")]
+    check("the demo plays its music (an MP3 converted on the Mac) in a loop, and it stops when its program goes",
+          any(l.startswith("SOUND_PLAY") and l.split()[3:5] == ["40", "1"] for l in demo_sounds)
+          and any(l.startswith("SOUND_STOP 0 (") for l in demo_sounds), demo_sounds)
     check("badge_app: list names the apps; run installs the demo and makes `app \"demo\"` the program (its "
           "frames reach the screen); an unknown app is refused; remove takes the app and its program away",
           t6.get("list", {}).get("apps") == ["demo", "game"] and t6.get("run", {}).get("ok")

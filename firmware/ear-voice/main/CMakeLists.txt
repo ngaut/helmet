@@ -64,6 +64,7 @@ idf_component_register(
         sugarat_battery
         helmet_light
         badge_script
+        media
         motion
         sugarat_imu
 )

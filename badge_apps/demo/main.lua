@@ -1,4 +1,4 @@
--- Rocks: an app with pictures. Drag the ship left and right (or tilt your head); dodge the rocks.
+-- Rocks: an app with pictures and sound. Drag the ship left and right (or tilt your head); dodge the rocks.
 local stars = use "stars"
 local settings = readfile("settings.txt") or ""
 local speed = tonumber(settings:match("speed=(%d+)")) or 90
@@ -6,6 +6,7 @@ local speed = tonumber(settings:match("speed=(%d+)")) or 90
 gfx.load("img/space.jpg")
 gfx.load("img/ship.png")
 gfx.load("img/rocks.png")
+sound.play("snd/music.mp3", {loop = true, volume = 40})
 
 local ship_x, score, best = 104, 0, 0
 local rocks = {}
@@ -36,6 +37,7 @@ on("frame", function(dt)
     elseif r.y > 176 and r.y < 216 and math.abs(r.x + 12 - (ship_x + 16)) < 22 then
       best = math.max(best, score)
       score = 0
+      sound.play("snd/hit.wav")
       for k, v in pairs(new_rock()) do r[k] = v end
     end
   end

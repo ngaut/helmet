@@ -39,6 +39,7 @@ function headPose(now) {
   return p;
 }
 window.__sim = sim;            // for tests and the film recorder
+sim.speakerQueued = () => audio.queued();     // samples the badge has queued for its speaker
 
 // ---------- log and chat ----------
 const logEl = $('log');
@@ -96,6 +97,7 @@ const badges = await loadBadges(lb, rb, {
   failed: (side, e) => firmwareStopped(side, e),
   audio: (pcm) => audio.play(pcm),
   flush: () => audio.flush(),
+  queued: () => audio.queued(),
   speaker: () => (audio.playing() ? audio.speakerLevel() : -1),
   // The badge's backlight (a script's brightness()): the screen dims like the real one.
   backlight: (pct) => { sim.backlight = pct; $('left').style.filter = pct >= 60 ? '' : `brightness(${Math.max(0.15, pct / 60)})`; },

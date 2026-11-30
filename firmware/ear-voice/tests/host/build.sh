@@ -14,6 +14,6 @@ cc -O1 -g -Wall -Wextra -Wno-unused-parameter $SAN -pthread -DLUAI_MAXCCALLS=40 
   "$FW/main/jarvis/jv_ws.c" "$FW/main/jarvis/jv_client.c" "$FW/main/jarvis/jv_crypto.c" \
   "$FW/main/jarvis/jv_visor.c" "$FW/main/jarvis/jv_visor_link.c" "$FW/main/jarvis/jv_visor_status.c" "$HERE/fake_receiver.c" \
   "$FW/main/script.c" "$FW/main/apps.c" "$FW/main/jarvis/jv_app_fs.c" "$COMMON/badge_script/badge_script.c" \
-  "$COMMON/media/media_image.c" "$COMMON/media/tjpgd.c" \
+  "$COMMON/media/media_image.c" "$COMMON/media/media_sound.c" "$COMMON/media/tjpgd.c" \
   "$FW/main/head.c" "$COMMON/motion/motion_fusion.c" "$COMMON/motion/motion_gesture.c" \
   "$CJSON/cJSON.c" "$HERE/jv_port_host.c" "$HERE/badge_sim.c" "$O"/*.o -lm -o /tmp/badge_sim

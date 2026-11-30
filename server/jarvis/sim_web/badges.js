@@ -349,6 +349,7 @@ export async function loadBadges(leftBytes, rightBytes, hooks, now) {
     ...netImports(() => lx, task, socks, hooks, 'L'),
     audio_out: (ptr, n) => hooks.audio?.(new Int16Array(lx.memory.buffer, ptr, n).slice()),
     audio_flush: () => hooks.flush?.(),
+    audio_queued: () => hooks.queued?.() ?? 0,
     speaker_level: () => hooks.speaker?.() ?? -1,
     backlight: (pct) => hooks.backlight?.(pct),
     light_tx: (ptr, len, ch) => {

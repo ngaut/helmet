@@ -42,6 +42,8 @@ export class Audio {
 
   playing() { return performance.now() < this.next; }
 
+  queued() { return Math.max(0, Math.round((this.next - performance.now()) * 16)); }
+
   speakerLevel() {
     const now = performance.now();
     if (now > this.next) return 0;

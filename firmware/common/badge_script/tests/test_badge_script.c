@@ -5,6 +5,9 @@
 
 #include "badge_script.h"
 #include "test_images.h"
+#include "test_sounds.h"
+#include <math.h>
+#include "media_sound.h"
 
 static int fails, checks;
 #define CHECK(cond, ...) do { checks++; if (!(cond)) { fails++; printf("FAIL %s:%d ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -128,6 +131,8 @@ static char *af(const char *app, const char *path, size_t *len, void *u)
     if (!strcmp(app, "game") && !strcmp(path, "ship.png")) data = sprite, n = sizeof sprite;
     if (!strcmp(app, "game") && !strcmp(path, "bg.jpg")) data = JPG, n = sizeof JPG;
     if (!strcmp(app, "game") && !strcmp(path, "prog.jpg")) data = JPG_PROG, n = sizeof JPG_PROG;
+    if (!strcmp(app, "game") && !strcmp(path, "tone.wav")) data = TONE_IMA, n = sizeof TONE_IMA;
+    if (!strcmp(app, "game") && !strcmp(path, "flat.wav")) data = FLAT_PCM, n = sizeof FLAT_PCM;
     for (size_t i = 0; !data && i < sizeof F / sizeof F[0]; i++)
         if (!strcmp(F[i].app, app) && !strcmp(F[i].path, path)) data = (const unsigned char *)F[i].src, n = strlen(F[i].src);
     if (!data) return NULL;
@@ -136,6 +141,24 @@ static char *af(const char *app, const char *path, size_t *len, void *u)
     out[n] = 0;
     *len = n;
     return out;
+}
+
+/* A speaker: media_sound's mixer, rendered by the test */
+static media_mixer_t mixer;
+static int plays, stops_all;
+static void mixer_free(void *f) { free(f); }
+static int sp(void *file, size_t len, int volume, bool loop, const char **why, void *u)
+{
+    (void)u;
+    plays++;
+    return media_mixer_play(&mixer, file, len, volume, loop, why);
+}
+static void ss(int id, void *u)
+{
+    (void)u;
+    int done[MEDIA_MIXER_VOICES];
+    if (!id) stops_all++;
+    media_mixer_stop(&mixer, id, done);
 }
 
 static void reset(void) { logbuf[0] = face[0] = sent[0] = errors[0] = shown[0] = drawn[0] = sounded[0] = called[0] = 0; n_errors = 0; light_style = -9; }
@@ -152,7 +175,7 @@ int main(void)
 {
     badge_script_host_t h = {.now_ms = now, .log = lg, .face = fc, .light = lt, .send = sd, .error = er,
                              .show = sh, .draw = dr, .sound = so, .battery = bt, .call = ca,
-                             .brightness = br, .mic_level = ml, .lib = lb, .app_info = ai, .app_file = af, .present = pr, .text = tx, .now_us = nus, .imu = im,
+                             .brightness = br, .mic_level = ml, .lib = lb, .app_info = ai, .app_file = af, .sound_play = sp, .sound_stop = ss, .present = pr, .text = tx, .now_us = nus, .imu = im,
                              .frame_step_limit = 50000,
                              .mem_limit = 256 * 1024, .step_limit = 2000000};
     badge_script_t *s = badge_script_new(&h);
@@ -544,6 +567,79 @@ int main(void)
           "pictures that are not there or cannot be read: %s | %s", e ? e : "", logbuf);
     e = badge_script_load(s, "picnoapp", "gfx.image('ship.png', 0, 0)");
     CHECK(e && strstr(e, "come from an app"), "pictures outside an app: %s", e ? e : "");
+
+
+    /* sounds: decoded as they play (IMA ADPCM, PCM), mixed, looped, stopped; ends come as events */
+    {
+        media_sound_t snd;
+        const char *why = media_sound_parse(TONE_IMA, sizeof TONE_IMA, &snd);
+        CHECK(!why && snd.format == MEDIA_SOUND_IMA && snd.samples == 3200 && snd.block_samples == 505,
+              "IMA ADPCM WAV: %s %u", why ? why : "", (unsigned)snd.samples);
+        CHECK(media_sound_parse(JPG, sizeof JPG, &snd) != NULL, "a JPEG is not a sound");
+        media_mixer_init(&mixer, 256, mixer_free);
+        void *f = malloc(sizeof TONE_IMA);
+        memcpy(f, TONE_IMA, sizeof TONE_IMA);
+        int id = media_mixer_play(&mixer, f, sizeof TONE_IMA, 100, false, &why);
+        int16_t out[3400] = {0};
+        int done[MEDIA_MIXER_VOICES];
+        int ended = media_mixer_render(&mixer, out, 3400, done);
+        double sig = 0, err = 0;
+        for (int i = 0; i < 3200; i++) {
+            double want = (double)(int16_t)(sin(2 * 3.14159265358979 * 440 * i / 16000.0) * 12000);
+            sig += want * want;
+            err += (out[i] - want) * (out[i] - want);
+        }
+        double snr = 10 * log10(sig / err);
+        CHECK(id > 0 && ended == 1 && done[0] == id && snr > 25 && out[3300] == 0 && !media_mixer_active(&mixer),
+              "the decoder matches the Mac's encoder: %.1f dB, then silence; the end reported", snr);
+        f = malloc(sizeof FLAT_PCM);
+        memcpy(f, FLAT_PCM, sizeof FLAT_PCM);
+        int a = media_mixer_play(&mixer, f, sizeof FLAT_PCM, 50, true, &why);
+        f = malloc(sizeof FLAT_PCM);
+        memcpy(f, FLAT_PCM, sizeof FLAT_PCM);
+        int b = media_mixer_play(&mixer, f, sizeof FLAT_PCM, 100, false, &why);
+        int16_t mix[500];
+        for (int i = 0; i < 500; i++) mix[i] = 100;
+        ended = media_mixer_render(&mixer, mix, 500, done);
+        CHECK(mix[0] == 100 + 500 + 1000 && mix[250] == 100 + 500 && mix[450] == 100 + 500 && ended == 1 && done[0] == b
+              && media_mixer_playing(&mixer, a), "mixed with what was there, at their volumes; a loop goes on: %d %d %d",
+              mix[0], mix[250], mix[450]);
+        CHECK(media_mixer_stop(&mixer, 0, done) == 1 && !media_mixer_active(&mixer), "stopped");
+    }
+    media_mixer_init(&mixer, 256, mixer_free);
+    reset();
+    plays = stops_all = 0;
+    e = badge_script_load(s, "snd", "app 'game' local a = sound.play('tone.wav') local b = sound.play('flat.wav', {volume = 50, loop = true}) "
+                                    "print('ids', a ~= nil, b ~= nil, sound.playing(), sound.playing(a)) "
+                                    "print(sound.play('nothing.wav')) print(sound.play('level.txt')) "
+                                    "on('sound_done', function(id) print('done', id == a, sound.playing(a), sound.playing(b)) "
+                                    "  sound.stop(b) print('after', sound.playing()) end)");
+    CHECK(!e && strstr(logbuf, "ids\ttrue\ttrue\ttrue\ttrue") && strstr(logbuf, "nil\tnothing.wav: no such file") &&
+          strstr(logbuf, "nil\tlevel.txt: not a WAV file"), "sound.play / sound.playing, and what cannot play: %s | %s",
+          e ? e : "", logbuf);
+    {
+        int16_t out[4000] = {0};
+        int done[MEDIA_MIXER_VOICES];
+        int ended = media_mixer_render(&mixer, out, 4000, done);
+        for (int i = 0; i < ended; i++) {
+            char args[24];
+            snprintf(args, sizeof args, "[%d]", done[i]);
+            badge_script_event(s, "sound_done", args);
+        }
+        run(s, 1);
+    }
+    CHECK(strstr(logbuf, "done\ttrue\tfalse\ttrue") && strstr(logbuf, "after\tfalse") && !media_mixer_active(&mixer),
+          "on('sound_done', id) when one ends; sound.stop stops the loop: %s", logbuf);
+    e = badge_script_load(s, "snd2", "app 'game' sound.play('flat.wav', {loop = true})");
+    stops_all = 0;
+    badge_script_load(s, "after", "x = 1");
+    CHECK(!e && stops_all == 1 && !media_mixer_active(&mixer), "a program's sounds stop when it goes");
+    e = badge_script_load(s, "snd3", "sound.play('tone.wav')");
+    CHECK(e && strstr(e, "come from an app"), "sounds come from an app: %s", e ? e : "");
+    reset();
+    e = badge_script_load(s, "snd4", "app 'game' for i = 1, 4 do sound.play('flat.wav', {loop = true}) end print(sound.play('flat.wav'))");
+    CHECK(!e && strstr(logbuf, "nil\tflat.wav: 4 sounds at once at most"), "four at once: %s", logbuf);
+    badge_script_load(s, "after2", "x = 1");
 
     /* gfx: a frame buffer the script draws into and presents */
     reset();

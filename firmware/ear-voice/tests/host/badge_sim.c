@@ -21,6 +21,7 @@
 #include "apps.h"
 #include "script.h"
 #include "head.h"
+#include "media_sound.h"
 
 static jv_client_t *client;
 static volatile int online, talk_done;
@@ -98,6 +99,56 @@ static int sim_mic(void) { return 42; }
 
 /* The IMU at 100 Hz: the head at rest, level; JV_NOD_AT=<ms>: a quick nod then (pitch rate
    +-150 deg/s, 130 ms each way), for head.c's detector. */
+/* An app's sounds: media_sound's mixer, played in real time into nothing (20 ms a block); the
+   loudest sample of each sound is printed when it ends. */
+static media_mixer_t s_mixer;
+static pthread_mutex_t s_mix_mu = PTHREAD_MUTEX_INITIALIZER;
+static int s_peak;
+
+static void sim_free(void *f) { free(f); }
+
+static int sim_play(void *file, size_t len, int volume, bool loop, const char **why)
+{
+    pthread_mutex_lock(&s_mix_mu);
+    int id = media_mixer_play(&s_mixer, file, len, volume, loop, why);
+    pthread_mutex_unlock(&s_mix_mu);
+    printf("SOUND_PLAY %d %zu %d %d %s\n", id, len, volume, loop, id ? "" : *why);
+    fflush(stdout);
+    return id;
+}
+
+static void sim_stop(int id)
+{
+    int done[MEDIA_MIXER_VOICES];
+    pthread_mutex_lock(&s_mix_mu);
+    int n = media_mixer_stop(&s_mixer, id, done);
+    pthread_mutex_unlock(&s_mix_mu);
+    printf("SOUND_STOP %d (%d)\n", id, n);
+    fflush(stdout);
+}
+
+static void *speaker(void *arg)
+{
+    for (;;) {
+        int16_t block[320] = {0};
+        int done[MEDIA_MIXER_VOICES];
+        pthread_mutex_lock(&s_mix_mu);
+        int n = media_mixer_active(&s_mixer) ? media_mixer_render(&s_mixer, block, 320, done) : 0;
+        pthread_mutex_unlock(&s_mix_mu);
+        for (int i = 0; i < 320; i++) s_peak = abs(block[i]) > s_peak ? abs(block[i]) : s_peak;
+        for (int i = 0; i < n; i++) {
+            char a[16];
+            snprintf(a, sizeof a, "[%d]", done[i]);
+            printf("SOUND_DONE %d peak %d\n", done[i], s_peak);
+            fflush(stdout);
+            s_peak = 0;
+            script_event("sound_done", a);
+        }
+        usleep(20000);
+    }
+    return NULL;
+}
+
 static void *imu(void *arg)
 {
     const char *nod = getenv("JV_NOD_AT");
@@ -236,7 +287,9 @@ int main(int argc, char **argv)
         .on_app = apps_on_app, .on_app_data = apps_on_data,
     };
     client = jv_client_new(&cfg);
-    script_hooks_t hooks = {.sound = sim_sound, .battery = sim_battery, .brightness = sim_brightness, .mic_level = sim_mic};
+    media_mixer_init(&s_mixer, 256, sim_free);
+    script_hooks_t hooks = {.sound = sim_sound, .play = sim_play, .stop = sim_stop, .battery = sim_battery,
+                            .brightness = sim_brightness, .mic_level = sim_mic};
     script_set_hooks(&hooks);
     head_init();
     head_on_gesture(on_gesture);
@@ -246,6 +299,7 @@ int main(int argc, char **argv)
     pthread_create(&t, NULL, mic, NULL);
     pthread_create(&t, NULL, screen, NULL);
     pthread_create(&t, NULL, imu, NULL);
+    pthread_create(&t, NULL, speaker, NULL);
     fake_receiver_init();
     if (fake_receiver_present()) {
         jv_visor_link_init(&visor, client, "\"face\",\"battery\"", jv_random());

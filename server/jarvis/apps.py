@@ -9,6 +9,10 @@ An app is a folder on this machine (server.apps_dir, default badge_apps/):
                                 their names: JPEG when opaque, the badge's sprite format (RGB565 and
                                 alpha, firmware/common/media) when they have transparent parts.
                                 gfx.image("ship.png", x, y) draws one.
+        sounds                  .wav .mp3 .m4a .aac .ogg .opus .flac .aiff .caf: converted to IMA
+                                ADPCM, 16 kHz mono (WAV, keeping their names; 4 minutes at most).
+                                sound.play("boom.mp3") plays one. A 16-bit WAV converts here; the
+                                others need ffmpeg or macOS's afconvert.
         anything else           data the app reads with readfile(path)
         app.json                optional: {"memory_kb": 1024, "version": "2", "max_side": 240,
                                 "permissions": ["internet", "speak"]}
@@ -56,6 +60,8 @@ _LUA_TOKEN = re.compile(r"""
     | \S                                     # anything else
     """, re.S | re.X)
 PICTURES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}
+SOUNDS = {".wav", ".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac", ".aif", ".aiff", ".caf"}
+MAX_SOUND_S = 240               # badge_script.h: a sound is at most 2 MB (IMA ADPCM, 16 kHz: 4 min 22 s)
 MAX_FILES, MAX_FILE, MAX_APP, MAX_MANIFEST = 256, 12 * 1024 * 1024, 14 * 1024 * 1024, 48 * 1024   # apps.c
 MAX_MEMORY_KB, MAX_SIDE, MAX_PIXELS = 2048, 1024, 256 * 1024     # badge_script.h, media_image.h
 CHUNK = 32 * 1024               # raw bytes per app_data (44 KB once in base64: the badge's frames are 64 KB)
@@ -158,6 +164,130 @@ def _picture(data, max_side):
     return buf.getvalue(), f"JPEG {size[0]}x{size[1]}"
 
 
+# ---------------------------------------------------------------- sounds (media_sound.h)
+RATE, BLOCK = 16000, 256                 # IMA ADPCM blocks of 256 bytes: 505 samples
+_STEP = [7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97,
+         107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796,
+         876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871,
+         5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623,
+         27086, 29794, 32767]
+_INDEX = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8]
+
+
+def ima_encode(pcm):
+    """16 kHz mono int16 samples -> a WAV file, IMA ADPCM (format 0x11, mono, blocks of 256 bytes)."""
+    per = (BLOCK - 4) * 2 + 1
+    out = bytearray()
+    index = 0
+    samples = [int(x) for x in pcm]
+    for start in range(0, len(samples), per):
+        block = samples[start:start + per]
+        pred = block[0]
+        out += pred.to_bytes(2, "little", signed=True) + bytes([index, 0])
+        codes = []
+        for x in block[1:]:
+            step = _STEP[index]
+            diff = x - pred
+            code = 0
+            if diff < 0:
+                code, diff = 8, -diff
+            if diff >= step:
+                code |= 4
+                diff -= step
+            if diff >= step >> 1:
+                code |= 2
+                diff -= step >> 1
+            if diff >= step >> 2:
+                code |= 1
+            d = step >> 3                             # decode it, as the badge will
+            if code & 4:
+                d += step
+            if code & 2:
+                d += step >> 1
+            if code & 1:
+                d += step >> 2
+            pred = max(-32768, min(32767, pred - d if code & 8 else pred + d))
+            index = max(0, min(88, index + _INDEX[code]))
+            codes.append(code)
+        codes += [0] * (per - 1 - len(codes))         # (the last block padded: fact says how much plays)
+        out += bytes(codes[i] | codes[i + 1] << 4 for i in range(0, len(codes), 2))
+    fmt = (0x11).to_bytes(2, "little") + (1).to_bytes(2, "little") + RATE.to_bytes(4, "little") \
+        + (RATE * BLOCK // per).to_bytes(4, "little") + BLOCK.to_bytes(2, "little") + (4).to_bytes(2, "little") \
+        + (2).to_bytes(2, "little") + per.to_bytes(2, "little")
+    body = b"WAVE" + b"fmt " + len(fmt).to_bytes(4, "little") + fmt \
+        + b"fact" + (4).to_bytes(4, "little") + len(samples).to_bytes(4, "little") \
+        + b"data" + len(out).to_bytes(4, "little") + bytes(out)
+    return b"RIFF" + len(body).to_bytes(4, "little") + body
+
+
+def _wav_info(data):
+    """(format, channels, rate, bits) of a WAV file, or None."""
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        return None
+    at = 12
+    while at + 8 <= len(data):
+        size = int.from_bytes(data[at + 4:at + 8], "little")
+        if data[at:at + 4] == b"fmt " and size >= 16:
+            f = data[at + 8:at + 24]
+            return (int.from_bytes(f[0:2], "little"), int.from_bytes(f[2:4], "little"),
+                    int.from_bytes(f[4:8], "little"), int.from_bytes(f[14:16], "little"))
+        at += 8 + size + (size & 1)
+    return None
+
+
+def _decoded(data, suffix):
+    """Any sound file -> 16 kHz mono int16 samples (numpy). A 16-bit PCM WAV is read here; anything
+    else needs ffmpeg or macOS's afconvert. Raises ValueError."""
+    import numpy as np
+    import shutil
+    import subprocess
+    import tempfile
+    import wave
+    info = _wav_info(data)
+    if info and info[0] == 1 and info[3] == 16:
+        with wave.open(io.BytesIO(data)) as w:
+            ch, rate = w.getnchannels(), w.getframerate()
+            x = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float64)
+        x = x.reshape(-1, ch).mean(axis=1)
+        if rate != RATE:
+            if rate > RATE:                            # a crude low-pass before taking fewer samples
+                k = max(1, int(round(rate / RATE)))
+                x = np.convolve(x, np.ones(k) / k, mode="same")
+            n = int(len(x) * RATE / rate)
+            x = np.interp(np.arange(n) * rate / RATE, np.arange(len(x)), x)
+        return np.clip(np.round(x), -32768, 32767).astype(np.int16)
+    with tempfile.TemporaryDirectory() as d:
+        src, dst = Path(d) / f"in{suffix}", Path(d) / "out.wav"
+        src.write_bytes(data)
+        if shutil.which("ffmpeg"):
+            cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(src), "-ac", "1", "-ar", str(RATE), "-c:a", "pcm_s16le", str(dst)]
+        elif shutil.which("afconvert"):
+            cmd = ["afconvert", "-f", "WAVE", "-d", f"LEI16@{RATE}", "-c", "1", str(src), str(dst)]
+        else:
+            raise ValueError("converting this sound needs ffmpeg (or macOS's afconvert); a 16-bit WAV needs neither")
+        r = subprocess.run(cmd, capture_output=True, timeout=120)
+        if r.returncode or not dst.is_file():
+            raise ValueError(f"not a sound {cmd[0]} reads ({r.stderr.decode(errors='replace').strip()[:120]})")
+        with wave.open(str(dst)) as w:
+            if w.getnchannels() != 1 or w.getframerate() != RATE or w.getsampwidth() != 2:
+                raise ValueError(f"{cmd[0]} did not make 16 kHz mono")
+            return np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").copy()
+
+
+def _sound(data, suffix):
+    """A sound file -> (IMA ADPCM WAV bytes for the badge, note). Raises ValueError."""
+    info = _wav_info(data)
+    if info and info[:3] == (0x11, 1, RATE):           # already what the badge plays
+        return data, "IMA ADPCM (as it is)"
+    pcm = _decoded(data, suffix)
+    secs = len(pcm) / RATE
+    if not len(pcm):
+        raise ValueError("a sound with no samples")
+    if secs > MAX_SOUND_S:
+        raise ValueError(f"{secs:.0f} s: a sound is at most {MAX_SOUND_S} s")
+    return ima_encode(pcm), f"IMA ADPCM {secs:.1f} s"
+
+
 def _settings(folder):
     """app.json: (settings, memory_kb, max_side). Raises ValueError."""
     p = folder / "app.json"
@@ -202,6 +332,8 @@ def _converted(ctx, rel, p, max_side):
         data, note = p.read_bytes(), None
         if p.suffix.lower() in PICTURES:
             data, note = _picture(data, max_side)
+        elif p.suffix.lower() in SOUNDS:
+            data, note = _sound(data, p.suffix.lower())
         elif p.suffix == ".lua":
             try:
                 data.decode("utf-8")

@@ -48,6 +48,11 @@ int voice_battery_percent(void);
 bool voice_play_notes(const char *notes_json);
 void voice_audio_pump(void);
 
+/* An app's sounds (script.h's play / stop; media_sound.h): mixed with the melody by
+   voice_audio_pump(), paused while the wearer talks or Jarvis speaks. */
+int voice_play_sound(void *file, size_t len, int volume, bool loop, const char **why);
+void voice_stop_sound(int id);
+
 /* Text for Jarvis as if the wearer had said it (a debug console; the web simulator's text box). */
 void voice_text(const char *text);
 

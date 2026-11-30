@@ -9,5 +9,5 @@ for f in "$LUA"/*.c; do cc -O1 -g -w $SAN -DLUAI_MAXCCALLS=40 -DLUA_BADGE -I"$LU
 cc -O1 -g -w $SAN -I"$CJSON" -c "$CJSON/cJSON.c" -o "$O/cJSON.o"
 MEDIA="$HERE/../../media"
 cc -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter $SAN -DLUAI_MAXCCALLS=40 -DLUA_BADGE -I"$HERE/../include" -I"$LUA" -I"$CJSON" -I"$MEDIA" \
-  "$HERE/../badge_script.c" "$MEDIA/media_image.c" "$MEDIA/tjpgd.c" "$HERE/test_badge_script.c" "$O"/*.o -lm -o "$O/test_badge_script"
+  "$HERE/../badge_script.c" "$MEDIA/media_image.c" "$MEDIA/media_sound.c" "$MEDIA/tjpgd.c" "$HERE/test_badge_script.c" "$O"/*.o -lm -o "$O/test_badge_script"
 "$O/test_badge_script"

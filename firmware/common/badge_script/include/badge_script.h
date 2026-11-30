@@ -82,6 +82,10 @@
  *     gfx.image(path, x, y [, sx, sy, sw, sh]) -> w, h   draw a picture (or a part of it: a sprite
  *                               sheet); transparent parts let what is below show. Pictures stay
  *                               decoded (2 MB of them; the least recently drawn go first)
+ *     sound.play(path [, {volume = 0..100, loop = bool}]) -> id | nil, error   a sound of the app
+ *                               (4 at once, mixed; each at most 2 MB, about 4 minutes); they pause
+ *                               while Jarvis speaks. on("sound_done", function(id)) when one ends
+ *     sound.stop([id]) (all without id), sound.playing([id]) -> bool
  *   string, table, math, utf8, coroutine and the safe base functions
  *
  * Limits: memory (default 256 KB; an app's manifest may ask for up to 2 MB), VM instructions per call (default 2 million; pattern-matching
@@ -141,6 +145,12 @@ typedef struct {
        owning task; they may wait for flash. */
     int (*app_info)(const char *name, void *user);
     char *(*app_file)(const char *app, const char *path, size_t *len, void *user);
+    /* An app's sounds (sound.play): sound_play takes a file's bytes (malloc'd; the host frees them
+       when the sound ends, or at once when it cannot play it) and returns the sound's id (> 0), or
+       0 with *why. sound_stop: id 0 = all. The host reports each sound that ends by itself with
+       badge_script_event(s, "sound_done", "[id]"). Any thread. NULL: no speaker. */
+    int (*sound_play)(void *file, size_t len, int volume, bool loop, const char **why, void *user);
+    void (*sound_stop)(int id, void *user);
     /* A script error (load or runtime), already logged: e.g. to tell Jarvis. */
     void (*error)(const char *message, void *user);
     void *(*realloc)(void *p, size_t size);   /* NULL = realloc / free; size 0 frees */
