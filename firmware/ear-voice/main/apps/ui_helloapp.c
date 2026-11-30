@@ -151,6 +151,7 @@ static lv_color_t *s_canvas_buf;
 static uint32_t s_text_seq = UINT32_MAX, s_draw_seq;
 static bool s_drawn;
 
+#define PAD_TOP 40                      /* the hold-to-talk pad starts below the control center's edge */
 #define TALK_AFTER_US 250000            /* a press this long is talking; shorter is a tap (the
                                            microphone's 300 ms pre-roll keeps the first words) */
 #define DOUBLE_TAP_US 400000
@@ -475,11 +476,14 @@ static void open_face(void)
     s_script_text = label(196, &lv_font_montserrat_32);    /* a Lua script's show() */
     lv_obj_add_flag(s_script_text, LV_OBJ_FLAG_HIDDEN);
 
-    /* Hold-to-talk pad: the middle of the safe area, away from the top edge (control center). */
+    /* Hold-to-talk pad: the whole screen but the top edge (the control center pulls down from
+       there). While a program shows its square (the canvas, the safe area), a press inside it is
+       the program's and one on the ring around it talks to Jarvis (on_press): the pad must reach
+       the ring, or there is nowhere left to talk. */
     lv_obj_t *pad = s_pad = lv_obj_create(s_scr);
     lv_obj_remove_style_all(pad);
-    lv_obj_set_size(pad, SDG_UI_SAFE_W, 170);
-    lv_obj_set_pos(pad, SDG_UI_SAFE_X, 100);
+    lv_obj_set_size(pad, SDG_UI_W, SDG_UI_H - PAD_TOP);
+    lv_obj_set_pos(pad, 0, PAD_TOP);
     lv_obj_add_flag(pad, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(pad, on_press, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(pad, on_press, LV_EVENT_RELEASED, NULL);

@@ -706,6 +706,103 @@ async def main():
               app_run[0] == 200 and app_run[1].get("ok") and "demo" in (sess.apps or {})
               and ship.get("hull", 0) >= 3 and ship.get("blue", 0) >= 8 and 1000 < queued <= 6000,
               (app_run, ship, queued, sess and sess.apps))
+        # an app's sounds through the firmware's speaker pump (voice.c), as the page's speaker gets them:
+        # a 500 Hz loop at half volume, a 1200 Hz effect on a touch; paused while the wearer talks
+        # and while Jarvis speaks (its voice: the fake TTS's 300 Hz)
+        import wave as _wave
+        import numpy as _np
+        sdir_ = tmp / "badge_apps" / "sndtest"
+        sdir_.mkdir(parents=True)
+        for name, hz, secs in (("loop.wav", 500, 0.5), ("tone.wav", 1200, 0.15)):
+            with _wave.open(str(sdir_ / name), "wb") as w:
+                w.setnchannels(1), w.setsampwidth(2), w.setframerate(16000)
+                w.writeframes((_np.sin(2 * _np.pi * hz * _np.arange(int(16000 * secs)) / 16000) * 20000).astype("<i2").tobytes())
+        (sdir_ / "main.lua").write_text(
+            "sound.play('loop.wav', {loop = true, volume = 50})\n"
+            "local was = false\n"
+            "on('frame', function() local d = touch() if d and not was then sound.play('tone.wav') end was = d end)\n"
+            "on('sound_done', function(id) send('sound_done', {id = id}) end)\n")
+        async with http.post(f"{api}/app", json={"helmet": "sim", "node": "left-badge", "name": "sndtest",
+                                                  "action": "run"}) as r:
+            snd_run = r.status
+        await asyncio.sleep(1.0)
+
+        def tone(pcm, hz):
+            """How much of hz is in the block (amplitude)."""
+            x = _np.asarray(pcm, dtype=float)
+            t = _np.arange(len(x)) / 16000
+            return 2 * abs(_np.dot(x, _np.exp(-2j * _np.pi * hz * t))) / max(1, len(x))
+
+        def kinds(blocks):
+            out = []
+            for b in blocks:                                   # (a short piece cannot tell 300 Hz from 500 Hz)
+                a = {hz: tone(b["pcm"], hz) for hz in (300, 500, 1200)}
+                out.append({**b, "amp": a, "has": {hz for hz, v in a.items() if v > 300} if len(b["pcm"]) >= 256 else None})
+            return out
+        # the music, and the latency of an effect from a touch to where it plays
+        lat = await page.evaluate("""async () => {
+          window.__sim.audioTap = [];
+          await new Promise(r => setTimeout(r, 1200));
+          const t0 = performance.now();
+          window.__badges.left.pointer(180, 180, true);
+          await new Promise(r => setTimeout(r, 120));
+          window.__badges.left.pointer(180, 180, false);
+          await new Promise(r => setTimeout(r, 900));
+          const tap = window.__sim.audioTap;
+          window.__sim.audioTap = null;
+          return { t0, tap };
+        }""")
+        blocks = kinds(lat["tap"])
+        music = [b for b in blocks if b["at"] < lat["t0"]]
+        peaks = [max(abs(v) for v in b["pcm"]) for b in music if b["pcm"]]
+        effect = next((b for b in blocks if b["has"] and 1200 in b["has"]), None)
+        latency = round(effect["at"] + effect["queued"] / 16 - lat["t0"]) if effect else None
+        print(f"   sound: music peak {max(peaks) if peaks else None} (want about 2730), "
+              f"touch to effect {latency} ms, queue {max((b['queued'] for b in blocks), default=0)} samples")
+        check("an app's sound in the page: the 500 Hz loop at half volume (about 2730 of the amplifier's 9000 "
+              "headroom), unbroken, nothing else in it",
+              snd_run == 200 and len(music) > 30 and all(b["has"] == {500} for b in music[2:])
+              and peaks and 2400 < max(peaks) < 3100, (snd_run, len(music), peaks[:5],
+                                                         [sorted(b["has"]) for b in music[:6]]))
+        check("a touch sets off the effect: mixed over the music, heard within 0.4 s of the touch",
+              effect is not None and 500 in effect["has"] and latency is not None and latency < 400,
+              (latency, effect and effect["amp"]))
+        await asyncio.sleep(0.5)
+        check("the effect's end reaches the program (on 'sound_done')",
+              any(e["name"] == "sound_done" for e in ctx["script_events"]),
+              [e["name"] for e in list(ctx["script_events"])[:8]])
+        # Jarvis speaks: its voice alone, then the music again
+        await page.evaluate("window.__sim.audioTap = []")
+        await chat_turn("hello there")
+        await asyncio.sleep(1.0)
+        blocks = kinds(await page.evaluate("(() => { const t = window.__sim.audioTap; window.__sim.audioTap = null; return t; })()"))
+        speaking = [b for b in blocks if b["phase"] == "speaking" and b["has"] is not None]
+        after = [b for b in blocks if b["phase"] == "idle" and b["has"] is not None
+                 and b["at"] > max((x["at"] for x in speaking), default=0) + 300]
+        check("while Jarvis speaks the music pauses (its voice alone reaches the speaker), and goes on after",
+              len(speaking) > 5 and not any(500 in b["has"] for b in speaking)
+              and any(300 in b["has"] for b in speaking) and len(after) > 5 and all(500 in b["has"] for b in after[1:]),
+              (len(speaking), [sorted(b["has"]) for b in speaking[:8]], len(after)))
+        # the wearer holds the ring to talk: the microphone must not hear the music
+        await page.evaluate("window.__sim.audioTap = []")
+        await page.locator("#left").scroll_into_view_if_needed()
+        box = await page.locator("#left").bounding_box()          # the ring, outside the program's square
+        await page.mouse.move(box["x"] + box["width"] * 0.1, box["y"] + box["height"] / 2)   # (left of the square)
+        await page.mouse.down()
+        await page.wait_for_function("window.__sim.talking === true", timeout=8000)
+        talk_from = await page.evaluate("performance.now()")
+        await asyncio.sleep(1.2)
+        talk_to = await page.evaluate("performance.now()")
+        await page.mouse.up()
+        await page.wait_for_function("window.__sim.phase === 'idle'", timeout=30000)
+        await asyncio.sleep(1.0)
+        blocks = kinds(await page.evaluate("(() => { const t = window.__sim.audioTap; window.__sim.audioTap = null; return t; })()"))
+        during = [b for b in blocks if talk_from + 50 < b["at"] < talk_to]
+        check("while a program holds the screen, holding the ring around its square talks to Jarvis (the pad "
+              "reaches the ring); meanwhile nothing of the app reaches the speaker (the microphone would hear it); "
+              "afterwards the music goes on",
+              not during and any(b["has"] and 500 in b["has"] for b in blocks if b["at"] > talk_to + 1500),
+              ([sorted(b["has"] or []) for b in during][:6], len(blocks)))
         shutil.rmtree(tmp / "badge_scripts" / "lib")
         async with http.post(f"{api}/script", json={"helmet": "sim", "node": "left-badge", "code": demo}) as r:
             assert r.status == 200

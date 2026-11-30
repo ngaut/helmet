@@ -40,6 +40,7 @@ function headPose(now) {
 }
 window.__sim = sim;            // for tests and the film recorder
 sim.speakerQueued = () => audio.queued();     // samples the badge has queued for its speaker
+sim.audioTap = null;            // tests: [] records each block the badge sends to its speaker
 
 // ---------- log and chat ----------
 const logEl = $('log');
@@ -95,7 +96,11 @@ const badges = await loadBadges(lb, rb, {
   port: () => +location.port || (location.protocol === 'https:' ? 443 : 80),
   getKey: async () => { const k = await simKey(); return `${k.device}:${k.key}`; },
   failed: (side, e) => firmwareStopped(side, e),
-  audio: (pcm) => audio.play(pcm),
+  audio: (pcm) => {
+    if (sim.audioTap) sim.audioTap.push({ at: performance.now(), queued: audio.queued(), phase: sim.phase,
+                                          talking: sim.talking, pcm: Array.from(pcm) });
+    audio.play(pcm);
+  },
   flush: () => audio.flush(),
   queued: () => audio.queued(),
   speaker: () => (audio.playing() ? audio.speakerLevel() : -1),
