@@ -73,6 +73,14 @@ async def chat(request):
         tries = sum(m["role"] == "assistant" for m in msgs)
         request.app["program_requests"].append({"request": ask, "attempt": tries + 1, "system": msgs[0]["content"],
                                                 "last": msgs[-1]["content"]})
+        if "in JSON" in msgs[0]["content"]:            # the spec (faces.SPEC_SYSTEM): facekit draws it
+            spec = ('{"palette": {"bg": "#000000", "main": "#ff00ff"}, "eyes": {"shape": "round", "size": 40}, '
+                    '"moods": {"happy": {"color": "#ffff00"}}}')
+            await say("```json\n" + ("{\"palette\": oops" if "broken" in ask and tries == 0 else spec) + "\n```\n",
+                      step=40)
+            await r.write(b"data: [DONE]\n\n")
+            await r.write_eof()
+            return r
         if "broken" in ask and tries == 0:
             code = ("-- a first try that fails in one mood only\nlocal face = {}\nfunction face.draw(s)\n"
                     "  gfx.clear('black')\n  if s.mood == 'sad' then local x = nil + 1 end\nend\nreturn face\n")

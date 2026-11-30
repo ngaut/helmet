@@ -466,9 +466,9 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     hr, south, serrh = await script_run(12, home_run, env=dict(fenv, JV_TAPS="9000"))
     tc = hr.get("turn", {})
     draws = [l for l in south if l.startswith("SCRIPT_DRAW")]
-    check("the badge gets the libraries (core, home, sfx, ui) and runs the program on home",
-          hr.get("files") == ["core", "home", "sfx", "ui"] and hr.get("hash_ok") and hr.get("home")
-          and sorted(p.name for p in files_dir.iterdir()) == ["core", "home", "sfx", "ui"],
+    check("the badge gets the libraries (core, facekit, home, sfx, ui) and runs the program on home",
+          hr.get("files") == ["core", "facekit", "home", "sfx", "ui"] and hr.get("hash_ok") and hr.get("home")
+          and sorted(p.name for p in files_dir.iterdir()) == ["core", "facekit", "home", "sfx", "ui"],
           (hr.get("files"), hr.get("hash_ok"), sorted(p.name for p in files_dir.iterdir()) if files_dir.exists() else None))
     check("badge_show: Jarvis's LLM puts a countdown on the screen (large digits in a ring); it rings, "
           "Jarvis says what it was given, and the badge tells Jarvis",
@@ -521,7 +521,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
           sent_files(err2) == [] and sorted(sent_files(err3)) == ["extra", "sfx"] and sent_files(err4) == ["extra"]
           and sum("script left-badge running" in l for l in err3.splitlines()) == 1
           and "extra" in r3.get("files", {}) and "extra" not in r4.get("files", {})
-          and sorted(p.name for p in files_dir.iterdir()) == ["core", "home", "sfx", "ui"],
+          and sorted(p.name for p in files_dir.iterdir()) == ["core", "facekit", "home", "sfx", "ui"],
           (sent_files(err2), sent_files(err3), sent_files(err4),
            [l for l in err3.splitlines() if "running" in l]))
     shutil.rmtree(sdir / "lib")

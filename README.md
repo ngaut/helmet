@@ -84,15 +84,20 @@ simulator's left badge runs `badge_scripts/sim/left-badge.lua` if there is one (
 ### Face styles on request
 
 Nothing is preset: ask Jarvis for a look ("make my face Matrix style, green code rain", "a
-TiDB-themed face") and its `badge_face_style` tool has the local LLM write the style as a Lua
-library (`face.draw(s, dt)`: every mood, listening, thinking, and speaking with the voice's level).
+TiDB-themed face") and its `badge_face_style` tool has the local LLM describe the style as a short
+JSON spec (palette, background, eye and mouth shapes, letters, motion, per-mood changes), which the
+badge library `facekit` draws for every mood, listening, thinking, and speaking with the voice's
+level. Writing a spec takes the model a few seconds and cannot crash; with `[llm] face_mode =
+"code"` the model writes the whole style as Lua instead (`face.draw(s, dt)`: freer, but slower).
 Jarvis tries it on the badge (a style that fails is sent back to the model with the error, up to
-three tries) and keeps it by name in `face_styles/<name>.lua` (local data); "switch to the matrix
+three tries) and keeps it by name in `face_styles/<name>.lua` (and `<name>.json`, its spec; local
+data); "switch to the matrix
 face" picks a kept one, "normal face" goes back to the built-in face, and the choice stays after a
 restart (`face_styles/current.txt`). The style in use goes to the badge as the library `face`, and
 `home` draws it in the frame buffer; the firmware shows it in every phase (`gfx.face(true)`), gives
 programs the face's mood (`on("mood")`) and Jarvis's voice level (`voice_level()`), and a press on
-the face still talks to Jarvis. Code: `server/jarvis/faces.py`, `badge_scripts/lib/home.lua`.
+the face still talks to Jarvis. Code: `server/jarvis/faces.py`, `badge_scripts/lib/facekit.lua`, `badge_scripts/lib/home.lua`;
+`tests/face_sheet.py` draws specs in every mood on the web simulator.
 
 ## Standing instructions: everyday agents without code
 

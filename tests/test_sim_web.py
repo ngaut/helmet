@@ -616,9 +616,9 @@ async def main():
         stored = await page.evaluate("Object.keys(localStorage).filter(k => k.startsWith('helmet-sim.file.')).sort()")
         check("in the page: the badge keeps the libraries in the browser's storage, runs the program on home, "
               "and badge_show puts a countdown on it",
-              home_push[0] == 200 and sess.script_home and sorted(sess.files) == ["core", "home", "sfx", "ui"]
+              home_push[0] == 200 and sess.script_home and sorted(sess.files) == ["core", "facekit", "home", "sfx", "ui"]
               and sess.script_hash == js.sha(js.HOME + demo) and "On the badge: countdown" in said
-              and stored == [f"helmet-sim.file.L.{n}" for n in ("core", "home", "sfx", "ui")],
+              and stored == [f"helmet-sim.file.L.{n}" for n in ("core", "facekit", "home", "sfx", "ui")],
               (home_push, sess and sess.files, said, stored))
         await asyncio.sleep(3.0)
         check("the countdown ends: the badge tells Jarvis", sess.widget and sess.widget.get("done"), sess.widget)
@@ -709,11 +709,12 @@ async def main():
         said_n = await chat_turn("the normal face style again")
         await asyncio.sleep(0.5)
         normal_px = await face_px()
-        check("a face style made on request: Jarvis's model writes it as a library (its first try fails in one "
-              "mood only: the badge tries every mood and phase, and the error goes back to be fixed), the badge's home draws it, also while Jarvis thinks and speaks (cyan); "
-              "it is kept by name; 'normal' brings the built-in face back",
-              "Face:" in said_f and tries == [1, 2] and idle_px == "magenta" and ("speaking", "cyan") in busy_px
-              and ("speaking", "other") not in busy_px and "test_squares.lua" in kept and "current.txt" in kept
+        check("a face style made on request: Jarvis's model describes it (a facekit spec; its first answer does "
+              "not parse and goes back to be fixed), the badge's home draws it with facekit, also while Jarvis "
+              "thinks and speaks (its eyes stay); it is kept by name, with its spec; 'normal' brings the built-in "
+              "face back",
+              "Face:" in said_f and tries == [1, 2] and idle_px == "magenta" and ("speaking", "magenta") in busy_px
+              and "test_squares.lua" in kept and "test_squares.json" in kept and "current.txt" in kept
               and normal_px == "other" and (tmp / "face_styles/current.txt").read_text().strip() == ""
               and "Face:" in said_n,
               (said_f, tries, idle_px, busy_px, kept, normal_px, said_n))

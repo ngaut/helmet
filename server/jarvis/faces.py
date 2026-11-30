@@ -5,6 +5,9 @@ by name (face_styles/<name>.lua, local data). The style in use goes to the badge
 "face" (scripts.libs); home.lua draws it in the frame buffer in every phase, and the firmware
 shows it while Jarvis listens, thinks and speaks too (gfx.face, on("mood"), voice_level()).
 
+Two ways to make one ([llm] face_mode): "spec" (default) has the model describe the style in a
+few lines of JSON that the badge's facekit library draws; "code" has it write the whole library.
+
 The badge_face_style tool: make (write a style and use it), use (a kept one, or "normal"),
 list, remove. The current choice is face_styles/current.txt, so it stays after a restart."""
 import asyncio
@@ -30,6 +33,11 @@ THOUGHT = "Thought done. Reply with the whole library in one lua code block, not
 # greedy: this family can loop at 0). [llm] face_sampling in config.toml replaces it (A/B tests).
 SAMPLING = {"temperature": 0.6, "top_p": 1.0}
 MAX_STYLES = 32
+# How a style is made ([llm] face_mode): "spec" = the model writes a short description that the
+# badge's facekit library draws (badge_scripts/lib/facekit.lua: ~200 tokens, a few seconds, nothing
+# to debug); "code" = the model writes the whole Lua library (anything goes, ~2000 tokens, ~17 s).
+FACE_MODE = "spec"
+SPEC_THOUGHT = "Thought done. Reply with the whole spec in one json code block, nothing else."
 
 
 def _dir(ctx):
@@ -230,6 +238,182 @@ return face
 ```"""
 
 
+SPEC_SYSTEM = """You design a face style for a small round screen on a helmet's ear (the badge): how
+its face looks. You do not write code: you describe the style in JSON, and the badge's renderer draws
+it in every mood (neutral, happy, sad, angry, surprised, sleepy, thinking, love), blinks, and moves the
+mouth while Jarvis speaks. Reply with one ```json code block holding the whole spec, nothing else.
+
+Every field is optional; leave out what the description does not need. Colours are "#rrggbb".
+{
+ "palette": {"bg": colour, "main": colour (the eyes and mouth), "accent": colour (highlights),
+             "dim": colour (quiet background parts)},
+ "background": {"kind": one of
+     "solid"; "rain" (falling characters, like a code rain: "glyphs" = the characters, e.g. "01" or
+     "0123456789ABCDEF" or common Chinese such as "日月"); "grid"; "dots"; "stripes" (bands from
+     "color" to "color2"); "plasma" (soft drifting bands of "color" and "color2"); "honeycomb" (hexagon
+     cells, some lighting up in turn); "stars"; "radar" (rings and a sweeping line); "terminal" (lines of
+     "text" scrolling, e.g. SQL or log lines, up to 8 strings),
+   "color": colour, "color2": colour, "glyphs": text, "text": [text, ...], "density": 0.1-1,
+   "speed": 0-4, "scanlines": true/false},
+ "eyes": {"shape": "round" | "oval" | "rect" | "rounded" | "hex" | "diamond" | "heart" | "glyph" (a
+     character drawn large, set "glyph") | "letter" (big block letters, set "letters": [left, right]),
+   "size": 16-90 (pixels; 40-64 reads best), "gap": 30-120 (between the eye centres), "y": 60-150,
+   "glyph": "0", "letters": ["D", "B"], "color": colour, "highlight": true/false},
+ "mouth": {"shape": "line" | "curve" | "wave" | "dots" | "letter" (set "letter") | "none",
+   "width": 10-140, "y": 120-225, "letter": "I", "color": colour},
+ "brows": "mood" (shown when the mood needs them) | "always" | "none",
+ "motion": {"blink": milliseconds between blinks (0 = never), "bob": 0-20 (pixels the eyes float up
+   and down), "bob_speed": 0.1-5, "voice_pulse": true/false (eyes swell with the voice), "jitter":
+   0-8 (a glitchy shake)},
+ "moods": {"<mood>": {"color": colour, "eyes": shape, "glyph": text, "letters": [..], "mouth": shape,
+   "background_color": colour}}   (only to change what the renderer does for a mood by itself),
+ "extras": [{"kind": "letter" | "glyph" | "text", "value": text, "x": 0-239, "y": 0-239, "size": 7-90,
+   "color": colour}]   (fixed decorations, up to 6: a nose letter, a logo-like word, a symbol)
+}
+The screen is 240 x 240 (the middle of a round display; keep things inside the circle of radius 118
+around 120, 120). Big letters and glyphs: English letters, digits and ? ! < > * + - = ^ _ # .
+Follow the wearer's description closely: colours, motifs, letters, feel. For a brand or a film use
+its colours and motifs, not a copy of its logo. Make the moods read clearly: the renderer already
+shapes eyes, brows and mouth per mood; use "moods" for colour changes or a different eye in a mood.
+
+Example, "Matrix style: green code rain, eyes made of code":
+```json
+{"palette": {"bg": "#010802", "main": "#00ff41", "accent": "#d8ffd8"},
+ "background": {"kind": "rain", "glyphs": "01", "density": 0.9, "speed": 1.2},
+ "eyes": {"shape": "glyph", "glyph": "0", "gap": 80}, "mouth": {"shape": "line"},
+ "moods": {"angry": {"color": "#ff4040"}, "love": {"color": "#ff5fa2"}}}
+```
+Example, "a face made only of the letters T, I, D and B, in red":
+```json
+{"palette": {"bg": "#000000", "main": "#e30c34"},
+ "eyes": {"shape": "letter", "letters": ["D", "B"], "size": 56, "gap": 92},
+ "mouth": {"shape": "letter", "letter": "I"},
+ "extras": [{"kind": "letter", "value": "T", "x": 120, "y": 138, "size": 28}]}
+```"""
+
+_HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+_NAMED = {"white", "black", "red", "green", "blue", "yellow", "orange", "cyan", "magenta", "purple", "pink",
+          "gray", "grey"}
+MOOD_NAMES = ("neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", "love")
+BACKGROUNDS = ("solid", "rain", "grid", "dots", "stripes", "plasma", "honeycomb", "stars", "radar", "terminal")
+EYES = ("round", "oval", "rect", "rounded", "hex", "diamond", "heart", "glyph", "letter")
+MOUTHS = ("line", "curve", "wave", "dots", "letter", "none")
+
+
+def _colour(v):
+    if isinstance(v, str) and (_HEX.match(v) or v.lower() in _NAMED):
+        return v
+    return None
+
+
+def _number(v, lo, hi):
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            return None
+    return max(lo, min(hi, v)) if v == v else None
+
+
+def _text(v, n):
+    return str(v)[:n] if isinstance(v, (str, int, float)) and not isinstance(v, bool) else None
+
+
+def _clean(d, fields):
+    """Keep the known fields of the object d, each checked; the rest is dropped."""
+    out = {}
+    if not isinstance(d, dict):
+        return out
+    for k, check in fields.items():
+        if k in d:
+            v = check(d[k])
+            if v is not None and v != {} and v != []:
+                out[k] = v
+    return out
+
+
+def _one_of(options):
+    return lambda v: v if v in options else None
+
+
+def _letters(v):
+    if isinstance(v, str):
+        v = list(v)
+    return [str(x)[:1] for x in v[:2] if str(x)[:1]] if isinstance(v, list) else None
+
+
+def normalize(spec):
+    """The spec the badge gets: the known fields, in range; what the model got wrong is dropped
+    (the renderer has defaults for everything)."""
+    colour = _colour
+    out = _clean(spec, {
+        "palette": lambda d: _clean(d, {"bg": colour, "main": colour, "accent": colour, "dim": colour}),
+        "background": lambda d: _clean(d, {
+            "kind": _one_of(BACKGROUNDS), "color": colour, "color2": colour, "dim": colour, "head": colour,
+            "glyphs": lambda v: _text(v, 24), "density": lambda v: _number(v, 0.1, 1), "speed": lambda v: _number(v, 0, 4),
+            "gap": lambda v: _number(v, 10, 48), "scanlines": lambda v: v if isinstance(v, bool) else None,
+            "text": lambda v: [s for s in (_text(x, 40) for x in v[:8]) if s] if isinstance(v, list) else None}),
+        "eyes": lambda d: _clean(d, {
+            "shape": _one_of(EYES), "size": lambda v: _number(v, 16, 90), "gap": lambda v: _number(v, 30, 120),
+            "y": lambda v: _number(v, 60, 150), "glyph": lambda v: _text(v, 2), "letters": _letters,
+            "color": colour, "highlight": lambda v: v if isinstance(v, bool) else None}),
+        "mouth": lambda d: _clean(d, {
+            "shape": _one_of(MOUTHS), "width": lambda v: _number(v, 10, 140), "y": lambda v: _number(v, 120, 225),
+            "letter": lambda v: _text(v, 1), "color": colour}),
+        "brows": _one_of(("mood", "always", "none")),
+        "motion": lambda d: _clean(d, {
+            "blink": lambda v: _number(v, 0, 20000), "bob": lambda v: _number(v, 0, 20),
+            "bob_speed": lambda v: _number(v, 0.1, 5), "voice_pulse": lambda v: v if isinstance(v, bool) else None,
+            "jitter": lambda v: _number(v, 0, 8)}),
+        "moods": lambda d: {m: c for m, c in ((m, _clean(v, {
+            "color": colour, "eyes": _one_of(EYES), "glyph": lambda x: _text(x, 2), "letters": _letters,
+            "mouth": _one_of(MOUTHS), "background_color": colour})) for m, v in d.items() if m in MOOD_NAMES) if c}
+        if isinstance(d, dict) else None,
+        "extras": lambda v: [e for e in (_clean(x, {
+            "kind": _one_of(("letter", "glyph", "text")), "value": lambda t: _text(t, 30),
+            "x": lambda t: _number(t, 0, 239), "y": lambda t: _number(t, 0, 239), "size": lambda t: _number(t, 7, 90),
+            "color": colour}) for x in v[:6]) if e.get("kind")] if isinstance(v, list) else None,
+    })
+    return out
+
+
+def _lua(v):
+    """A Lua literal for a JSON value."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return str(int(v)) if float(v).is_integer() else repr(round(float(v), 3))
+    if isinstance(v, str):
+        return '"' + v.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "") + '"'
+    if isinstance(v, list):
+        return "{" + ", ".join(_lua(x) for x in v) + "}"
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"{k} = {_lua(x)}" for k, x in v.items() if re.match(r"^[A-Za-z_]\w*$", k)) + "}"
+    return "nil"
+
+
+def spec_lib(spec, what=""):
+    """The face library for a spec: the renderer, with this style's description."""
+    head = "-- " + " ".join(str(what or "a face style").split())[:80] + " (a facekit spec)\n"
+    return head + "return use('facekit').new(" + _lua(spec) + ")\n"
+
+
+def spec_of(text):
+    """The spec in the model's answer: (spec, None) or (None, why not)."""
+    m = re.search(r"```(?:json)?\s*\n(.*?)```", text or "", re.S)
+    raw = m.group(1) if m else text or ""
+    a, b = raw.find("{"), raw.rfind("}")
+    if a < 0 or b <= a:
+        return None, "the answer had no JSON object in it"
+    try:
+        spec = json.loads(raw[a:b + 1])
+    except ValueError as e:
+        return None, f"the JSON does not parse: {e}"
+    if not isinstance(spec, dict):
+        return None, "the spec must be a JSON object"
+    return normalize(spec), None
+
+
 async def make(hv, name, description):
     """Write a style for `description` with the language model, try it on the badge, keep it."""
     ctx = hv.ctx
@@ -239,12 +423,20 @@ async def make(hv, name, description):
     if n not in names(ctx) and len(names(ctx)) >= MAX_STYLES:
         return {"ok": False, "error": f"{MAX_STYLES} styles are kept already: remove one first"}
     before = current(ctx)
-    path = _dir(ctx) / f"{n}.lua"
+    path, spec_path = _dir(ctx) / f"{n}.lua", _dir(ctx) / f"{n}.json"
     old = path.read_bytes() if path.exists() else None
-    system = SYSTEM
-    if old is not None:                               # the same name again: change that style
-        system += ("\n\nThe style '" + n + "' is now:\n```lua\n" + old.decode("utf-8", "replace")
-                   + "\n```\nChange it as the wearer asks; keep what they did not ask to change.")
+    old_spec = spec_path.read_bytes() if spec_path.exists() else None
+    spec_mode = (ctx["cfg"]["llm"].get("face_mode") or FACE_MODE) == "spec"
+    if spec_mode:
+        system, thought, what = SPEC_SYSTEM, SPEC_THOUGHT, "spec"
+        if old_spec is not None:                      # the same name again: change that style
+            system += ("\n\nThe style '" + n + "' is now:\n```json\n" + old_spec.decode("utf-8", "replace")
+                       + "\n```\nChange it as the wearer asks; keep what they did not ask to change.")
+    else:
+        system, thought, what = SYSTEM, THOUGHT, "library"
+        if old is not None:
+            system += ("\n\nThe style '" + n + "' is now:\n```lua\n" + old.decode("utf-8", "replace")
+                       + "\n```\nChange it as the wearer asks; keep what they did not ask to change.")
     messages = [{"role": "system", "content": system},
                 {"role": "user", "content": f"The wearer wants: {str(description)[:2000]}"}]
     t0 = time.monotonic()
@@ -253,18 +445,28 @@ async def make(hv, name, description):
     for attempt in range(GEN_TRIES):
         stats, t1 = {}, time.monotonic()
         try:
-            text, _ = await ctx["llm"].stream(messages, None, lambda s: None, stats=stats, thought=THOUGHT,
+            text, _ = await ctx["llm"].stream(messages, None, lambda s: None, stats=stats, thought=thought,
                                               overrides=sampling)
         except Exception as e:                                        # noqa: BLE001
             return {"ok": False, "error": f"could not write it: {e}"}
         llm_s = time.monotonic() - t1
-        src = scripts._code_of(text)
-        err = (scripts.check(src) if src else "the answer had no library in it") or (
-            None if "draw" in src and "return" in src else "it must return a table with draw(s, dt)")
+        spec = None
+        if spec_mode:
+            spec, err = spec_of(text)
+            src = spec_lib(spec, f"{name or n}: {description}") if spec is not None else ""
+            err = err or scripts.check(src)
+        else:
+            src = scripts._code_of(text)
+            err = (scripts.check(src) if src else "the answer had no library in it") or (
+                None if "draw" in src and "return" in src else "it must return a table with draw(s, dt)")
         t2 = time.monotonic()
         if not err:
             _dir(ctx).mkdir(parents=True, exist_ok=True)
             path.write_text(src, encoding="utf-8")
+            if spec is not None:
+                spec_path.write_text(json.dumps(spec, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+            else:
+                spec_path.unlink(missing_ok=True)
             if old is None or name:
                 _set_title(ctx, n, name)
             _set_current(ctx, n)
@@ -285,12 +487,16 @@ async def make(hv, name, description):
                     "kept": titles(ctx), "seconds": round(time.monotonic() - t0, 1)}
         messages += [{"role": "assistant", "content": text},
                      {"role": "user", "content": f"The badge could not run it: {err}\n"
-                                                 "Fix it and answer with the whole library again."}]
+                                                 f"Fix it and answer with the whole {what} again."}]
     if old is None:                                   # nothing worked: as before
         path.unlink(missing_ok=True)
         _set_title(ctx, n, None)
     else:
         path.write_bytes(old)
+    if old_spec is None:
+        spec_path.unlink(missing_ok=True)
+    else:
+        spec_path.write_bytes(old_spec)
     _set_current(ctx, before)
     await apply(hv)
     return {"ok": False, "error": f"the style did not work: {err}"}
@@ -335,6 +541,7 @@ async def remove(hv, name):
     was = current(ctx) == n
     shown = title(ctx, n)
     (_dir(ctx) / f"{n}.lua").unlink()
+    (_dir(ctx) / f"{n}.json").unlink(missing_ok=True)
     _set_title(ctx, n, None)
     if was:
         _set_current(ctx, None)
