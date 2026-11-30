@@ -272,8 +272,8 @@ Every field is optional; leave out what the description does not need. Colours a
  "brows": "mood" (shown when the mood needs them) | "always" | "none",
  "motion": {"blink": milliseconds between blinks (0 = never), "bob": 0-20 (pixels the eyes float up
    and down), "bob_speed": 0.1-5, "voice_pulse": true/false (eyes swell with the voice), "jitter":
-   0-8 (a glitchy shake), "morph": 0-2 (how much letter and glyph eyes, a letter mouth and letter extras
-   bend, slant and stretch with the mood and ripple with the voice; 1 by default, 0 keeps them rigid)},
+   0-8 (a glitchy shake), "morph": 0-2 (how alive letter and glyph faces are: their blocks fly into
+   each mood's shape, hop, cry, spin and open with the voice; 1 by default, 0 keeps plain letters)},
  "moods": {"<mood>": {"color": colour, "eyes": shape, "glyph": text, "letters": [..], "mouth": shape,
    "background_color": colour}}   (only to change what the renderer does for a mood by itself),
  "extras": [{"kind": "letter" | "glyph" | "text", "value": text, "x": 0-239, "y": 0-239, "size": 7-90,

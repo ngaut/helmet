@@ -91,8 +91,14 @@ level. Writing a spec takes the model a few seconds and cannot crash; with `[llm
 "code"` the model writes the whole style as Lua instead (`face.draw(s, dt)`: freer, but slower).
 Jarvis tries it on the badge: `home` draws it once in every mood (and phase, for a code style) and
 answers `face_ok` (about half a second for a spec) or `face_error`, and a style that fails is sent
-back to the model with the error, up to three tries. Letters and glyphs bend, slant and stretch
-with the mood and ripple with the voice (`motion.morph`, 0-2). Jarvis keeps a style by name in `face_styles/<name>.lua` (and
+back to the model with the error, up to three tries. Letter and glyph faces are alive: every block of a
+letter is a particle on a spring, so the letters fly apart and land in each mood's shape (T and D
+become O O when surprised, > < when angry, - - when sleepy, hearts in love) and squash, overshoot
+and settle; happy letters hop in a wave (T, I, D, B in turn), sad ones droop and cry, sleepy ones
+let Zs drift up, thinking spins a lit block round a letter, while Jarvis thinks a block of data
+hops eye to eye like a replica, the mouth letter opens like a level meter with Jarvis's voice,
+and now and then an idle letter scatters and snaps back, like a region rebalancing
+(`motion.morph`, 0-2, sets how much; 0 keeps plain letters). Jarvis keeps a style by name in `face_styles/<name>.lua` (and
 `<name>.json`, its spec; local data); "switch to the matrix face" picks a kept one, "normal face" goes back to the built-in face, and the choice stays after a
 restart (`face_styles/current.txt`). The style in use goes to the badge as the library `face`, and
 `home` draws it in the frame buffer; the firmware shows it in every phase (`gfx.face(true)`), gives

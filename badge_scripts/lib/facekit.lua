@@ -76,6 +76,7 @@ local function letter(ch, cx, cy, h, color, sy)
   end
 end
 K.letter = letter
+FONT['\u{2665}'] = {0, 0x0a, 0x1f, 0x1f, 0x0e, 0x04, 0}   -- a heart, for the love mood
 
 -- a block letter bent by a warp (moods, the voice): each block of the 5 x 7 font moves on its own.
 -- w = {sx, sy, shear, bend, lean, wave, ph, dx, dy}: sx, sy stretch; shear slants it (the top moves by
@@ -84,62 +85,131 @@ K.letter = letter
 local function wletter(ch, cx, cy, h, color, w)
   local rows = FONT[(ch or '?'):upper()] or FONT['?']
   local p = max(1, floor(h / 7))
-  local pw, ph = max(1, floor(p * w.sx + 0.5)), max(1, floor(p * w.sy + 0.5))
-  local ox, oy = cx + (w.dx or 0), cy + (w.dy or 0)
+  local n = w.shear == 0 and w.bend == 0 and w.lean == 0 and 1 or max(1, min(3, p // 3))   -- sub-blocks
+  local bw, bh = p * w.sx, max(0.5, p * w.sy)
+  local ox, oy = cx + (w.dx or 0) - 2.5 * bw, cy + (w.dy or 0) - 3.5 * bh
+  local sh = w.shear * p / 3                      -- x shift a block row away from the middle row
   for c = 0, 4 do
-    local u = (c - 2) / 2
-    local yc = (w.bend * u * u + w.lean * u + w.wave * sin(c * 1.3 + w.ph)) * p
-    local x = ox + (c - 2.5) * pw
     local bit = 16 >> c
-    local r = 1
-    while r <= 7 do
-      if rows[r] & bit ~= 0 then                -- a run down the column, slanted by shear
-        local s = r
-        while r <= 7 and rows[r] & bit ~= 0 do r = r + 1 end
-        if w.shear == 0 then
-          gfx.rect(floor(x), floor(oy + (s - 4.5) * ph + yc), pw, (r - s) * ph, color)
-        else
-          for q = s, r - 1 do
-            gfx.rect(floor(x - w.shear * (q - 4) / 3 * p), floor(oy + (q - 4.5) * ph + yc), pw, ph, color)
+    for j = 0, n - 1 do                           -- each column in n slices, each bent on its own
+      local f0, f1 = c + j / n, c + (j + 1) / n
+      local u = ((f0 + f1) / 2 - 2.5) / 2
+      local yc = (w.bend * u * u + w.lean * u) * p
+      local x0, x1 = ox + f0 * bw, ox + f1 * bw
+      local r = 1
+      while r <= 7 do
+        if rows[r] & bit ~= 0 then                -- a run down the column
+          local s = r
+          while r <= 7 and rows[r] & bit ~= 0 do r = r + 1 end
+          if sh == 0 then
+            local xa, ya = floor(x0), floor(oy + (s - 1) * bh + yc)
+            gfx.rect(xa, ya, max(1, floor(x1) - xa), max(1, floor(oy + (r - 1) * bh + yc) - ya), color)
+          else                                    -- slanted: in slices down the run too
+            for q = (s - 1) * n, (r - 1) * n - 1 do
+              local xs = -sh * ((q + 0.5) / n - 3.5)
+              local xa, ya = floor(x0 + xs), floor(oy + q / n * bh + yc)
+              gfx.rect(xa, ya, max(1, floor(x1 + xs) - xa), max(1, floor(oy + (q + 1) / n * bh + yc) - ya), color)
+            end
           end
+        else
+          r = r + 1
         end
-      else
-        r = r + 1
       end
     end
   end
 end
 K.wletter = wletter
 
--- how letters bend for a mood and phase; side: 1 the left eye, -1 the right one, 0 the middle
--- (the inner side, toward the nose, is +x for the left eye); amount: the spec's motion.morph
-local function warp(mood, phase, level, t, side, amount)
-  local sx, sy, shear, bend, lean, wave, dx, dy = 1, 1, 0, 0, 0, 0, 0, 0
+-- Letters are animated like cartoon characters. Each mood and phase gives a pose (where a
+-- letter is headed: stretch, slant, arch, tilt, offset) and how lively it is (bounce, tremble,
+-- sway, breathing, a scan while Jarvis thinks, the voice while it speaks); every number of it
+-- is a spring that follows the pose, so a change of mood squashes, overshoots and settles instead
+-- of jumping. side: 1 the left eye, -1 the right one, 0 the middle (+x is toward the nose for the
+-- left eye).
+local POSE_KEYS = {'sx', 'sy', 'shear', 'bend', 'lean', 'dx', 'dy', 'bounce', 'tremble', 'sway', 'breathe',
+  'scan', 'talk', 'glance', 'hop', 'beat'}
+local function pose(mood, phase, side, mouth)
+  local p = {sx = 1, sy = 1, shear = 0, bend = 0, lean = 0, dx = 0, dy = 0, bounce = 0, tremble = 0, sway = 0,
+    breathe = 1, scan = 0, talk = 0, glance = 0, hop = 0, beat = 0}
   if mood == 'happy' then
-    sx, sy, bend, dy = 1.1, 0.85, -0.6, -floor(abs(sin(t / 260)) * 4)
+    p.sx, p.sy, p.bend, p.dy, p.hop = 1.1, 0.88, mouth and -0.8 or -0.5, -2, 1
   elseif mood == 'sad' then
-    sy, bend, lean, dy = 0.9, 0.6, -0.5 * side, 4
+    p.sx, p.sy, p.bend, p.lean, p.dy, p.sway, p.breathe = 0.95, 0.9, 0.55, -0.45 * side, 8, 1, 0.6
   elseif mood == 'angry' then
-    sx, sy, shear, lean, dx = 1.12, 0.9, -0.6 * side, 0.5 * side, ((t // 70) % 2) * 2 - 1
+    p.sx, p.sy, p.shear, p.lean, p.dy, p.tremble = 1.15, 0.85, -0.55 * side, 0.5 * side, 3, 1.5
   elseif mood == 'surprised' then
-    sx, sy, dy = 0.85, 1.3, -6
-  elseif mood == 'sleepy' then
-    sy, lean, dy = 0.3, 0.4, 6
+    p.sx, p.sy, p.dy = 0.8, 1.3, -10
   elseif mood == 'thinking' then
-    sx, shear, dy = 0.95, 0.7, side == -1 and -6 or 0
+    p.shear, p.dx, p.dy, p.sway = 0.4, 6, side == -1 and -10 or -4, 1
+  elseif mood == 'sleepy' then
+    p.sx, p.sy, p.lean, p.dy, p.breathe = 1.1, 0.6, 0.3, 9, 3
+  elseif mood == 'love' then
+    p.bounce, p.beat = 2, 1
   else
-    sy = 1 + 0.04 * sin(t / 600)                  -- neutral: breathing
+    p.glance = mouth and 0 or 1                   -- neutral eyes look around now and then
   end
-  if phase == 'speaking' then
-    wave = 0.2 + level / 120
-    sy = sy * (1 + level / 400)
-  elseif phase == 'listening' then
-    local b = 1 + 0.06 * sin(t / 200)
-    sx, sy = sx * b, sy * b
+  if phase == 'listening' then
+    p.sx, p.sy, p.dy, p.glance = p.sx * 0.95, p.sy * 1.08, p.dy - 3, 0
+  elseif phase == 'thinking' then
+    p.scan, p.glance = 1, 0
+  elseif phase == 'speaking' then
+    p.talk, p.glance = 1, 0
+  end
+  return p
+end
+
+-- one frame of a spring (stiff enough to follow in ~0.3 s, a little bouncy) toward a pose
+local function spring(st, target, dt, stiff)
+  local v = st.v
+  local k, c = stiff and 600 or 170, stiff and 40 or 13
+  while dt > 0 do
+    local h = min(dt, 0.02)
+    for _, key in ipairs(POSE_KEYS) do
+      local x = st[key]
+      local a = (target[key] - x) * k - v[key] * c
+      v[key] = v[key] + a * h
+      st[key] = x + v[key] * h
+    end
+    dt = dt - h
+  end
+end
+
+-- the warp to draw a letter with at time t: the spring's pose plus its motion right now
+local function motion_warp(p, t, side, level, amount, mouth, order)
+  local sx, sy, dx, dy, lean = p.sx, p.sy, p.dx, p.dy, p.lean
+  local b = sin(t / 450)
+  sy = sy * (1 + 0.035 * p.breathe * b)
+  sx = sx * (1 - 0.025 * p.breathe * b)
+  dy = dy - p.bounce * abs(sin(t / 170 + side * 0.8))
+  local hop = max(0, sin(t / 150 - (order or 0) * 0.9))  -- happy: a wave of hops, T, I, D, B in turn
+  dy = dy - p.hop * 10 * hop * hop
+  local beat = max(0, sin(t / 140))                -- love: a heartbeat thump
+  beat = 1 + 0.16 * p.beat * beat ^ 6
+  sx, sy = sx * beat, sy * beat
+  dx = dx + p.tremble * (((t // 45) % 3) - 1)
+  dx = dx + 3 * p.sway * sin(t / 900)
+  lean = lean + 0.15 * p.sway * sin(t / 700)
+  dx = dx + 5 * p.scan * sin(t / 260)
+  dy = dy - 2 * p.scan * abs(sin(t / 260))
+  if p.talk > 0.01 then
+    local v = level / 100
+    if mouth then                                 -- the mouth opens with the voice, keeping its mass
+      local st = 0.7 + v * 0.9
+      sy, sx = sy * (1 + (st - 1) * p.talk), sx * (1 + (1 / sqrt(st) - 1) * p.talk)
+    else                                          -- the eyes rise a little on loud syllables
+      dy = dy - p.talk * v * 5
+      sy = sy * (1 + p.talk * v * 0.12)
+    end
+  end
+  if p.glance > 0.01 then                         -- a look aside every few seconds
+    local cyc = t % 5300
+    local dir = (t // 5300) % 2 == 0 and 1 or -1
+    local g = cyc < 700 and 0 or cyc < 1500 and 1 or 0
+    dx = dx + p.glance * g * 7 * dir
   end
   local a = amount
-  return {sx = 1 + (sx - 1) * a, sy = 1 + (sy - 1) * a, shear = shear * a, bend = bend * a, lean = lean * a,
-    wave = wave * a, ph = t / 90, dx = floor(dx * a), dy = floor(dy * a)}
+  return {sx = 1 + (sx - 1) * a, sy = 1 + (sy - 1) * a, shear = p.shear * a, bend = p.bend * a,
+    lean = lean * a, wave = 0, ph = 0, dx = floor(dx * a + 0.5), dy = floor(dy * a + 0.5)}
 end
 
 -- shapes on the unit square (x, y in -1..1, y down)
@@ -352,6 +422,7 @@ function K.new(spec)
   local pal = {bg = col(p.bg, 0x000000), main = col(p.main, 0x35c7e8)}
   pal.accent = col(p.accent, mix(pal.main, 0xffffff, 0.5))
   pal.dim = col(p.dim, mix(pal.bg, pal.main, 0.22))
+  pal.tear = mix(pal.accent, 0x5ac8fa, 0.6)          -- (tears are a little blue whatever the style)
   local S = setup_bg(spec, pal)
   local e = spec.eyes or {}
   local shape = (SHAPES[e.shape] or e.shape == 'glyph' or e.shape == 'letter') and e.shape or 'round'
@@ -372,6 +443,107 @@ function K.new(spec)
   local moods = type(spec.moods) == 'table' and spec.moods or {}
   local extras = type(spec.extras) == 'table' and spec.extras or {}
   local cache = {}
+  local anim, trial, last_cycle = {}, false, nil                   -- the letters' springs, by element
+  local function animated(id, mood, phase, level, t, dt, side, mouth, order)
+    local target = pose(mood, phase, side, mouth)
+    local st = anim[id]
+    if not st then
+      st = {v = {}}
+      for _, key in ipairs(POSE_KEYS) do st[key], st.v[key] = target[key], 0 end
+      anim[id] = st
+    end
+    if trial then return motion_warp(target, t, side, level, morph, mouth, order) end   -- (home's trial)
+    spring(st, target, dt, mouth and phase == 'speaking')
+    return motion_warp(st, t, side, level, morph, mouth, order)
+  end
+
+  -- A letter as a swarm of blocks: every lit block of the 5 x 7 font is a particle on its own
+  -- spring, heading for where the letter's pose puts it. When the glyph changes (T to O when
+  -- surprised, to > < when angry, to hearts in love) the blocks fly over to the new shape one
+  -- after another; a kick scatters them and they snap back. fx: eq (the voice: the mouth's
+  -- columns open like a level meter), ripple (listening), spin (a lit block runs round the
+  -- letter: thinking), accent (its colour).
+  local swarms = {}
+  local TX, TY = {}, {}
+  local function kick(P, strength, radial, cx, cy)
+    for i = 1, P.n do
+      local r1 = ((i * 7919 + P.seed) % 1000) / 1000 - 0.5
+      local r2 = ((i * 104729 + P.seed * 3) % 1000) / 1000 - 0.5
+      if radial then
+        local ddx, ddy = P.x[i] - cx, P.y[i] - cy
+        local d = sqrt(ddx * ddx + ddy * ddy) + 1
+        P.vx[i], P.vy[i] = P.vx[i] + ddx / d * strength * (0.6 + r1), P.vy[i] + ddy / d * strength * (0.6 + r2)
+      else
+        P.vx[i], P.vy[i] = P.vx[i] + r1 * strength, P.vy[i] + r2 * strength
+      end
+    end
+    P.seed = (P.seed * 31 + 17) % 9973
+  end
+  local function swarm(id, glyph, cx, cy, h, color, w, dt, fx, t)
+    local rows = FONT[glyph:upper()] or FONT[glyph] or FONT['?']
+    local p = max(1, floor(h / 7))
+    local bw, bh = p * w.sx, max(0.6, p * w.sy)
+    local ox, oy = cx + w.dx, cy + w.dy
+    local n, eq, ripple = 0, fx and fx.eq or 0, fx and fx.ripple or 0
+    for r = 1, 7 do
+      local bits = rows[r]
+      if bits ~= 0 then
+        local v = r - 4
+        for c = 0, 4 do
+          if bits & (16 >> c) ~= 0 then
+            n = n + 1
+            local u = (c - 2) / 2
+            local open = 1
+            if eq > 0 then open = 1 + eq * (0.35 + 0.65 * abs(sin(t / 70 + c * 1.7))) end
+            TX[n] = ox + (c - 2) * bw - w.shear * p * v / 3
+            TY[n] = oy + v * bh * open + (w.bend * u * u + w.lean * u) * p + ripple * 2 * sin(t / 110 - c * 1.1)
+          end
+        end
+      end
+    end
+    if n == 0 then return end
+    local sw, sh = max(1, floor(bw + 0.999)), max(1, floor(bh + 0.999))
+    local P = swarms[id]
+    if trial then                                 -- (home's trial: drawn in place, nothing kept)
+      for i = 1, n do gfx.rect(floor(TX[i] - sw / 2), floor(TY[i] - sh / 2), sw, sh, color) end
+      return
+    end
+    if not P then
+      P = {x = {}, y = {}, vx = {}, vy = {}, n = 0, seed = #id * 97 + 13, glyph = glyph}
+      swarms[id] = P
+    end
+    while P.n < n do                              -- new blocks start where the letter already is
+      local i = P.n + 1
+      local src = P.n > 0 and ((i - 1) % P.n + 1) or nil
+      P.x[i], P.y[i] = src and P.x[src] or TX[i], src and P.y[src] or TY[i]
+      P.vx[i], P.vy[i] = 0, 0
+      P.n = i
+    end
+    if P.glyph ~= glyph then                      -- a new shape: a little burst to set them off
+      P.glyph = glyph
+      kick(P, 120, true, ox, oy)
+    end
+    for i = 1, P.n do                             -- springs, each a little different: a cascade
+      local j = (i - 1) % n + 1
+      local k, c = 230 + (i * 37) % 120, 19
+      local x, y, vx, vy = P.x[i], P.y[i], P.vx[i], P.vy[i]
+      local left = dt
+      while left > 0 do
+        local hh = min(left, 0.02)
+        vx = vx + ((TX[j] - x) * k - vx * c) * hh
+        vy = vy + ((TY[j] - y) * k - vy * c) * hh
+        x, y = x + vx * hh, y + vy * hh
+        left = left - hh
+      end
+      P.x[i], P.y[i], P.vx[i], P.vy[i] = x, y, vx, vy
+    end
+    local spin = fx and fx.spin and (t // 70) % P.n + 1 or 0
+    for i = 1, P.n do
+      gfx.rect(floor(P.x[i] - sw / 2), floor(P.y[i] - sh / 2), sw, sh,
+        (i == spin or i == spin - 1) and fx.accent or color)
+    end
+    return P
+  end
 
   local function eye_runs(mood, eshape, side, squint)
     local key = mood .. eshape .. side .. (squint and 's' or '')
@@ -383,31 +555,40 @@ function K.new(spec)
     return r
   end
 
-  local function draw_eye(i, cx, cy, mood, mm, color, k, scale, t, phase, level)
+  local MOOD_GLYPHS = {surprised = {'O', 'O'}, angry = {'>', '<'}, sleepy = {'-', '-'},
+    love = {'\u{2665}', '\u{2665}'}}
+  local function draw_eye(i, cx, cy, mood, mm, color, k, scale, t, phase, level, dt)
     local eshape = mm.eyes or shape
     if eshape == 'glyph' or eshape == 'letter' then
-      if mood == 'love' and not mm.eyes then
-        draw_runs(eye_runs('love', 'heart', 1, false), cx, cy, 1, scale, i == 2, color)
-        return
-      end
-      local w = warp(mood, phase, level, t, i == 1 and 1 or -1, morph)
-      w.sy = w.sy * k
-      if morph == 0 and mood == 'sleepy' then w.sy = 0.25 * k elseif morph == 0 and mood == 'happy' then w.sy = 0.6 * k end
-      local sy = w.sy
+      local w = animated('e' .. i, mood, phase, level, t, dt, i == 1 and 1 or -1, false, i == 1 and 0 or 2)
+      w.sy, w.sx = w.sy * k, w.sx * (1 + (1 - k) * 0.3)      -- a blink squashes the letter
+      local g
       if eshape == 'letter' then
         local L = mm.letters or e.letters or {'O', 'O'}
-        wletter(tostring(L[i] or L[1] or 'O'), cx, cy, floor(size * scale), color, w)
+        g = tostring(L[i] or L[1] or 'O')
       else
-        local g = tostring(mm.glyph or e.glyph or 'O')
-        if FONT[g:upper()] then                         -- big and bold, in the block font
-          wletter(g, cx, cy, floor(size * scale), color, w)
-        elseif sy < 0.5 then gfx.rect(cx - 14, cy, 28, 4, color)
+        g = tostring(mm.glyph or e.glyph or 'O')
+      end
+      if not mm.letters and not mm.glyph and morph > 0 and MOOD_GLYPHS[mood] and FONT[g:upper()] then
+        g = MOOD_GLYPHS[mood][i]                  -- the blocks fly into the mood's shape
+      end
+      if not FONT[g:upper()] and not FONT[g] then -- (a character the block font lacks: plain text)
+        if w.sy < 0.5 then gfx.rect(cx - 14, cy, 28, 4, color)
         else
           local big = not g:find('[\128-\255]')     -- (size 32 has English letters and digits only)
           gfx.text(cx, cy - (big and 16 or 8), g, color, big and 32 or 16, 'center')
         end
+        return w
       end
-      return
+      if morph == 0 then
+        if mood == 'sleepy' then w.sy = 0.25 * k elseif mood == 'happy' then w.sy = 0.6 * k end
+        wletter(g, cx, cy, floor(size * scale), color, w)
+        return w
+      end
+      local P = swarm('e' .. i, g, cx, cy, floor(size * scale), color, w, dt,
+        {ripple = phase == 'listening' and 1 or 0, spin = mood == 'thinking' and i == 2, accent = pal.accent}, t)
+      w.swarm = P
+      return w
     end
     local squint = mood == 'thinking' and i == 2
     local rs = eye_runs(mood, eshape, 1, squint)
@@ -419,7 +600,8 @@ function K.new(spec)
     end
   end
 
-  local function draw_brow(i, cx, cy, mood, color)
+  local function draw_brow(i, cx, cy, mood, color, glyph_mood)
+    if glyph_mood and mood == 'angry' then return end   -- (> < say it already)
     local show = brows == 'always' or (brows == 'mood' and (mood == 'angry' or mood == 'sad' or mood == 'surprised'
       or mood == 'thinking'))
     if not show or brows == 'none' then return end
@@ -443,13 +625,14 @@ function K.new(spec)
     end
   end
 
-  local function draw_mouth(mood, phase, level, color, t, mm)
+  local function draw_mouth(mood, phase, level, color, t, mm, dt)
     local ms = mm.mouth or mshape
     if phase == 'speaking' then
       local o = 4 + floor(level * 0.32)
       if ms == 'letter' then
-        local w = warp(mood, phase, level, t, 0, max(morph, 0.5))
-        wletter(tostring(m.letter or 'O'), 120, my, 28 + floor(level * 0.25), color, w)
+        local w = animated('m', mood, phase, level, t, dt, 0, true, 3)
+        if morph == 0 then wletter(tostring(m.letter or 'O'), 120, my, 28, color, w)
+        else swarm('m', tostring(m.letter or 'O'), 120, my, 28, color, w, dt, {eq = level / 100}, t) end
       else
         gfx.rect(120 - floor(mw * 0.3), my - o // 2, floor(mw * 0.6), o, color)
       end
@@ -457,9 +640,13 @@ function K.new(spec)
     end
     if ms == 'none' then return end
     if ms == 'letter' then
-      local w = warp(mood, phase, level, t, 0, morph)
-      if morph == 0 then w.sy = mood == 'surprised' and 1.3 or mood == 'sleepy' and 0.4 or 1 end
-      wletter(tostring(m.letter or 'I'), 120, my, 28, color, w)
+      local w = animated('m', mood, phase, level, t, dt, 0, true, 3)
+      if morph == 0 then
+        w.sy = mood == 'surprised' and 1.3 or mood == 'sleepy' and 0.4 or 1
+        wletter(tostring(m.letter or 'I'), 120, my, 28, color, w)
+      else
+        swarm('m', tostring(m.letter or 'I'), 120, my, 28, color, w, dt, nil, t)
+      end
       return
     end
     local th = max(3, floor(mw / 14))
@@ -484,13 +671,15 @@ function K.new(spec)
     end
   end
 
-  local function draw_extras(color, mood, phase, level, t)
-    for _, x in ipairs(extras) do
+  local function draw_extras(color, mood, phase, level, t, dt)
+    for n, x in ipairs(extras) do
       local c = col(x.color, color)
       local px, py = floor(num(x.x, 120, 0, 239)), floor(num(x.y, 120, 0, 239))
       if x.kind == 'letter' then
         local side = px < 100 and 1 or px > 140 and -1 or 0
-        wletter(tostring(x.value or 'T'), px, py, floor(num(x.size, 28, 7, 90)), c, warp(mood, phase, level, t, side, morph))
+        local w = animated('x' .. n, mood, phase, level, t, dt, side, false, 1)
+        if morph == 0 then wletter(tostring(x.value or 'T'), px, py, floor(num(x.size, 28, 7, 90)), c, w)
+        else swarm('x' .. n, tostring(x.value or 'T'), px, py, floor(num(x.size, 28, 7, 90)), c, w, dt, nil, t) end
       elseif x.kind == 'glyph' then
         local g = tostring(x.value or '*')
         local big = not g:find('[\128-\255]')
@@ -502,6 +691,8 @@ function K.new(spec)
   local style = {kit = true}                      -- (home.lua: a facekit style)
   function style.draw(s, dt)
     local t, mood, phase, level = s.t or 0, s.mood or 'neutral', s.phase or 'idle', s.level or 0
+    trial = s.trial                               -- (home trying every mood: the springs stay put)
+    local fdt = min(0.1, max(0, (s.dt or dt or 33) / 1000))
     local mm = type(moods[mood]) == 'table' and moods[mood] or {}
     local color = col(mm.color, pal.main)
     if mm.background_color then S.bg = col(mm.background_color, pal.bg) else S.bg = pal.bg end
@@ -509,7 +700,7 @@ function K.new(spec)
     if S.scanlines then
       for y = 0, 239, 4 do gfx.rect(0, y, 240, 1, S.scan) end
     end
-    draw_extras(color, mood, phase, level, t)
+    draw_extras(color, mood, phase, level, t, fdt)
     local k = 1                                   -- blink: the eyes close for 150 ms
     if blink > 0 and mood ~= 'sleepy' then
       local b = t % blink
@@ -519,12 +710,55 @@ function K.new(spec)
     if pulse and phase == 'speaking' then scale = 1 + level / 400 end
     local dy = bob > 0 and floor(bob * sin(t * bob_speed / 400)) or 0
     local jx = jitter > 0 and (t // 90) % 11 == 0 and floor(jitter * sin(t)) or 0
+    local E = {}
     for i = 1, 2 do
       local cx, cy = 120 + (i == 1 and -1 or 1) * gap // 2 + jx, ey + dy
-      draw_eye(i, cx, cy, mood, mm, color, k, scale, t, phase, level)
-      draw_brow(i, cx, cy, mood, color)
+      local w = draw_eye(i, cx, cy, mood, mm, color, k, scale, t, phase, level, fdt)
+      E[i] = {x = cx + (w and w.dx or 0), y = cy + (w and w.dy or 0), swarm = w and w.swarm}
+      draw_brow(i, E[i].x, E[i].y, mood, color, w and w.swarm and MOOD_GLYPHS[mood])
     end
-    draw_mouth(mood, phase, level, col(m.color, color), t, mm)
+    draw_mouth(mood, phase, level, col(m.color, color), t, mm, fdt)
+    -- the little shows around the letters (not in home's trial, where nothing moves)
+    if morph > 0 and not trial then
+      local half = floor(size / 2)
+      if mood == 'sad' then                       -- a tear falls from each eye
+        for i = 1, 2 do
+          local q = E[i]
+          local ph = ((t + i * 700) % 1500) / 1500
+          local tx, ty = floor(q.x + (i == 1 and 10 or -10)), floor(q.y + half + 4 + ph * ph * 80)
+          local tc = mix(pal.tear, S.bg, ph * 0.7)
+          gfx.rect(tx - 1, ty, 3, 3, tc) gfx.rect(tx - 3, ty + 3, 7, 7, tc) gfx.rect(tx - 2, ty + 10, 5, 2, tc)
+        end
+      elseif mood == 'sleepy' then                -- z z Z drift up
+        for q = 0, 2 do
+          local ph = (t / 2200 + q / 3) % 1
+          letter('Z', floor(E[2].x + 12 + ph * 26), floor(E[2].y - 26 - ph * 62), 14 + floor(ph * 21),
+            mix(color, S.bg, ph * ph), 1)
+        end
+      elseif mood == 'love' then                  -- small hearts float up
+        for q = 0, 1 do
+          local ph = (t / 1700 + q / 2) % 1
+          letter('\u{2665}', floor(120 + sin(ph * 6 + q * 2) * 50), floor(225 - ph * 170), 14 + floor(ph * 14),
+            mix(color, S.bg, ph * ph), 1)
+        end
+      end
+      if phase == 'thinking' then                 -- replication: a block of data hops eye to eye
+        local cyc, ph = t // 700, (t % 700) / 700
+        local a, b = E[cyc % 2 + 1], E[(cyc + 1) % 2 + 1]
+        for tr = 0, 2 do
+          local f = max(0, ph - tr * 0.07)
+          local x = a.x + (b.x - a.x) * f
+          local y = a.y - half - 14 - sin(math.pi * f) * 30
+          local sz = 7 - tr * 2
+          gfx.rect(floor(x - sz / 2), floor(y - sz / 2), sz, sz, tr == 0 and pal.accent or mix(pal.accent, S.bg, tr * 0.35))
+        end
+      end
+      if mood == 'neutral' and phase == 'idle' then   -- now and then a letter rebalances
+        local cyc = t // 6500
+        if last_cycle and cyc ~= last_cycle and E[cyc % 2 + 1].swarm then kick(E[cyc % 2 + 1].swarm, 420, false) end
+        last_cycle = cyc
+      end
+    end
   end
   return style
 end

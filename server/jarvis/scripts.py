@@ -68,6 +68,27 @@ MAX_FILES = 16
 HOME = 'use "home"; '           # put before a program's first line (same line: its line numbers stay)
 
 
+def compact(src: bytes) -> bytes:
+    """A library as the badge keeps it: comment lines blanked and indentation dropped, line for line
+    (so an error's line number still points at the source), outside long strings. Saves a tenth or
+    more of the badge's 32 KB a file."""
+    out, in_long = [], False
+    for line in src.decode("utf-8").split("\n"):
+        if in_long:
+            out.append(line)
+            in_long = "]]" not in line
+            continue
+        s = line.lstrip(" \t")
+        if s.startswith("--") and not s.startswith("--["):
+            out.append("")
+            continue
+        out.append(s)
+        i = s.find("[[")
+        if i >= 0 and "]]" not in s[i:]:
+            in_long = True
+    return "\n".join(out).encode("utf-8")
+
+
 def libs(ctx):
     """{name: bytes} of the libraries to keep on the badges: badge_scripts/lib, and "face", the
     face style in use (faces.py) if any."""
@@ -76,9 +97,11 @@ def libs(ctx):
     out = {}
     for p in sorted(d.glob("*.lua")) if d.is_dir() else []:
         if _FILE.match(p.stem) and p.stem != "face" and len(out) < MAX_FILES - 1:
-            data = p.read_bytes()
+            data = compact(p.read_bytes())
             if len(data) <= MAX_CODE:
                 out[p.stem] = data
+            else:
+                log.warning("library %s is %d bytes, over the badge's %d: not sent", p.stem, len(data), MAX_CODE)
     style = faces.code(ctx)
     if style:
         out["face"] = style

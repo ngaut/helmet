@@ -96,7 +96,7 @@ local okf, style = pcall(use, 'face')
 if okf and type(style) == 'table' and type(style.draw) == 'function' then
   local st = {mood = 'neutral', phase = 'idle', level = 0, t = 0}
   local acc, showing, failed = 0, false, false
-  -- First, every mood in every phase once (one a frame, before the real frame): a style that
+  -- First, every mood in every phase once (one a frame, not shown): a style that
   -- fails in a mood it was not tried in is caught now, while Jarvis waits for face_ok or
   -- face_error. A facekit style (style.kit) needs only each mood once: its phases only move what
   -- every mood draws, and facekit's own tests try them all (about 0.25 s instead of 1 s).
@@ -117,14 +117,15 @@ if okf and type(style) == 'table' and type(style.draw) == 'function' then
     if showing and acc < 33 then return end      -- about 30 frames a second
     st.t, st.level, st.dt = now(), voice_level(), acc
     acc = 0
-    local ok, err = true, nil
-    if tried < tries then
+    local ok, err, trying = true, nil, tried < tries
+    if trying then                               -- (a frame of the trial draws only that: a frame's budget)
       local m, p = MOODS[tried % #MOODS + 1], style.kit and 'speaking' or PHASES[tried // #MOODS + 1]
       tried = tried + 1
-      ok, err = pcall(style.draw, {mood = m, phase = p, level = p == 'speaking' and 60 or 0, t = st.t, dt = 33}, 33)
+      ok, err = pcall(style.draw, {mood = m, phase = p, level = p == 'speaking' and 60 or 0, t = st.t, dt = 33, trial = true}, 33)
       if not ok then err = 'in mood ' .. m .. ', phase ' .. p .. ': ' .. tostring(err) end
+    else
+      ok, err = pcall(style.draw, st, st.dt)
     end
-    if ok then ok, err = pcall(style.draw, st, st.dt) end
     if not ok then
       failed = true
       send('face_error', tostring(err))
@@ -133,6 +134,7 @@ if okf and type(style) == 'table' and type(style.draw) == 'function' then
       return
     end
     if tried == tries and not told then told = true send('face_ok', tries) end
+    if trying then return end
     gfx.face(true)
     showing = true
     core.present()
