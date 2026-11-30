@@ -150,6 +150,7 @@ static lv_obj_t *s_script_text, *s_canvas, *s_pad;
 static lv_color_t *s_canvas_buf;
 static uint32_t s_text_seq = UINT32_MAX, s_draw_seq;
 static bool s_drawn;
+static bool s_fb_shown;                     /* what is drawn is the frame buffer (gfx), not shapes (draw) */
 
 #define PAD_TOP 40                      /* the hold-to-talk pad starts below the control center's edge */
 #define TALK_AFTER_US 250000            /* a press this long is talking; shorter is a tap (the
@@ -196,8 +197,10 @@ static void caption(const char *text, lv_color_t color, int64_t ms)
     s_caption_until_us = ms ? esp_timer_get_time() + ms * 1000 : INT64_MAX;
 }
 
-/* A press inside the canvas while the script holds the screen is the script's (touch()); a press
-   on the ring around it, or any press without a script screen, is for Jarvis (hold to talk). */
+/* A press inside the canvas while the script's frame buffer (gfx) holds the screen is the script's
+   (touch()); a press on the ring around it, or on shapes (draw: badge_show's cards, badge_ask's
+   questions), or without a script screen, is for Jarvis: held, it talks; a tap goes to the script
+   as "tap" with where it was. */
 static bool s_press_app;
 
 static void touch_point(int *x, int *y)
@@ -222,7 +225,7 @@ static void on_press(lv_event_t *e)
         s_pressed = true;
         s_talking = false;
         s_pressed_at_us = esp_timer_get_time();    /* talking starts in ui_helloapp_poll */
-        s_press_app = s_drawn && s_canvas && !lv_obj_has_flag(s_canvas, LV_OBJ_FLAG_HIDDEN) &&
+        s_press_app = s_drawn && s_fb_shown && s_canvas && !lv_obj_has_flag(s_canvas, LV_OBJ_FLAG_HIDDEN) &&
                       x >= 0 && y >= 0 && x < SDG_UI_SAFE_W && y < SDG_UI_SAFE_H;
         if (s_press_app) script_touch_state(true, x, y);
     } else if (s_pressed) {                 /* RELEASED or PRESS_LOST */
@@ -381,24 +384,34 @@ static void script_screen(bool busy)
     char *json;
     uint16_t *pic;
     int pw = 0, ph = 0;
+    static bool fresh;                              /* a new drawing not yet on screen */
     if (script_drawing(&s_draw_seq, &json, &pic, &pw, &ph)) {
         s_drawn = json || pic;
+        s_fb_shown = false;
         if (json) render_drawing(json);
         if (pic) render_picture(pic, pw, ph);
         free(json);
         free(pic);
+        fresh = s_drawn;
     }
     int r[4];
     uint32_t at;
     if (script_screen_changed(r, &at) && make_canvas()) {      /* gfx.present: redraw what changed */
         s_drawn = true;
+        s_fb_shown = true;
         lv_area_t a = {SDG_UI_SAFE_X + r[0], SDG_UI_SAFE_Y + r[1], SDG_UI_SAFE_X + r[2] - 1, SDG_UI_SAFE_Y + r[3] - 1};
         lv_obj_invalidate_area(s_canvas, &a);
         script_screen_shown((uint32_t)esp_timer_get_time() - at);
     }
     if (s_canvas) {
-        if (s_drawn && !busy) lv_obj_clear_flag(s_canvas, LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(s_canvas, LV_OBJ_FLAG_HIDDEN);
+        if (s_drawn && !busy) {
+            if (fresh) {                            /* a new screen (a question, a card): the last caption would cover it */
+                fresh = false;
+                s_caption_until_us = 0;
+                lv_obj_add_flag(s_caption, LV_OBJ_FLAG_HIDDEN);
+            }
+            lv_obj_clear_flag(s_canvas, LV_OBJ_FLAG_HIDDEN);
+        } else lv_obj_add_flag(s_canvas, LV_OBJ_FLAG_HIDDEN);
     }
 }
 

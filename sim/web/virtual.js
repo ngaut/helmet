@@ -127,6 +127,9 @@
     cmdLog: [],
     turn: 0,
     log: [],
+    events: [],          // {at, name, data} the badge's script events (widget_done...)
+    skips: [],           // {at, ms} virtual time passed over without frames (film.skip)
+    asking: null,        // a question on the badge waiting for its answer (badge_ask)
   };
   window.__virtual = window.__film = film;
   const conns = [];
@@ -185,18 +188,50 @@
   }
   const wait = (ms) => new Promise((r) => later(ms, r));
 
+  // badge_ask: the questions one page at a time on the badge's home screen; a page is answered by
+  // a tap on the badge (its script_event ask_answer) or by speech (a turn while it waits).
+  let askId = 1000;
+  async function ask(c, t, pages) {
+    send(c, { type: 'status', phase: 'idle' });              // waiting: the badge shows the question
+    for (let i = 0; i < pages.length; i++) {
+      const p = pages[i], id = ++askId;
+      const w = { kind: 'ask', id, question: p.question, options: p.options, multi: !!p.multi, hint: 'Hold to talk', ok: 'OK' };
+      if (p.rec) w.rec = p.rec;
+      if (pages.length > 1) w.page = `${i + 1}/${pages.length}`;
+      send(c, { type: 'script_msg', data: { widget: w } });
+      film.log.push(`ask ${id} at ${now.toFixed(0)}`);
+      const got = await new Promise((resolve) => { film.asking = { id, resolve, heard: p.heard }; });
+      film.asking = null;
+      film.log.push(`answer ${JSON.stringify(got)} at ${now.toFixed(0)}`);
+      if (got.said) {                                           // spoken: recognised, then on
+        await wait(t.asr ?? 320);
+        send(c, { type: 'transcript', text: got.said });
+        send(c, { type: 'status', phase: 'thinking' });
+      } else await wait(p.next ?? 40);
+    }
+    send(c, { type: 'script_msg', data: { widget: { kind: 'clear', id: ++askId } } });
+  }
+
   // A turn as Jarvis ran it: steps start at their measured time after the transcript; a step's
   // `then` runs after its command is acked (a look: aim, then the picture); sentences are spoken
-  // in order, each after the one before (Jarvis's speech queue).
+  // in order, each after the one before (Jarvis's speech queue). A step's `widget` goes to the
+  // badge's home screen (badge_show); its `ask` waits for the answers, and its `after` steps then
+  // start at their measured times after the last answer.
   async function runTurn(t) {
     const c = badge();
     film.log.push(`turn ${t.id} at ${now.toFixed(0)}`);
     await wait(t.asr ?? 320);
-    const from = now;
-    send(c, { type: 'transcript', text: t.heard });
-    send(c, { type: 'status', phase: 'thinking' });
+    if (t.heard) {                                     // (none: a turn of Jarvis's own, film.runNext)
+      send(c, { type: 'transcript', text: t.heard });
+      send(c, { type: 'status', phase: 'thinking' });
+    }
     let speaking = false, chain = Promise.resolve();
     const run = async (step) => {
+      if (step.widget) send(c, { type: 'script_msg', data: { widget: step.widget } });
+      if (step.script != null) {                               // a program for the badge, signed as Jarvis signs it
+        const h = hex(sha256(enc.encode(step.script)));
+        send(c, { type: 'script', name: c.node, code: step.script, sig: hmacHex(KEY, `jarvis-script:${c.snonce}:${c.cnonce}:${c.node}:${h}`) });
+      }
       if (step.cmd) await cmd(step.cmd, step.args || {});
       if (step.say) {
         chain = chain.then(async () => {
@@ -206,12 +241,17 @@
         await chain;
       }
       for (const s of step.then || []) await run(s);
+      if (step.ask) {
+        await ask(c, t, step.ask);
+        await steps(step.after || [], now);
+      }
     };
-    await Promise.all(t.steps.map(async (step) => {
+    const steps = (list, from) => Promise.all(list.map(async (step) => {
       const dt = from + (step.at || 0) - now;
       if (dt > 0) await wait(dt);
       await run(step);
     }));
+    await steps(t.steps, now);
     await chain;
     send(c, { type: 'audio_end' });
     send(c, { type: 'status', phase: 'idle' });
@@ -228,6 +268,7 @@
         c.caps = new Set(m.caps || []);
         const snonce = hex(sha256(enc.encode(`${m.cnonce}${now}`))).slice(0, 32);
         c.cnonce = m.cnonce;
+        c.snonce = snonce;
         c.stage = 'auth';
         send(c, { type: 'challenge', snonce, proof: hmacHex(KEY, `jarvis-server:${m.cnonce}:${snonce}`) });
       } else if (c.stage === 'auth' && m.type === 'auth') {
@@ -241,9 +282,14 @@
       } else if (m.type === 'ack') {
         pending.get(m.id)?.(m);
         pending.delete(m.id);
+      } else if (m.type === 'script_event') {
+        film.events.push({ at: now, name: m.name, data: m.data });
+        if (m.name === 'ask_answer' && film.asking && m.data?.id === film.asking.id) film.asking.resolve({ picked: m.data.picked });
       } else if (m.type === 'turn') {
         if (m.action === 'start') {
           send(c, { type: 'status', phase: 'listening' });
+        } else if (m.action === 'end' && film.asking) {      // an answer to the question on the badge
+          film.asking.resolve({ said: film.asking.heard });
         } else if (m.action === 'end') {
           const t = film.turns[film.turn++];
           if (t) runTurn(t);
@@ -305,6 +351,17 @@
     while (now < end) await film.frame(Math.min(step, end - now));
   film.draw = true;
   };
+  film.skip = async (ms) => {                     // time passes off screen ("3 minutes later")
+    film.skips.push({ at: now, ms });
+    film.t0 += ms;
+    await film.run(ms, 40);
+  };
+  film.program = (code) => {                     // a program for the badge between turns (signed)
+    const c = badge();
+    if (c) send(c, { type: 'script', name: c.node, code, sig: hmacHex(KEY, `jarvis-script:${c.snonce}:${c.cnonce}:${c.node}:${hex(sha256(enc.encode(code)))}`) });
+  };
+  film.runNext = () => { const t = film.turns[film.turn++]; if (t) runTurn(t); };
+  film.tap = (x, y, down) => window.__badges?.left?.pointer(60 + x, 60 + y, down);   // the badge's canvas
   film.key = (code, down) => window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code, key: code === 'Space' ? ' ' : code }));
   film.setVoice = (id, b64) => {
     const b = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));

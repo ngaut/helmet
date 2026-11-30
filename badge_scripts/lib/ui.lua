@@ -43,7 +43,7 @@ function ui.card(t)
   local s = frame(t.color)
   title(s, t.title, t.color)
   local y = t.title and t.title ~= '' and 76 or 60
-  for _, line in ipairs(ui.lines(t.text, 18)) do
+  for _, line in ipairs(ui.wrap(t.text, 24)) do          -- (24: 12 Chinese characters or 24 letters a line)
     if y > 186 then break end
     s[#s + 1] = {'text', 120, y, line, 'white', 16, 'center'}
     y = y + 22
@@ -77,7 +77,7 @@ function ui.list(t)
   for i, item in ipairs(t.items or {}) do
     if i > 6 then break end
     s[#s + 1] = {'circle', 46, 78 + (i - 1) * 24, 3, t.color or 'cyan', true}
-    s[#s + 1] = {'text', 56, 69 + (i - 1) * 24, tostring(item):sub(1, 60), 'white', 16}
+    s[#s + 1] = {'text', 56, 69 + (i - 1) * 24, ui.wrap(item, 20)[1] or '', 'white', 16}
   end
   return s
 end
@@ -141,7 +141,7 @@ function ui.ask(t)
     s[#s + 1] = {'rect', 88, below, 64, 24, 'cyan', true}
     s[#s + 1] = {'text', 120, below + 4, t.ok or 'OK', 'black', 16, 'center'}
     t.hits[#t.hits + 1] = {88, below, 64, 24, 0}
-  elseif t.hint then
+  elseif t.hint and #(t.options or {}) < 4 then           -- (with 4 options it would run off the round screen)
     s[#s + 1] = {'text', 120, below + 4, t.hint, 'gray', 16, 'center'}
   end
   return s

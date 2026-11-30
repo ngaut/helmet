@@ -180,8 +180,11 @@ export function netImports(x, task, socks, hooks, side) {
   let saved = nvs.get();
   // The badge's Lua script (jv_script_store_*), kept the same way, per node.
   const scriptKey = `helmet-sim.script.${side}`;
+  // Under the virtual clock a run starts from what the film or test put there (__virtual.preload:
+  // {[side]: {script, files: {name: base64}}}), else from nothing.
+  const pre = globalThis.__virtual?.preload?.[side] || {};
   const flash = {
-    get() { if (globalThis.__virtual) return null; try { return localStorage.getItem(scriptKey); } catch { return null; } },
+    get() { if (globalThis.__virtual) return pre.script ?? null; try { return localStorage.getItem(scriptKey); } catch { return null; } },
     set(v) {
       if (globalThis.__virtual) return true;
       try { if (v) localStorage.setItem(scriptKey, v); else localStorage.removeItem(scriptKey); return true; } catch { return false; }
@@ -190,7 +193,7 @@ export function netImports(x, task, socks, hooks, side) {
   // Files Jarvis keeps on the badge (jv_file_*: the Lua libraries), as base64, per node; under the
   // virtual clock only in memory.
   const fileKey = (name) => `helmet-sim.file.${side}.${name}`;
-  const mem = new Map();
+  const mem = new Map(Object.entries(pre.files || {}).map(([k, v]) => [k, Uint8Array.from(atob(v), (c) => c.charCodeAt(0))]));
   const files = {
     get(name) {
       if (globalThis.__virtual) return mem.get(name) ?? null;
