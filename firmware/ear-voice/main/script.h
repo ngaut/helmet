@@ -47,6 +47,7 @@ typedef struct {
     bool (*sound)(const char *notes_json);
     int (*play)(void *file, size_t len, int volume, bool loop, const char **why);
     void (*stop)(int id);
+    int (*sound_ms)(int id);             /* how much of it the speaker played (ms), -1: not playing */
     int (*battery)(void);
     void (*brightness)(int percent);     /* the backlight, -1 = the firmware's own */
     int (*mic_level)(void);              /* 0..100, -1 unknown */

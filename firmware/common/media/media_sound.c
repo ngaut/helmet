@@ -163,6 +163,13 @@ bool media_mixer_playing(const media_mixer_t *m, int id)
     return false;
 }
 
+int64_t media_mixer_played(const media_mixer_t *m, int id)
+{
+    for (int i = 0; i < MEDIA_MIXER_VOICES; i++)
+        if (id && m->v[i].id == id) return (int64_t)m->v[i].played;
+    return -1;
+}
+
 int media_mixer_render(media_mixer_t *m, int16_t *out, size_t n, int done[MEDIA_MIXER_VOICES])
 {
     int ended = 0;
@@ -170,7 +177,8 @@ int media_mixer_render(media_mixer_t *m, int16_t *out, size_t n, int done[MEDIA_
         media_voice_t *v = &m->v[i];
         if (!v->id) continue;
         int gain = v->gain * m->master;                /* 1 << 16 = full scale */
-        for (size_t k = 0; k < n; k++) {
+        size_t k = 0;
+        for (; k < n; k++) {
             int x;
             if (!next_sample(v, &x)) {
                 if (!v->loop) break;
@@ -180,6 +188,7 @@ int media_mixer_render(media_mixer_t *m, int16_t *out, size_t n, int done[MEDIA_
             int32_t y = out[k] + (int32_t)(((int64_t)x * gain) >> 16);
             out[k] = (int16_t)(y > 32767 ? 32767 : y < -32768 ? -32768 : y);
         }
+        v->played += k;
         if (v->at >= v->s.samples && !v->loop) {
             done[ended++] = v->id;
             end_voice(m, v);

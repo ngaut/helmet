@@ -6,8 +6,10 @@
 #include "badge_script.h"
 #include "test_images.h"
 #include "test_sounds.h"
+#include "test_videos.h"
 #include <math.h>
 #include "media_sound.h"
+#include "media_video.h"
 
 static int fails, checks;
 #define CHECK(cond, ...) do { checks++; if (!(cond)) { fails++; printf("FAIL %s:%d ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -133,6 +135,8 @@ static char *af(const char *app, const char *path, size_t *len, void *u)
     if (!strcmp(app, "game") && !strcmp(path, "prog.jpg")) data = JPG_PROG, n = sizeof JPG_PROG;
     if (!strcmp(app, "game") && !strcmp(path, "tone.wav")) data = TONE_IMA, n = sizeof TONE_IMA;
     if (!strcmp(app, "game") && !strcmp(path, "flat.wav")) data = FLAT_PCM, n = sizeof FLAT_PCM;
+    if (!strcmp(app, "game") && !strcmp(path, "clip.mp4")) data = RGB_TONE, n = sizeof RGB_TONE;
+    if (!strcmp(app, "game") && !strcmp(path, "quiet.mp4")) data = RGB_SILENT, n = sizeof RGB_SILENT;
     for (size_t i = 0; !data && i < sizeof F / sizeof F[0]; i++)
         if (!strcmp(F[i].app, app) && !strcmp(F[i].path, path)) data = (const unsigned char *)F[i].src, n = strlen(F[i].src);
     if (!data) return NULL;
@@ -161,6 +165,50 @@ static void ss(int id, void *u)
     media_mixer_stop(&mixer, id, done);
 }
 
+/* app_read: a window of what app_file has (the badge reads flash the same way) */
+static long range_reads, range_bytes;
+static long ar(const char *app, const char *path, size_t off, void *buf, size_t n, void *u)
+{
+    size_t len = 0;
+    char *all = af(app, path, &len, u);
+    app_reads--;
+    if (!all) return -1;
+    long got = (long)len;
+    if (buf) {
+        got = off >= len ? 0 : (long)(len - off < n ? len - off : n);
+        memcpy(buf, all + (off < len ? off : len), (size_t)got);
+        range_reads++, range_bytes += got;
+    }
+    free(all);
+    return got;
+}
+/* sound_ms: what the mixer rendered (this speaker has no queue) */
+static int sm(int id, void *u)
+{
+    (void)u;
+    int64_t n = media_mixer_played(&mixer, id);
+    return n < 0 ? -1 : (int)(n * 1000 / 16000);
+}
+static void render(badge_script_t *s, size_t n)                   /* the speaker plays n samples */
+{
+    int16_t out[4000];
+    int done[MEDIA_MIXER_VOICES];
+    while (n) {
+        size_t k = n > 4000 ? 4000 : n;
+        memset(out, 0, sizeof out);
+        int ended = media_mixer_render(&mixer, out, k, done);
+        for (int i = 0; i < ended; i++) {
+            char args[24];
+            snprintf(args, sizeof args, "[%d]", done[i]);
+            badge_script_event(s, "sound_done", args);
+        }
+        n -= k;
+    }
+}
+static bool reddish(uint16_t p) { return (p >> 11) > 24 && ((p >> 5) & 63) < 12 && (p & 31) < 6; }
+static bool greenish(uint16_t p) { return (p >> 11) < 6 && ((p >> 5) & 63) > 48 && (p & 31) < 6; }
+static bool bluish(uint16_t p) { return (p >> 11) < 6 && ((p >> 5) & 63) < 12 && (p & 31) > 24; }
+
 static void reset(void) { logbuf[0] = face[0] = sent[0] = errors[0] = shown[0] = drawn[0] = sounded[0] = called[0] = 0; n_errors = 0; light_style = -9; }
 
 static void run(badge_script_t *s, uint32_t ms)
@@ -175,7 +223,7 @@ int main(void)
 {
     badge_script_host_t h = {.now_ms = now, .log = lg, .face = fc, .light = lt, .send = sd, .error = er,
                              .show = sh, .draw = dr, .sound = so, .battery = bt, .call = ca,
-                             .brightness = br, .mic_level = ml, .lib = lb, .app_info = ai, .app_file = af, .sound_play = sp, .sound_stop = ss, .present = pr, .text = tx, .now_us = nus, .imu = im,
+                             .brightness = br, .mic_level = ml, .lib = lb, .app_info = ai, .app_file = af, .sound_play = sp, .sound_stop = ss, .sound_ms = sm, .app_read = ar, .present = pr, .text = tx, .now_us = nus, .imu = im,
                              .frame_step_limit = 50000,
                              .mem_limit = 256 * 1024, .step_limit = 2000000};
     badge_script_t *s = badge_script_new(&h);
@@ -640,6 +688,87 @@ int main(void)
     e = badge_script_load(s, "snd4", "app 'game' for i = 1, 4 do sound.play('flat.wav', {loop = true}) end print(sound.play('flat.wav'))");
     CHECK(!e && strstr(logbuf, "nil\tflat.wav: 4 sounds at once at most"), "four at once: %s", logbuf);
     badge_script_load(s, "after2", "x = 1");
+
+    /* videos: the format, then video.play / gfx.video on the sound track's clock */
+    {
+        media_video_t v;
+        const char *why = media_video_parse(RGB_TONE, sizeof RGB_TONE, &v);
+        uint32_t index[4];
+        size_t largest = 0;
+        memcpy(index, RGB_TONE + MEDIA_VIDEO_HEADER, sizeof index);
+        const char *bad = why ? why : media_video_index(&v, index, &largest);
+        CHECK(!why && !bad && v.w == 32 && v.h == 24 && v.frames == 3 && v.frame_us == 100000 && v.audio_len > 0 &&
+              largest > 100 && media_video_ms(&v) == 300 && media_video_frame_at(&v, 150, false) == 1 &&
+              media_video_frame_at(&v, 999, false) == 2 && media_video_frame_at(&v, 350, true) == 0,
+              "a video's header and index: %s", why ? why : bad ? bad : "");
+        CHECK(media_video_parse(TONE_IMA, sizeof TONE_IMA, &v) && media_video_parse(RGB_TONE, 40, &v),
+              "a WAV is not a video; a cut one is refused");
+    }
+    media_mixer_init(&mixer, 256, mixer_free);
+    reset();
+    range_reads = range_bytes = 0;
+    e = badge_script_load(s, "vid", "app 'game' local v, w, h = video.play('clip.mp4') "
+                                    "print('vid', v ~= nil, w, h, video.playing(v), sound.playing()) "
+                                    "on('frame', function() gfx.video(v, 10, 20) gfx.present() end) "
+                                    "on('sound_done', function() print('not mine') end) "
+                                    "on('video_done', function(id) print('vdone', id == v, video.playing(v)) end) "
+                                    "print(video.play('level.txt')) v = video.play('clip.mp4')");
+    CHECK(!e && strstr(logbuf, "vid\ttrue\t32\t24\ttrue\tfalse") && strstr(logbuf, "nil\tlevel.txt: not a video") &&
+          media_mixer_active(&mixer), "video.play: its id and size; its sound is not one of the program's: %s | %s",
+          e ? e : "", logbuf);
+    badge_script_frame(s);
+    bool first_frame = reddish(shown_px[20 * 240 + 10]) && reddish(shown_px[43 * 240 + 41]) && shown_px[44 * 240 + 10] == 0;
+    long reads_first = range_reads;
+    badge_script_frame(s);
+    CHECK(first_frame && range_reads == reads_first, "the first frame drawn at 10, 20 (32 x 24); the same frame is not read again: %04x %ld %ld",
+          shown_px[20 * 240 + 10], range_reads, reads_first);
+    run(s, 150);
+    badge_script_frame(s);
+    CHECK(reddish(shown_px[20 * 240 + 10]), "the clock is the sound's: nothing played yet, the first frame still: %04x",
+          shown_px[20 * 240 + 10]);
+    render(s, 1700);                                                   /* 106 ms heard */
+    badge_script_frame(s);
+    CHECK(greenish(shown_px[20 * 240 + 10]), "106 ms of the sound heard: the second frame: %04x", shown_px[20 * 240 + 10]);
+    render(s, 3000);                                                   /* 293 ms */
+    badge_script_frame(s);
+    CHECK(bluish(shown_px[20 * 240 + 10]) && !strstr(logbuf, "vdone"), "the last frame, not yet the end: %04x | %s",
+          shown_px[20 * 240 + 10], logbuf);
+    render(s, 200);                                                    /* the sound track ends at 300 ms */
+    run(s, 30);
+    CHECK(strstr(logbuf, "vdone\ttrue\tfalse") && !strstr(logbuf, "not mine"),
+          "on('video_done', id) at its end; the sound track's end is not the program's: %s", logbuf);
+    badge_script_frame(s);
+    CHECK(bluish(shown_px[20 * 240 + 10]) && range_bytes < 3 * (long)sizeof RGB_TONE,
+          "the last frame stays; the file is read a frame at a time: %ld bytes", range_bytes);
+
+    reset();
+    e = badge_script_load(s, "vid2", "app 'game' v = video.play('quiet.mp4', {loop = true}) "
+                                     "on('frame', function() print('frame', gfx.video(v, 0, 0)) gfx.present() end) "
+                                     "on('video_done', function() print('vdone') end)");
+    run(s, 150);
+    badge_script_frame(s);
+    CHECK(!e && greenish(shown_px[0]) && !media_mixer_active(&mixer), "a silent video runs on the badge's clock: %s %04x",
+          e ? e : "", shown_px[0]);
+    run(s, 200);
+    badge_script_frame(s);
+    CHECK(reddish(shown_px[0]) && !strstr(logbuf, "vdone"), "looping: the first frame again at 350 ms, no end: %04x",
+          shown_px[0]);
+    reset();
+    e = badge_script_load(s, "vid3", "app 'game' v = video.play('clip.mp4', {loop = true}) sound.play('flat.wav') sound.stop() "
+                                     "print('left', sound.playing(), video.playing(v)) video.stop(v) "
+                                     "print('stopped', video.playing(), gfx.video(v, 0, 0))");
+    CHECK(!e && strstr(logbuf, "left\tfalse\ttrue") && strstr(logbuf, "stopped\tfalse\tnil") && !media_mixer_active(&mixer),
+          "sound.stop() leaves the video's sound; video.stop stops it; gfx.video of a stopped one draws nothing: %s | %s",
+          e ? e : "", logbuf);
+    e = badge_script_load(s, "vid4", "app 'game' video.play('clip.mp4', {loop = true})");
+    badge_script_load(s, "after3", "x = 1");
+    CHECK(!e && !media_mixer_active(&mixer), "a program's video stops with it");
+    e = badge_script_load(s, "vid5", "video.play('clip.mp4')");
+    CHECK(e && strstr(e, "videos come from an app"), "videos come from an app: %s", e ? e : "");
+    reset();
+    e = badge_script_load(s, "vid6", "app 'game' v = video.play('clip.mp4', {sound = false}) print('quiet', v ~= nil, sound.playing())");
+    CHECK(!e && strstr(logbuf, "quiet\ttrue\tfalse") && !media_mixer_active(&mixer), "sound = false: no sound track: %s", logbuf);
+    badge_script_load(s, "after4", "x = 1");
 
     /* gfx: a frame buffer the script draws into and presents */
     reset();

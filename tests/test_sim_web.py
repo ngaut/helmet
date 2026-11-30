@@ -12,6 +12,7 @@ key locks the badge out until the wearer holds the link dot to pair again.
 import asyncio
 import hashlib
 import json
+import subprocess
 import sys
 import tempfile
 import time
@@ -803,6 +804,53 @@ async def main():
               "afterwards the music goes on",
               not during and any(b["has"] and 500 in b["has"] for b in blocks if b["at"] > talk_to + 1500),
               ([sorted(b["has"] or []) for b in during][:6], len(blocks)))
+        # an app's video in the page: its frames follow its sound as the page's speaker plays it (red
+        # with a 500 Hz tone for a second, then green with 1200 Hz)
+        vdir = tmp / "badge_apps" / "vidtest"
+        vdir.mkdir(parents=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-filter_complex",
+                        "color=c=red:s=120x90:r=30:d=1[a];color=c=lime:s=120x90:r=30:d=1[b];[a][b]concat=n=2:v=1:a=0[v];"
+                        "sine=frequency=500:sample_rate=16000:duration=1[x];sine=frequency=1200:sample_rate=16000:duration=1[y];"
+                        "[x][y]concat=n=2:v=0:a=1[s]",
+                        "-map", "[v]", "-map", "[s]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                        str(vdir / "clip.mp4")], check=True, capture_output=True)
+        (vdir / "main.lua").write_text(
+            "local v = video.play('clip.mp4')\n"
+            "on('frame', function() gfx.clear('black') gfx.video(v, 60, 75) gfx.present() end)\n"
+            "on('video_done', function(id) send('video_done', {mine = id == v}) end)\n")
+        ctx["script_events"].clear()
+        await page.evaluate("window.__sim.audioTap = []")
+        async with http.post(f"{api}/app", json={"helmet": "sim", "node": "left-badge", "name": "vidtest",
+                                                  "action": "run"}) as r:
+            vid_run = r.status
+        watched = await page.evaluate("""async () => {
+          const c = document.getElementById('left'), g = c.getContext('2d');
+          const sx = c.width / 360, sy = c.height / 360, seen = [];
+          const t_end = performance.now() + 3500;
+          while (performance.now() < t_end) {
+            const p = g.getImageData(Math.round(180 * sx), Math.round(180 * sy), 1, 1).data;   // the video's middle
+            seen.push({t: performance.now(), c: p[0] > 150 && p[1] < 90 ? 'red' : p[1] > 150 && p[0] < 90 ? 'green' : '?'});
+            await new Promise(r => setTimeout(r, 15));
+          }
+          const tap = window.__sim.audioTap;
+          window.__sim.audioTap = null;
+          return {seen, tap};
+        }""")
+        vblocks = kinds(watched["tap"])
+        red_at = next((x["t"] for x in watched["seen"] if x["c"] == "red"), None)
+        green_at = next((x["t"] for x in watched["seen"] if x["c"] == "green"), None)
+        high = next((b for b in vblocks if b["has"] and 1200 in b["has"]), None)
+        heard_high = high["at"] + high["queued"] / 16 if high else None
+        skew = round(green_at - heard_high) if green_at and heard_high else None
+        print(f"   video: red {red_at and round(red_at - watched['seen'][0]['t'])} ms in, green {skew} ms from its sound")
+        await asyncio.sleep(0.3)
+        check("an app's video in the page: its frames reach the screen and follow its sound as the speaker plays "
+              "it (the picture turns green within 0.15 s of the 1200 Hz half being heard); its end reaches the "
+              "program (on 'video_done')",
+              vid_run == 200 and red_at is not None and skew is not None and abs(skew) < 150
+              and any(e["name"] == "video_done" and e["data"] == {"mine": True} for e in ctx["script_events"]),
+              (vid_run, red_at, green_at, heard_high, skew, [e["name"] for e in list(ctx["script_events"])[:6]]))
+        shutil.rmtree(vdir)
         shutil.rmtree(tmp / "badge_scripts" / "lib")
         async with http.post(f"{api}/script", json={"helmet": "sim", "node": "left-badge", "code": demo}) as r:
             assert r.status == 200

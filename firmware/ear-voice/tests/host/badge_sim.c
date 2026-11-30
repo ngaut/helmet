@@ -127,6 +127,14 @@ static void sim_stop(int id)
     fflush(stdout);
 }
 
+static int sim_sound_ms(int id)                   /* (no queue: what was rendered was heard) */
+{
+    pthread_mutex_lock(&s_mix_mu);
+    int64_t n = media_mixer_played(&s_mixer, id);
+    pthread_mutex_unlock(&s_mix_mu);
+    return n < 0 ? -1 : (int)(n * 1000 / 16000);
+}
+
 static void *speaker(void *arg)
 {
     for (;;) {
@@ -288,7 +296,7 @@ int main(int argc, char **argv)
     };
     client = jv_client_new(&cfg);
     media_mixer_init(&s_mixer, 256, sim_free);
-    script_hooks_t hooks = {.sound = sim_sound, .play = sim_play, .stop = sim_stop, .battery = sim_battery,
+    script_hooks_t hooks = {.sound = sim_sound, .play = sim_play, .stop = sim_stop, .sound_ms = sim_sound_ms, .battery = sim_battery,
                             .brightness = sim_brightness, .mic_level = sim_mic};
     script_set_hooks(&hooks);
     head_init();

@@ -237,6 +237,7 @@ esp_err_t voice_start(void)
     }
     media_mixer_init(&s_mixer, PEAK * 256 / 32768, sound_free);     /* (full scale: the amplifier's headroom) */
     script_hooks_t hooks2 = {.sound = voice_play_notes, .play = voice_play_sound, .stop = voice_stop_sound,
+                             .sound_ms = voice_sound_ms,
                              .battery = voice_battery_percent, .brightness = set_brightness, .mic_level = mic_level};
     script_set_hooks(&hooks2);
     head_on_gesture(on_gesture);
@@ -318,6 +319,18 @@ int voice_play_sound(void *file, size_t len, int volume, bool loop, const char *
     int id = media_mixer_play(&s_mixer, file, len, volume, loop, why);
     jv_unlock(s_audio_mu);
     return id;
+}
+
+/* How much of the sound `id` the speaker has played, in ms: what the mixer rendered less what is
+   still queued for the speaker. -1 when it is not playing. */
+int voice_sound_ms(int id)
+{
+    if (!s_audio_mu) return -1;
+    jv_lock(s_audio_mu);
+    int64_t n = media_mixer_played(&s_mixer, id);
+    int64_t heard = n - (int64_t)sugarat_audio_stream_queued() - (int64_t)(s_tune.chunk_len - s_tune.chunk_at);
+    jv_unlock(s_audio_mu);
+    return n < 0 ? -1 : heard <= 0 ? 0 : (int)(heard * 1000 / 16000);
 }
 
 void voice_stop_sound(int id)

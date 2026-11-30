@@ -553,20 +553,38 @@ int apps_memory_kb(const char *name)
     return kb;
 }
 
-char *apps_file(const char *app, const char *path, size_t *len)
+/* Where the app's file `path` is kept ("blobs/..."), false when the app has none. */
+static bool blob_of(const char *app, const char *path, char blob[64], uint32_t *size)
 {
-    if (!s_mu) return NULL;
-    char blob[64] = "";
-    uint32_t size = 0;
+    if (!s_mu) return false;
+    blob[0] = 0;
     jv_lock(s_mu);
     load_table(app);
     for (int i = 0; i < s_cur.n && !blob[0]; i++) {
         if (strcmp(s_cur.e[i].path, path)) continue;
-        snprintf(blob, sizeof blob, "blobs/%s", s_cur.e[i].blob);
-        size = s_cur.e[i].size;
+        snprintf(blob, 64, "blobs/%s", s_cur.e[i].blob);
+        *size = s_cur.e[i].size;
     }
     jv_unlock(s_mu);
-    return blob[0] ? read_all(blob, size, len) : NULL;
+    return blob[0] != 0;
+}
+
+char *apps_file(const char *app, const char *path, size_t *len)
+{
+    char blob[64];
+    uint32_t size = 0;
+    return blob_of(app, path, blob, &size) ? read_all(blob, size, len) : NULL;
+}
+
+long apps_read(const char *app, const char *path, size_t offset, void *buf, size_t n)
+{
+    char blob[64];
+    uint32_t size = 0;
+    if (!blob_of(app, path, blob, &size)) return -1;
+    if (!buf) return (long)size;
+    if (offset >= size) return 0;
+    if (n > size - offset) n = size - offset;
+    return jv_app_read(blob, offset, buf, n);
 }
 
 /* ---------------------------------------------------------------- start */

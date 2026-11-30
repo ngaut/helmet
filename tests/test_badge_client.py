@@ -631,6 +631,49 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
           and not any(p.suffix == ".part" for p in (apps_store / "blobs").iterdir())
           and len(list((apps_store / "blobs").iterdir())) == 8, (fetched(aerr4), a4.get("ev")))
 
+    # A video: converted on the Mac (ffmpeg), read from flash a frame at a time, on its sound's clock
+    movie = adir / "movie"
+    movie.mkdir()
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-filter_complex",
+                    "color=c=red:s=64x48:r=30:d=0.5[a];color=c=lime:s=64x48:r=30:d=0.5[b];[a][b]concat=n=2:v=1:a=0[v];"
+                    "sine=frequency=500:sample_rate=44100:duration=1[s]",
+                    "-map", "[v]", "-map", "[s]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                    str(movie / "clip.mp4")], check=True, capture_output=True)
+    (movie / "main.lua").write_text(
+        "local v, w, h = video.play('clip.mp4')\n"
+        "on('frame', function() gfx.video(v, 0, 0) gfx.present() end)\n"
+        "on('video_done', function(id) send('video_done', {mine = id == v, w = w, h = h, playing = video.playing()}) end)\n")
+    (sdir / "main" / "left-badge.lua").write_text('app "movie"\n')
+
+    async def watch_video(sess):
+        out = {}
+        for _ in range(100):
+            if any(e["name"] == "video_done" for e in list(ctx["script_events"])[:5]):
+                break
+            await asyncio.sleep(0.05)
+        out["done"] = next((e["data"] for e in ctx["script_events"] if e["name"] == "video_done"), None)
+        ctx["script_events"].clear()
+        out["removed"] = await japps.remove(sess, ctx, "movie")
+        return out
+    v1, vout1, verr1 = await script_run(8, watch_video, env=aenv)
+    vbuilt = japps.build(ctx, "movie")
+    probes = [int(l.split()[-1], 16) for l in vout1 if l.startswith("SCRIPT_SCREEN")]
+    colors = []
+    for px in probes:                               # RGB565 at 5, 5: red, then green
+        c = "red" if px >> 11 > 24 and (px >> 5) & 63 < 12 else "green" if px >> 11 < 6 and (px >> 5) & 63 > 48 else "?"
+        if not colors or colors[-1] != c:
+            colors.append(c)
+    check("an app's video: an MP4 converted on the Mac (JPEG frames, 15 a second, with its sound), played "
+          "with its sound track; its frames reach the screen in order (red, then green) and its end reaches "
+          "the program (on 'video_done')",
+          any(n.startswith("clip.mp4: video 64x48, 15 fps, 1.0 s, with sound") for n in vbuilt.notes)
+          and any(l.startswith("SOUND_PLAY") for l in vout1)
+          and colors[:2] == ["red", "green"]
+          and v1.get("done") == {"mine": True, "w": 64, "h": 48, "playing": False},
+          (vbuilt.notes, colors, v1, [l for l in vout1 if l.startswith("SOUND_")], verr1[-600:]))
+    shutil.rmtree(movie)
+    (sdir / "main" / "left-badge.lua").write_text('app "game"\n')
+
     # Refused: not enough room; a forged manifest; the tool: list, run (the repo's demo), remove
     async def room(sess):
         for _ in range(100):

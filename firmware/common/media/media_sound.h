@@ -42,7 +42,8 @@ typedef struct {
     int id;                         /* 0 = free */
     void *file;                     /* owned: released when the voice ends */
     media_sound_t s;
-    uint32_t at;                    /* samples played */
+    uint32_t at;                    /* samples played (from the start again when it loops) */
+    uint64_t played;                /* samples rendered since it started (loops and all) */
     int predictor, index, nibble;   /* IMA decoder state */
     const uint8_t *p;
     int gain;                       /* volume, 0..256 */
@@ -67,6 +68,10 @@ int media_mixer_stop(media_mixer_t *m, int id, int done[MEDIA_MIXER_VOICES]);
 
 bool media_mixer_active(const media_mixer_t *m);
 bool media_mixer_playing(const media_mixer_t *m, int id);
+
+/* How many samples of the sound `id` were rendered since it started (counting every loop), -1
+   when it is not playing. */
+int64_t media_mixer_played(const media_mixer_t *m, int id);
 
 /* Add n samples of every voice to out (clipped). The ids that ended go to done[]; returns how
    many. */

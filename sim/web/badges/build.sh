@@ -87,7 +87,7 @@ left() {
   STRIP= EXTRA_I="-I$BS/include -I$LUA -I$FW/common/media -DLUAI_MAXCCALLS=40 -DLUA_BADGE -Dl_signalT=int -mcpu=generic+exception_handling" build left ear-voice stub_left left_badge.c "$WORK/left.wasm" "$FW/ear-voice/main/voice.c" "$WORK/jv_client.o" \
     "$VJ/jv_crypto.c" "$VJ/jv_visor.c" "$VJ/jv_visor_link.c" "$VJ/jv_visor_status.c" "$HERE/sim_jv_port.c" "$HERE/sim_ws.c" "$HERE/sim_net.c" \
     "$HERE/sim_receiver.c" "$CJSON/cJSON.c" "$FW/ear-voice/components/sugarat_wifi_ui/sugarat_wifi_font_16.c" "$FW/ear-voice/main/script.c" \
-    "$FW/ear-voice/main/apps.c" "$FW/common/media/media_image.c" "$FW/common/media/media_sound.c" "$FW/common/media/tjpgd.c" \
+    "$FW/ear-voice/main/apps.c" "$FW/common/media/media_image.c" "$FW/common/media/media_sound.c" "$FW/common/media/media_video.c" "$FW/common/media/tjpgd.c" \
     "$FW/ear-voice/main/head.c" "$HERE/sim_imu.c" "$FW/common/motion/motion_fusion.c" "$FW/common/motion/motion_gesture.c" "$BS/badge_script.c" "${LUA_O[@]}"
   [ -n "$KEEP_RAW" ] && cp "$WORK/left.wasm" "$KEEP_RAW"
   asyncify "$WORK/left.wasm" "$OUT/left.wasm" left_net_start

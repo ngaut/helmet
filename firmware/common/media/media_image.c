@@ -71,6 +71,19 @@ static bool jpeg_size(const uint8_t *d, size_t len, int *w, int *h, bool *progre
     return false;
 }
 
+/* Decode at 1 / (1 << scale) into px (w x h: the scaled size). */
+static const char *jpeg_into(const uint8_t *data, size_t len, uint8_t scale, uint16_t *px, int w, int h)
+{
+    uint8_t work[TJPGD_WORKSPACE_SIZE] __attribute__((aligned(4)));
+    jpeg_io_t io = {.data = data, .len = len, .px = px, .w = w, .h = h};
+    JDEC jd;
+    jd.swap = 0;                                   /* (Bodmer's flag: kept across jd_prepare) */
+    if (jd_prepare(&jd, jpeg_in, work, sizeof work, &io) != JDR_OK) return "a JPEG the badge cannot read";
+    JRESULT r = jd_decomp(&jd, jpeg_out, scale);
+    if (r != JDR_OK && r != JDR_INP) return "a JPEG the badge cannot read";   /* (cut short: what came is shown) */
+    return NULL;
+}
+
 static const char *jpeg_decode(const uint8_t *data, size_t len, media_mem_fn mem, void *u, media_image_t *out)
 {
     int w, h;
@@ -81,22 +94,25 @@ static const char *jpeg_decode(const uint8_t *data, size_t len, media_mem_fn mem
     while (scale < 3 && !fits(w >> scale, h >> scale)) scale++;
     int ow = (w + (1 << scale) - 1) >> scale, oh = (h + (1 << scale) - 1) >> scale;
     if (!fits(ow, oh)) return "the picture is too large";
-    uint8_t work[TJPGD_WORKSPACE_SIZE] __attribute__((aligned(4)));
-    jpeg_io_t io = {.data = data, .len = len};
-    JDEC jd;
-    jd.swap = 0;                                   /* (Bodmer's flag: kept across jd_prepare) */
-    if (jd_prepare(&jd, jpeg_in, work, sizeof work, &io) != JDR_OK) return "a JPEG the badge cannot read";
-    io.px = mem(NULL, (size_t)ow * oh * 2, u);
-    if (!io.px) return "no memory for the picture";
-    memset(io.px, 0, (size_t)ow * oh * 2);
-    io.w = ow, io.h = oh;
-    JRESULT r = jd_decomp(&jd, jpeg_out, scale);
-    if (r != JDR_OK && r != JDR_INP) {             /* (a stream cut short: what came is shown) */
-        mem(io.px, 0, u);
-        return "a JPEG the badge cannot read";
+    uint16_t *px = mem(NULL, (size_t)ow * oh * 2, u);
+    if (!px) return "no memory for the picture";
+    memset(px, 0, (size_t)ow * oh * 2);
+    const char *why = jpeg_into(data, len, scale, px, ow, oh);
+    if (why) {
+        mem(px, 0, u);
+        return why;
     }
-    out->w = ow, out->h = oh, out->px = io.px, out->alpha = NULL;
+    out->w = ow, out->h = oh, out->px = px, out->alpha = NULL;
     return NULL;
+}
+
+const char *media_image_decode_into(const uint8_t *data, size_t len, uint16_t *px, int w, int h)
+{
+    int jw, jh;
+    bool progressive;
+    if (!jpeg_size(data, len, &jw, &jh, &progressive) || progressive) return "not a baseline JPEG";
+    if (jw != w || jh != h) return "a JPEG of another size";
+    return jpeg_into(data, len, 0, px, w, h);
 }
 
 /* ---------------------------------------------------------------- the sprite format */

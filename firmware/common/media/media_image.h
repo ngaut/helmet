@@ -42,6 +42,10 @@ bool media_image_size(const uint8_t *data, size_t len, int *w, int *h);
 typedef void *(*media_mem_fn)(void *p, size_t n, void *u);
 const char *media_image_decode(const uint8_t *data, size_t len, media_mem_fn mem, void *u, media_image_t *out);
 
+/* A baseline JPEG of exactly w x h into px (w * h, not cleared first): a video's frames. NULL, or
+   why not. */
+const char *media_image_decode_into(const uint8_t *data, size_t len, uint16_t *px, int w, int h);
+
 #ifdef __cplusplus
 }
 #endif

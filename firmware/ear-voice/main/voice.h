@@ -52,6 +52,7 @@ void voice_audio_pump(void);
    voice_audio_pump(), paused while the wearer talks or Jarvis speaks. */
 int voice_play_sound(void *file, size_t len, int volume, bool loop, const char **why);
 void voice_stop_sound(int id);
+int voice_sound_ms(int id);                 /* the speaker's progress through it (ms), -1: not playing */
 
 /* Text for Jarvis as if the wearer had said it (a debug console; the web simulator's text box). */
 void voice_text(const char *text);

@@ -13,13 +13,21 @@ An app is a folder on this machine (server.apps_dir, default badge_apps/):
                                 ADPCM, 16 kHz mono (WAV, keeping their names; 4 minutes at most).
                                 sound.play("boom.mp3") plays one. A 16-bit WAV converts here; the
                                 others need ffmpeg or macOS's afconvert.
+        videos                  .mp4 .mov .m4v .webm .mkv .avi: converted to the badge's video
+                                format (media_video.h: JPEG frames, at most 240 x 240 and 15 a
+                                second, and the sound as IMA ADPCM), keeping their names.
+                                video.play("intro.mp4") starts one, gfx.video(id, x, y) draws it.
+                                Needs ffmpeg (brew install ffmpeg).
         anything else           data the app reads with readfile(path)
         app.json                optional: {"memory_kb": 1024, "version": "2", "max_side": 240,
-                                "permissions": ["internet", "speak"]}
+                                "video_fps": 15, "permissions": ["internet", "speak"]}
                                 memory_kb: the Lua memory it needs (default 256, at most 2048);
                                 max_side: a picture larger than this on both sides is scaled down to
                                 fit max_side x max_side (default 240, the screen); a strip or sheet
                                 with one short side keeps its size (up to the badge's 1024 a side);
+                                video_fps: the most frames a second a video keeps (1 to 30;
+                                default 15: each frame is a JPEG the badge decodes, 240 x 240 in
+                                about 30 ms);
                                 permissions: what it may do through Jarvis (grants.py), once the
                                 wearer agreed
 
@@ -61,6 +69,9 @@ _LUA_TOKEN = re.compile(r"""
     """, re.S | re.X)
 PICTURES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}
 SOUNDS = {".wav", ".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac", ".aif", ".aiff", ".caf"}
+VIDEOS = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}
+VIDEO_SIDE, VIDEO_QUALITY, VIDEO_FPS, MAX_VIDEO_FPS = 240, 75, 15, 30     # media_video.h
+MAX_VIDEO_FRAMES, MAX_VIDEO_FRAME = 30 * 600, 128 * 1024
 MAX_SOUND_S = 240               # badge_script.h: a sound is at most 2 MB (IMA ADPCM, 16 kHz: 4 min 22 s)
 MAX_FILES, MAX_FILE, MAX_APP, MAX_MANIFEST = 256, 12 * 1024 * 1024, 14 * 1024 * 1024, 48 * 1024   # apps.c
 MAX_MEMORY_KB, MAX_SIDE, MAX_PIXELS = 2048, 1024, 256 * 1024     # badge_script.h, media_image.h
@@ -288,6 +299,112 @@ def _sound(data, suffix):
     return ima_encode(pcm), f"IMA ADPCM {secs:.1f} s"
 
 
+# ---------------------------------------------------------------- videos (media_video.h)
+def _ffmpeg():
+    import shutil
+    if not shutil.which("ffmpeg"):
+        raise ValueError("converting a video needs ffmpeg (brew install ffmpeg)")
+    return "ffmpeg"
+
+
+def _source_fps(src):
+    """The video's frame rate as ffmpeg reports it, None when it does not say."""
+    import subprocess
+    r = subprocess.run([_ffmpeg(), "-hide_banner", "-i", str(src)], capture_output=True, timeout=60)
+    text = r.stderr.decode(errors="replace")
+    if not re.search(r"Stream #\S+.*Video:", text):
+        raise ValueError("not a video ffmpeg reads")
+    m = re.search(r"Video:.*?([\d.]+) fps", text) or re.search(r"Video:.*?([\d.]+) tbr", text)
+    return float(m.group(1)) if m and float(m.group(1)) > 0 else None
+
+
+def _png_frames(stream):
+    """The PNG pictures in a stream of them, one after another, as they come."""
+    end = b"IEND\xaeB`\x82"
+    buf = b""
+    while True:
+        chunk = stream.read(1 << 16)
+        if chunk:
+            buf += chunk
+        while (i := buf.find(end)) >= 0:
+            yield buf[:i + len(end)]
+            buf = buf[i + len(end):]
+        if not chunk:
+            return
+
+
+def _video(data, suffix, max_side, fps_max):
+    """A video file -> (the badge's video format, note). Frames fit in max_side x max_side (at
+    most 240 x 240), at the video's rate or fps_max a second, whichever is less; the sound is
+    made as long as the frames. Raises ValueError."""
+    import subprocess
+    import tempfile
+    import numpy as np
+    from PIL import Image
+    side = min(max_side, VIDEO_SIDE)
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / f"in{suffix}"
+        src.write_bytes(data)
+        fps = min(fps_max, _source_fps(src) or fps_max)
+        frame_us = int(round(1e6 / fps))
+        vf = f"fps={1e6 / frame_us:.6f},scale='min(iw,{side})':'min(ih,{side})':force_original_aspect_ratio=decrease"
+        cmd = [_ffmpeg(), "-v", "error", "-i", str(src), "-an", "-vf", vf, "-f", "image2pipe", "-c:v", "png", "-"]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        frames, size, total = [], None, 0
+        try:
+            for png in _png_frames(proc.stdout):
+                im = Image.open(io.BytesIO(png)).convert("RGB")
+                size = size or im.size
+                if im.size != size:
+                    im = im.resize(size)
+                buf = io.BytesIO()
+                im.save(buf, "JPEG", quality=VIDEO_QUALITY, progressive=False, optimize=False)
+                frames.append(buf.getvalue())
+                total += len(frames[-1])
+                if len(frames) > MAX_VIDEO_FRAMES or total > MAX_FILE:
+                    raise ValueError(f"too long for the badge: over {len(frames) * frame_us / 1e6:.0f} s, "
+                                     f"{total // 1024} KB (a file is at most {MAX_FILE // 1024 // 1024} MB)")
+                if len(frames[-1]) > MAX_VIDEO_FRAME:
+                    raise ValueError("a frame over 128 KB")
+        finally:
+            proc.kill()
+            err = proc.stderr.read().decode(errors="replace").strip()
+            proc.wait()
+        if not frames:
+            raise ValueError(f"no frames ({err[:120] or 'ffmpeg made none'})")
+        dst = Path(d) / "sound.wav"
+        r = subprocess.run([_ffmpeg(), "-v", "error", "-y", "-i", str(src), "-vn", "-ac", "1", "-ar", str(RATE),
+                            "-c:a", "pcm_s16le", str(dst)], capture_output=True, timeout=600)
+        pcm = None
+        if not r.returncode and dst.is_file():
+            import wave
+            with wave.open(str(dst)) as w:
+                pcm = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2")
+    n = len(frames) * frame_us * RATE // 1000000
+    audio = b""
+    if pcm is not None and len(pcm) and np.abs(pcm).max() > 0:
+        pcm = np.concatenate([pcm[:n], np.zeros(max(0, n - len(pcm)), dtype=np.int16)])
+        audio = ima_encode(pcm)
+    w, h = size
+    secs = len(frames) * frame_us / 1e6
+    return video_file(frames, w, h, frame_us, audio), \
+        f"video {w}x{h}, {1e6 / frame_us:.3g} fps, {secs:.1f} s, {'with sound' if audio else 'silent'}"
+
+
+def video_file(frames, w, h, frame_us, audio=b""):
+    """The badge's video format (media_video.h) from JPEG frames (bytes, each w x h) and a sound
+    (a WAV the badge plays, b"" for none)."""
+    index, at = [], 32 + (len(frames) + 1) * 4
+    for f in frames:
+        index.append(at)
+        at += len(f)
+    index.append(at)
+    head = b"VID1" + w.to_bytes(2, "little") + h.to_bytes(2, "little") + len(frames).to_bytes(4, "little") \
+        + frame_us.to_bytes(4, "little") + (at if audio else 0).to_bytes(4, "little") \
+        + len(audio).to_bytes(4, "little") + bytes(8)
+    return head + b"".join(i.to_bytes(4, "little") for i in index) + b"".join(frames) + audio
+
+
 def _settings(folder):
     """app.json: (settings, memory_kb, max_side). Raises ValueError."""
     p = folder / "app.json"
@@ -307,6 +424,12 @@ def _settings(folder):
         raise ValueError(f"app.json: memory_kb is 0 to {MAX_MEMORY_KB}")
     if not 16 <= max_side <= MAX_SIDE:
         raise ValueError(f"app.json: max_side is 16 to {MAX_SIDE}")
+    try:
+        fps = int(s.get("video_fps", VIDEO_FPS))
+    except (ValueError, TypeError):
+        raise ValueError("app.json: video_fps is a number") from None
+    if not 1 <= fps <= MAX_VIDEO_FPS:
+        raise ValueError(f"app.json: video_fps is 1 to {MAX_VIDEO_FPS}")
     from .grants import PERMS
     perms = s.get("permissions", [])
     if not isinstance(perms, list) or any(p not in PERMS for p in perms):
@@ -322,18 +445,20 @@ def _files(folder):
             yield rel, p
 
 
-def _converted(ctx, rel, p, max_side):
+def _converted(ctx, rel, p, max_side, fps=VIDEO_FPS):
     """The bytes the badge gets for one file, and a note on what was converted (cached by the
     file's time and size). Raises ValueError."""
     cache = ctx.setdefault("app_build_cache", {})            # path -> (signature, bytes, note)
     st = p.stat()
-    sig = (st.st_mtime_ns, st.st_size, max_side)
+    sig = (st.st_mtime_ns, st.st_size, max_side, fps)
     if cache.get(str(p), (None,))[0] != sig:
         data, note = p.read_bytes(), None
         if p.suffix.lower() in PICTURES:
             data, note = _picture(data, max_side)
         elif p.suffix.lower() in SOUNDS:
             data, note = _sound(data, p.suffix.lower())
+        elif p.suffix.lower() in VIDEOS:
+            data, note = _video(data, p.suffix.lower(), max_side, fps)
         elif p.suffix == ".lua":
             try:
                 data.decode("utf-8")
@@ -360,7 +485,7 @@ def build(ctx, name):
             if not PATH.match(rel):
                 raise ValueError(f"{rel}: a path in an app is letters, digits, _ - . and / (63 at most)")
             try:
-                data, note = _converted(ctx, rel, p, max_side)
+                data, note = _converted(ctx, rel, p, max_side, int(settings.get("video_fps", VIDEO_FPS)))
             except ValueError as e:
                 raise ValueError(f"{rel}: {e}") from None
             if len(data) > MAX_FILE:

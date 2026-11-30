@@ -74,7 +74,7 @@
  *                               with the program's globals, and returns what it returns (true if
  *                               nothing); later calls return the same value. name: a-z, 0-9, _
  *   Apps: a program can be an app Jarvis installed on the badge (many files: Lua modules, pictures,
- *   data; up to 2 MB of memory):
+ *   sounds, videos, data; up to 2 MB of memory):
  *     app(name)                 run the app's main.lua (once, like use); one app per program
  *     use(name)                 in an app: its module "<name>.lua" first ("enemies", "lib/path")
  *     readfile(path) -> text | nil, error   a file of the app
@@ -86,6 +86,13 @@
  *                               (4 at once, mixed; each at most 2 MB, about 4 minutes); they pause
  *                               while Jarvis speaks. on("sound_done", function(id)) when one ends
  *     sound.stop([id]) (all without id), sound.playing([id]) -> bool
+ *     video.play(path [, {loop = bool, volume = 0..100, sound = bool}]) -> id, w, h | nil, error
+ *                               a video of the app (one at a time; the next replaces it; at most
+ *                               240 x 240): it plays with its sound and pauses with it while
+ *                               Jarvis speaks. gfx.video(id, x, y) -> w, h draws the frame due now
+ *                               (the last once it ended; nil when the video is gone): call it in
+ *                               on("frame"). on("video_done", function(id)) when it ends (not
+ *                               looping); video.stop([id]), video.playing([id]) -> bool
  *   string, table, math, utf8, coroutine and the safe base functions
  *
  * Limits: memory (default 256 KB; an app's manifest may ask for up to 2 MB), VM instructions per call (default 2 million; pattern-matching
@@ -151,6 +158,13 @@ typedef struct {
        badge_script_event(s, "sound_done", "[id]"). Any thread. NULL: no speaker. */
     int (*sound_play)(void *file, size_t len, int volume, bool loop, const char **why, void *user);
     void (*sound_stop)(int id, void *user);
+    /* sound_ms: how much of the sound `id` the speaker has played so far, in ms (every loop
+       counted; what is still queued for the speaker not yet): a video's clock. -1 when it is not
+       playing. Any thread. app_read: n bytes of the app's file `path` from offset into buf; how
+       many were read, -1 when there is no such file; buf NULL: the file's size. From the owning
+       task; it may wait for flash. */
+    int (*sound_ms)(int id, void *user);
+    long (*app_read)(const char *app, const char *path, size_t offset, void *buf, size_t n, void *user);
     /* A script error (load or runtime), already logged: e.g. to tell Jarvis. */
     void (*error)(const char *message, void *user);
     void *(*realloc)(void *p, size_t size);   /* NULL = realloc / free; size 0 frees */

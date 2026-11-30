@@ -195,6 +195,11 @@ static int h_sound_play(void *file, size_t len, int volume, bool loop, const cha
     return 0;
 }
 static void h_sound_stop(int id, void *u) { if (s_hooks.stop) s_hooks.stop(id); }
+static int h_sound_ms(int id, void *u) { return s_hooks.sound_ms ? s_hooks.sound_ms(id) : -1; }
+static long h_app_read(const char *app, const char *path, size_t at, void *buf, size_t n, void *u)
+{
+    return apps_read(app, path, at, buf, n);
+}
 static void h_brightness(int pct, void *u) { if (s_hooks.brightness) s_hooks.brightness(pct); }
 static int h_mic_level(void *u) { return s_hooks.mic_level ? s_hooks.mic_level() : -1; }
 static int h_battery(void *u) { return s_hooks.battery ? s_hooks.battery() : -1; }
@@ -423,6 +428,7 @@ void script_init(jv_client_t *client)
                              .brightness = h_brightness, .mic_level = h_mic_level, .lib = h_lib,
                              .app_info = h_app_info, .app_file = h_app_file,
                              .sound_play = h_sound_play, .sound_stop = h_sound_stop,
+                             .sound_ms = h_sound_ms, .app_read = h_app_read,
                              .present = h_present, .text = h_text, .now_us = h_now_us, .imu = h_imu,
                              .mem_limit = 256 * 1024, .step_limit = 200000, .frame_step_limit = FRAME_STEPS};
     s_bs = badge_script_new(&h);

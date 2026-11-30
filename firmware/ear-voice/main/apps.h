@@ -36,3 +36,6 @@ char *apps_on_data(const char *name, const char *sha, size_t offset, const uint8
    no such app), and one of its files (malloc'd, a NUL after it; NULL: none). */
 int apps_memory_kb(const char *name);
 char *apps_file(const char *app, const char *path, size_t *len);
+/* n bytes of the app's file from offset into buf: how many were read, -1 when there is no such
+   file; buf NULL: its size. */
+long apps_read(const char *app, const char *path, size_t offset, void *buf, size_t n);
