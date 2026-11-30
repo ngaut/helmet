@@ -42,6 +42,7 @@ Double-click in Finder (Terminal opens; output also goes to `logs/`):
 | `17-multi-turn-test.command` | Experiment: thought wordings over 11-turn conversations → `logs/multi_turn.log` |
 | `22-update-from-github.command` | Updates this folder from GitHub (fast-forward only; the first run asks you to sign in to GitHub) |
 | `23-models.command` | Read-only: the models on this Mac, their sizes, and which ones Jarvis uses → `logs/models.log` |
+| `24-small-mac-setup.command` | A second Jarvis on a 16 GB Mac: the smaller Inkling (IQ2_M, 11.2 GB, lossy) and a higher GPU memory limit; asks before each change |
 
 Or from a terminal:
 
