@@ -186,9 +186,21 @@ def score_room(item, reply):
 
 
 class Side:
-    def __init__(self, label, url, model):
+    """One server. extra: request fields of its own (merged over [llm] extra; chat_template_kwargs
+    merged key by key); thought: whether it gets Jarvis's finished thought (Inkling's template)."""
+    def __init__(self, label, url, model, extra=None, thought=True):
         self.label, self.url, self.model = label, url.rstrip("/"), model
+        self.extra, self.thought = dict(extra or {}), thought
         self.rows = []
+
+
+def _extra(c, side, body, skip=()):
+    body.update({k: v for k, v in (c.get("extra") or {}).items() if k not in skip})
+    for k, v in side.extra.items():
+        if k == "chat_template_kwargs":
+            body[k] = {**(body.get(k) or {}), **v}
+        elif k not in skip:
+            body[k] = v
 
 
 def turn_body(cfg, side, user):
@@ -210,8 +222,8 @@ def turn_body(cfg, side, user):
     msgs.append({"role": "user", "content": text})
     body = {"model": side.model, "stream": True, "max_tokens": c["max_tokens"], "temperature": c["temperature"],
             "messages": msgs, "tools": [t for t in tools.schemas(CAPS) if t["function"]["name"] not in ("status_get", "time_now")]}
-    body.update(c.get("extra") or {})
-    thought = pick_thought(c, text)
+    _extra(c, side, body)
+    thought = pick_thought(c, text) if side.thought else ""
     if thought:
         body["chat_template_kwargs"] = {**(body.get("chat_template_kwargs") or {}), "jarvis_thought": thought}
     return body
@@ -227,7 +239,7 @@ def vision_body(cfg, side, item, jpg):
                          {"role": "user", "content": [
                              {"type": "text", "text": f'The user said: "{item["question"]}"\nWhat to look for: {item["question"]}'},
                              {"type": "image_url", "image_url": {"url": url}}]}]}
-    body.update(c.get("extra") or {})
+    _extra(c, side, body)
     return body
 
 
@@ -237,6 +249,8 @@ def think_body(cfg, side, prompt):
             "messages": [{"role": "user", "content": prompt}]}
     body.update({k: v for k, v in (c.get("extra") or {}).items() if k != "reasoning_effort"})
     body["reasoning_effort"] = "high"
+    if side.extra.get("chat_template_kwargs", {}).get("enable_thinking") is False:
+        body["chat_template_kwargs"] = {"enable_thinking": True}      # (thinking on, for this part)
     return body
 
 
@@ -349,8 +363,12 @@ if __name__ == "__main__":
     ap.add_argument("--think-runs", type=int, default=3)
     ap.add_argument("--out", default=str(ROOT / "logs" / "llm_ab.json"))
     ap.add_argument("--parts", default="turns,vision,thinking", help="any of turns, vision, thinking")
+    ap.add_argument("--b-extra", default="{}", help="B's own request fields, JSON (e.g. Qwen's "
+                    '{"chat_template_kwargs": {"enable_thinking": false}})')
+    ap.add_argument("--b-no-thought", action="store_true", help="B does not get Inkling's finished thought")
     a = ap.parse_args()
     cfg = config.load(a.config)
-    sides = [Side("A", cfg["llm"]["url"], cfg["llm"]["model"]), Side(a.b_label, a.b_url, a.b_model)]
+    sides = [Side("A", cfg["llm"]["url"], cfg["llm"]["model"]),
+             Side(a.b_label, a.b_url, a.b_model, json.loads(a.b_extra), not a.b_no_thought)]
     print(f"A = {sides[0].model} at {sides[0].url} (Jarvis's)\n{a.b_label} = {a.b_model} at {a.b_url}")
     asyncio.run(run(cfg, sides, a.runs, a.think_runs, a.out, a.parts.split(",")))

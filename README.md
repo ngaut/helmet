@@ -42,6 +42,7 @@ Double-click in Finder (Terminal opens; output also goes to `logs/`):
 | `17-multi-turn-test.command` | Experiment: thought wordings over 11-turn conversations → `logs/multi_turn.log` |
 | `22-update-from-github.command` | Updates this folder from GitHub (fast-forward only; the first run asks you to sign in to GitHub) |
 | `23-models.command` | Read-only: the models on this Mac, their sizes, and which ones Jarvis uses → `logs/models.log` |
+| `25-small-model-ab-test.command` | Compares Qwen3.5-4B (llama.cpp's llama-server, thinking off) with Inkling on Jarvis's own requests → `logs/llm_ab_small.log` |
 | `24-small-mac-setup.command` | A second Jarvis on a 16 GB Mac: a smaller, lossy Inkling (8-12 GB, unsloth UD-Q2_K_XL 9.1 GB recommended) and a higher GPU memory limit; asks before each change |
 
 Or from a terminal:
