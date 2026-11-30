@@ -516,7 +516,7 @@ int main(void)
     e = badge_script_load(s, "badpath", "app 'game' readfile('../x')");
     CHECK(e && strstr(e, "a path in the app"), "paths stay in the app: %s", e ? e : "");
     e = badge_script_load(s, "rfnoapp", "readfile('level.txt')");
-    CHECK(e && strstr(e, "only in an app"), "readfile outside an app: %s", e ? e : "");
+    CHECK(e && strstr(e, "files come from an app"), "readfile outside an app: %s", e ? e : "");
     reset();
     e = badge_script_load(s, "rfmiss", "app 'game' print(readfile('none.txt'))");
     CHECK(!e && strstr(logbuf, "nil\tno none.txt in the app game"), "a missing file: %s", logbuf);

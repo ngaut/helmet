@@ -295,9 +295,7 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None, origin="wearer", a
         tool_list = [t for t in tools.schemas(caps) if t["function"]["name"] not in STATUS_TOOLS] \
             + scripts.command_schemas(hv)              # what the badges' scripts added (command())
         if origin == "program":                        # a program's turn: its own permissions, no more
-            ok_tools = grants.tools_for(allowed) - grants.ADMIN_TOOLS
-            tool_list = [t for t in tool_list if t["function"]["name"] in ok_tools
-                         or t["function"]["name"].startswith("cmd_") and "commands" in allowed]
+            tool_list = [t for t in tool_list if grants.tool_ok(t["function"]["name"], allowed)]
         thought = pick_thought(cfg["llm"], text)
         m["tools"] = []
         done = False

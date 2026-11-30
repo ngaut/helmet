@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "server"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from test_e2e import check, results       # noqa: E402
-from jarvis import grants, scripts        # noqa: E402
+from jarvis import grants                 # noqa: E402
 
 
 def setup():
@@ -94,10 +94,12 @@ def main():
              ("tool", {"name": "look"}, "camera"), ("tool", {"name": "visor_set"}, "move"),
              ("tool", {"name": "badge_face"}, None), ("ask", {}, None), ("remember", {}, None), ("clock", {}, None)]
     check("each program call needs its permission; ask, remember, clock, the face and an empty command list need none",
-          all(scripts._needs(op, a) == w for op, a, w in needs))
+          all(grants.needed(op, a) == w for op, a, w in needs))
     check("a conversation a program starts: its tools follow its permissions, never the admin ones",
-          grants.tools_for({"move"}) >= {"visor_set", "turret_aim", "badge_show"} and "look" not in grants.tools_for({"move"})
-          and not grants.ADMIN_TOOLS & grants.tools_for(set(grants.PERMS)))
+          all(grants.tool_ok(t, {"move"}) for t in ("visor_set", "turret_aim", "badge_show"))
+          and not grants.tool_ok("look", {"move"}) and not grants.tool_ok("cmd_ping", {"move"})
+          and grants.tool_ok("cmd_ping", {"commands"})
+          and not any(grants.tool_ok(t, set(grants.PERMS)) for t in grants.ADMIN_TOOLS))
 
     # a grants file that cannot be read: nobody gets anything, and it is not overwritten
     d2, ctx2 = setup()

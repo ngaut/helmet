@@ -880,13 +880,21 @@ static int l_app(lua_State *L)
     return run_once(L, "./main.lua", chunk, text, len, missing);
 }
 
+/* Argument idx: a path in the running app (raises outside an app; `what` comes from one). */
+static const char *app_path(lua_State *L, int idx, const char *what)
+{
+    badge_script_t *s = self(L);
+    const char *path = luaL_checkstring(L, idx);
+    luaL_argcheck(L, badge_script_path_ok(path), idx, "a path in the app (letters, digits, _ - . and /)");
+    if (!s->app[0]) luaL_error(L, "%s come from an app (app(name))", what);
+    return path;
+}
+
 /* readfile(path) -> text | nil, error: a file of the app (levels, settings, words...). */
 static int l_readfile(lua_State *L)
 {
     badge_script_t *s = self(L);
-    const char *path = luaL_checkstring(L, 1);
-    luaL_argcheck(L, badge_script_path_ok(path), 1, "a path in the app (letters, digits, _ - . and /)");
-    if (!s->app[0]) return luaL_error(L, "readfile: only in an app (app(name))");
+    const char *path = app_path(L, 1, "files");
     size_t len = 0;
     char *text = s->h.app_file ? s->h.app_file(s->app, path, &len, s->h.user) : NULL;
     if (!text) {
@@ -1077,20 +1085,11 @@ static image_t *image_get(badge_script_t *s, const char *path, const char **why)
     return free_slot;
 }
 
-static const char *image_path(lua_State *L, int idx)
-{
-    badge_script_t *s = self(L);
-    const char *path = luaL_checkstring(L, idx);
-    luaL_argcheck(L, badge_script_path_ok(path), idx, "a path in the app (letters, digits, _ - . and /)");
-    if (!s->app[0]) luaL_error(L, "pictures come from an app (app(name))");
-    return path;
-}
-
 /* gfx.load(path) -> w, h | nil, error: decode it now (at the start: no pause later). */
 static int l_gfx_load(lua_State *L)
 {
     badge_script_t *s = self(L);
-    const char *path = image_path(L, 1), *why = NULL;
+    const char *path = app_path(L, 1, "pictures"), *why = NULL;
     image_t *im = image_get(s, path, &why);
     if (!im) {
         lua_pushnil(L);
@@ -1106,7 +1105,7 @@ static int l_gfx_load(lua_State *L)
    a sprite sheet) with its top-left at x, y; transparent parts let what is below show. */
 static int l_gfx_image(lua_State *L)
 {
-    const char *path = image_path(L, 1), *why = NULL;
+    const char *path = app_path(L, 1, "pictures"), *why = NULL;
     lua_Integer x = luaL_checkinteger(L, 2), y = luaL_checkinteger(L, 3);
     badge_script_t *s = fb_of(L);
     image_t *im = image_get(s, path, &why);
@@ -1163,8 +1162,7 @@ static void sound_forget(badge_script_t *s, int id)
 static int l_sound_play(lua_State *L)
 {
     badge_script_t *s = self(L);
-    const char *path = luaL_checkstring(L, 1);
-    luaL_argcheck(L, badge_script_path_ok(path), 1, "a path in the app (letters, digits, _ - . and /)");
+    const char *path = app_path(L, 1, "sounds");
     int volume = 100;
     bool loop = false;
     if (!lua_isnoneornil(L, 2)) {
@@ -1175,7 +1173,6 @@ static int l_sound_play(lua_State *L)
         loop = lua_toboolean(L, -1);
         lua_pop(L, 2);
     }
-    if (!s->app[0]) return luaL_error(L, "sounds come from an app (app(name))");
     if (!s->h.sound_play) {
         lua_pushnil(L);
         lua_pushstring(L, "this badge plays no sounds");

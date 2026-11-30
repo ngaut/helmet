@@ -178,7 +178,7 @@ def compare(paths):
     row("turns: done, ms", [r["turns"]["done_ms"] for r in rs])
     for k in rs[0]["prefill"]:
         row(f"cold prefill {k}, ms", [r["prefill"][k]["ms"] for r in rs])
-        row(f"  tokens per second", [r["prefill"][k]["tok_s"] for r in rs])
+        row("  tokens per second", [r["prefill"][k]["tok_s"] for r in rs])
     row("decode, tokens per second", [r["decode"]["tok_s"] for r in rs])
     row("vision: first text, ms", [r["vision"]["first_ms"] for r in rs])
     row("vision: done, ms", [r["vision"]["done_ms"] for r in rs])

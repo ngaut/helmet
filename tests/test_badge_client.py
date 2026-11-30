@@ -432,7 +432,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         out = {"files": sorted(sess.files or {}), "hash_ok": sess.script_hash == js.sha(js.HOME + prog),
                "home": sess.script_home}
         seq = ctx["turn_seq"]
-        async with http.post(f"http://127.0.0.1:{JV}/api/say", json={"session": sess.id, "text": "show a countdown"}) as r:
+        async with http.post(f"http://127.0.0.1:{JV}/api/say", json={"session": sess.id, "text": "show a countdown"}):
             pass
         for _ in range(100):
             if ctx["turn_seq"] > seq:
@@ -448,13 +448,13 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         out["zh_ok"] = await execute(hv, "badge_show", json.dumps({"kind": "card", "title": "专注时间到了", "text": "OK"}))
         out["bad"] = await execute(hv, "badge_show", json.dumps({"kind": "countdown"}))
         async with http.post(f"http://127.0.0.1:{JV}/api/script-msg",
-                             json={"helmet": "main", "node": "left-badge", "data": {"mine": True}}) as r:
+                             json={"helmet": "main", "node": "left-badge", "data": {"mine": True}}):
             pass
         await asyncio.sleep(0.3)
         out["card"] = await execute(hv, "badge_show", json.dumps({"kind": "card", "title": "Hello", "text": "under the program"}))
         await asyncio.sleep(0.3)
         async with http.post(f"http://127.0.0.1:{JV}/api/script-msg",
-                             json={"helmet": "main", "node": "left-badge", "data": {"release": True}}) as r:
+                             json={"helmet": "main", "node": "left-badge", "data": {"release": True}}):
             pass
         for _ in range(100):                                        # the tap comes at 9 s
             if sess.widget is None:
@@ -782,7 +782,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         # Jarvis's code, not its model); a no grants nothing; a standing instruction's turn asks nobody
         async def wearer_says(text):
             seq = ctx["turn_seq"]
-            async with http.post(f"http://127.0.0.1:{JV}/api/say", json={"session": sess.id, "text": text}) as r:
+            async with http.post(f"http://127.0.0.1:{JV}/api/say", json={"session": sess.id, "text": text}):
                 pass
             for _ in range(100):
                 if ctx["turn_seq"] > seq:

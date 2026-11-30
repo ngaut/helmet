@@ -185,60 +185,59 @@ def _check(name, args):
     return clean
 
 
+def _parse(arguments):
+    args = json.loads(arguments) if isinstance(arguments, str) and arguments.strip() else (arguments or {})
+    if not isinstance(args, dict):
+        raise ValueError("arguments must be an object")
+    return args
+
+
+async def _jarvis_side(session, name, args):
+    """The tools Jarvis carries out itself (on the Mac), or None for one a helmet node does."""
+    from . import badge_tools, scripts             # (they import tools' users: imported here, not at the top)
+    if name in standing.SPECS:
+        return standing.tool(session, name, args)
+    if name == "badge_show":
+        return await scripts.show(session, args)
+    if name == "badge_app":
+        return await badge_tools.app_tool(session, args)
+    if name == "badge_permissions":
+        return await badge_tools.permissions_tool(session, args)
+    if name == "badge_program":
+        return await scripts.program(session, str(args["request"]), bool(args.get("reset")), args.get("allow") or ())
+    return None
+
+
+JARVIS_SIDE = {"badge_show", "badge_app", "badge_permissions", "badge_program", *standing.SPECS}
+
+
 async def execute(session, name, arguments):
     """Return the result handed back to the LLM (a dict). Errors are dicts too, so Jarvis can say them."""
     who, allowed = grants.origin.get()
-    if who == "program" and name.startswith("cmd_") and "commands" not in allowed:
+    if who == "program" and not grants.tool_ok(name, allowed):
         return {"ok": False, "error": f"a conversation the badge program started may not use {name}"}
     if name.startswith("cmd_") and hasattr(session, "ctx"):        # a command of a badge's script
         from . import scripts
         try:
-            args = json.loads(arguments) if isinstance(arguments, str) and arguments.strip() else (arguments or {})
-        except json.JSONDecodeError:
+            args = _parse(arguments)
+        except (ValueError, json.JSONDecodeError):
             args = {}
-        return await scripts.invoke(session, name, args if isinstance(args, dict) else {})
-    who, allowed = grants.origin.get()
-    if who == "program" and (name in grants.ADMIN_TOOLS or name not in grants.tools_for(allowed)
-                             and not (name.startswith("cmd_") and "commands" in allowed)):
-        return {"ok": False, "error": f"a conversation the badge program started may not use {name}"}
+        return await scripts.invoke(session, name, args)
     if name not in SPECS:
         return {"ok": False, "error": f"no such tool: {name}"}
     spec = SPECS[name]
     if spec["cap"] and spec["cap"] not in session.caps:
         return {"ok": False, "error": "this part is not installed on the helmet"}
     try:
-        args = json.loads(arguments) if isinstance(arguments, str) and arguments.strip() else (arguments or {})
-        if not isinstance(args, dict):
-            raise ValueError("arguments must be an object")
-        args = _check(name, args)
+        args = _check(name, _parse(arguments))
     except (ValueError, TypeError, json.JSONDecodeError) as e:
         return {"ok": False, "error": str(e)}
     if name == "status_get":
         return {"ok": True, **session.state, "parts_online": sorted(session.caps)}
     if name == "time_now":
         return {"ok": True, "now": datetime.datetime.now().strftime("%Y-%m-%d %H:%M %A")}
-    if name in standing.SPECS:
+    if name in JARVIS_SIDE:
         if not hasattr(session, "ctx"):
             return {"ok": False, "error": "not available here"}
-        return standing.tool(session, name, args)
-    if name == "badge_show":
-        if not hasattr(session, "ctx"):
-            return {"ok": False, "error": "not available here"}
-        from . import scripts
-        return await scripts.show(session, args)
-    if name == "badge_app":
-        if not hasattr(session, "ctx"):
-            return {"ok": False, "error": "not available here"}
-        from . import scripts
-        return await scripts.app_tool(session, args)
-    if name == "badge_permissions":
-        if not hasattr(session, "ctx"):
-            return {"ok": False, "error": "not available here"}
-        from . import scripts
-        return await scripts.permissions_tool(session, args)
-    if name == "badge_program":
-        if not hasattr(session, "ctx"):
-            return {"ok": False, "error": "not available here"}
-        from . import scripts                        # (scripts imports nothing of ours that imports tools)
-        return await scripts.program(session, str(args["request"]), bool(args.get("reset")), args.get("allow") or ())
+        return await _jarvis_side(session, name, args)
     return await session.call(name, args)

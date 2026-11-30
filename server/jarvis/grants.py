@@ -179,12 +179,6 @@ def set_program(ctx, code, allow, node=""):
     _save(ctx)
 
 
-def forget_program(ctx, code):
-    g = _load(ctx)
-    if g["programs"].pop(_sha(code), None) is not None:
-        _save(ctx)
-
-
 def grant_app(ctx, name, perms):
     g = _load(ctx)
     g["apps"][name] = clean(set(g["apps"].get(name, [])) | set(perms))
@@ -230,22 +224,41 @@ def confirm(ctx, helmet, text):
             + (f" (call badge_app run for {p['app']} again if that is what they asked for)." if p["app"] else "."))
 
 
-def revoke(ctx, sess_code, app, perms):
-    """Take perms back from the app `app`, or (app None) from the program `sess_code`. Returns
-    what it may still do."""
+def revoke(ctx, code, app, perms):
+    """Take perms back from the app `app`, or (app None) from the program `code` (the badge's file).
+    Returns what it may still do."""
     g = _load(ctx)
     if app:
         g["apps"][app] = clean(set(g["apps"].get(app, [])) - set(perms))
         _save(ctx)
         return app_allowed(ctx, app)
-    left = clean(of_code(ctx, sess_code, sess_code) - set(perms))
-    set_program(ctx, sess_code, left)
+    left = clean(of_code(ctx, code, code) - set(perms))
+    set_program(ctx, code, left)
     return set(left)
 
 
 def tools_for(allowed):
-    """The tools a turn a program started may use."""
+    """The tools a turn a program started may use (its commands aside: tool_ok)."""
     out = set(FREE_TOOLS)
     for p in allowed:
         out |= PERM_TOOLS.get(p, set())
-    return out
+    return out - ADMIN_TOOLS
+
+
+def tool_ok(name, allowed):
+    """May a turn a program with `allowed` started use the tool `name`?"""
+    if name.startswith("cmd_"):
+        return "commands" in allowed
+    return name in tools_for(allowed)
+
+
+def needed(op, args):
+    """The permission a program's call (script_call op, args) needs, or None."""
+    if op == "tool":
+        name = str(args.get("name", ""))
+        return next((p for p, t in PERM_TOOLS.items() if name in t), None)
+    if op == "picture":
+        return "camera" if str(args.get("source", "")) == "camera" else "internet"
+    if op == "commands" and not args.get("list"):
+        return None                                  # (none: every program says so when it comes online)
+    return {"say": "speak", "turn": "converse", "fetch": "internet", "commands": "commands"}.get(op)
