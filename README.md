@@ -2,6 +2,7 @@
 
 The project lives at github.com/ngaut/helmet (private): this software, and the helmet's CAD in `cad/`
 (parametric shell, visor drive, turret, checks; `cad/README.md`). On the Mac, `22-update-from-github.command`
+| `23-models.command` | Read-only: the models on this Mac, their sizes, and which ones Jarvis uses → `logs/models.log` |
 brings this folder up to date.
 
 Runs "the helmet speaks → Jarvis answers → the visor moves" on a Mac, with no hardware. Architecture: project doc `system_architecture.md`; measurements: `m0_results.md`; protocol: `protocol/PROTOCOL.md`.
@@ -40,6 +41,7 @@ Double-click in Finder (Terminal opens; output also goes to `logs/`):
 | `16-cache-diag.command` | Read-only: where the next prompt stops matching Splash's cache → `logs/cache_diag.log` |
 | `17-multi-turn-test.command` | Experiment: thought wordings over 11-turn conversations → `logs/multi_turn.log` |
 | `22-update-from-github.command` | Updates this folder from GitHub (fast-forward only; the first run asks you to sign in to GitHub) |
+| `23-models.command` | Read-only: the models on this Mac, their sizes, and which ones Jarvis uses → `logs/models.log` |
 
 Or from a terminal:
 
