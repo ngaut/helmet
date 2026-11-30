@@ -44,7 +44,8 @@ badge_apps/<name>/          name: a-z, 0-9 and _ (24 at most)
   `sound.playing([id])`, `on("sound_done", function(id) ... end)`. They pause while the wearer
   talks or Jarvis speaks, and stop when the program goes. The speaker's queue is kept about a
   quarter of a second ahead while sounds play, so an effect starts within about that.
-- Videos are converted on the Mac (this needs ffmpeg: `brew install ffmpeg`) and keep their
+- Videos are converted on the Mac with ffmpeg (`brew install ffmpeg`, or the copy in the
+  imageio-ffmpeg package: `pip install imageio-ffmpeg` in Jarvis's .venv) and keep their
   names: JPEG frames that fit in 240 x 240 (or `max_side`), at most `video_fps` a second (default
   15, up to 30), with the sound as IMA ADPCM, about 100 KB a second in all (12 MB, a file's limit,
   is about 2 minutes). The badge reads a video from flash a frame at a time:

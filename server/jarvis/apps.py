@@ -12,12 +12,13 @@ An app is a folder on this machine (server.apps_dir, default badge_apps/):
         sounds                  .wav .mp3 .m4a .aac .ogg .opus .flac .aiff .caf: converted to IMA
                                 ADPCM, 16 kHz mono (WAV, keeping their names; 4 minutes at most).
                                 sound.play("boom.mp3") plays one. A 16-bit WAV converts here; the
-                                others need ffmpeg or macOS's afconvert.
+                                others need ffmpeg (as for videos) or macOS's afconvert.
         videos                  .mp4 .mov .m4v .webm .mkv .avi: converted to the badge's video
                                 format (media_video.h: JPEG frames, at most 240 x 240 and 15 a
                                 second, and the sound as IMA ADPCM), keeping their names.
                                 video.play("intro.mp4") starts one, gfx.video(id, x, y) draws it.
-                                Needs ffmpeg (brew install ffmpeg).
+                                Needs ffmpeg: on the PATH (brew install ffmpeg), or the copy in
+                                the imageio-ffmpeg package (pip install imageio-ffmpeg).
         anything else           data the app reads with readfile(path)
         app.json                optional: {"memory_kb": 1024, "version": "2", "max_side": 240,
                                 "video_fps": 15, "permissions": ["internet", "speak"]}
@@ -270,18 +271,18 @@ def _decoded(data, suffix):
     with tempfile.TemporaryDirectory() as d:
         src, dst = Path(d) / f"in{suffix}", Path(d) / "out.wav"
         src.write_bytes(data)
-        if shutil.which("ffmpeg"):
-            cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(src), "-ac", "1", "-ar", str(RATE), "-c:a", "pcm_s16le", str(dst)]
+        if ffmpeg_path():
+            cmd = [ffmpeg_path(), "-v", "error", "-y", "-i", str(src), "-ac", "1", "-ar", str(RATE), "-c:a", "pcm_s16le", str(dst)]
         elif shutil.which("afconvert"):
             cmd = ["afconvert", "-f", "WAVE", "-d", f"LEI16@{RATE}", "-c", "1", str(src), str(dst)]
         else:
             raise ValueError("converting this sound needs ffmpeg (or macOS's afconvert); a 16-bit WAV needs neither")
         r = subprocess.run(cmd, capture_output=True, timeout=120)
         if r.returncode or not dst.is_file():
-            raise ValueError(f"not a sound {cmd[0]} reads ({r.stderr.decode(errors='replace').strip()[:120]})")
+            raise ValueError(f"not a sound {Path(cmd[0]).name} reads ({r.stderr.decode(errors='replace').strip()[:120]})")
         with wave.open(str(dst)) as w:
             if w.getnchannels() != 1 or w.getframerate() != RATE or w.getsampwidth() != 2:
-                raise ValueError(f"{cmd[0]} did not make 16 kHz mono")
+                raise ValueError(f"{Path(cmd[0]).name} did not make 16 kHz mono")
             return np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").copy()
 
 
@@ -300,11 +301,25 @@ def _sound(data, suffix):
 
 
 # ---------------------------------------------------------------- videos (media_video.h)
-def _ffmpeg():
+def ffmpeg_path():
+    """ffmpeg: the one on the PATH, else the copy that comes with the imageio-ffmpeg package (if
+    installed); None when there is neither."""
     import shutil
-    if not shutil.which("ffmpeg"):
-        raise ValueError("converting a video needs ffmpeg (brew install ffmpeg)")
-    return "ffmpeg"
+    found = shutil.which("ffmpeg")
+    if not found:
+        try:
+            import imageio_ffmpeg
+            found = imageio_ffmpeg.get_ffmpeg_exe()
+        except Exception:                   # noqa: BLE001 (not installed, or no binary for this machine)
+            found = None
+    return found
+
+
+def _ffmpeg():
+    found = ffmpeg_path()
+    if not found:
+        raise ValueError("converting a video needs ffmpeg (pip install imageio-ffmpeg, or brew install ffmpeg)")
+    return found
 
 
 def _source_fps(src):
