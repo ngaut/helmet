@@ -8,7 +8,7 @@ admin_from_lan = false    # admin page / API are localhost-only (they show conve
 
 [llm]                     # your existing OpenAI-compatible LLM server
 url = "http://127.0.0.1:8000/v1"
-model = "nokeepai/Inkling-2-Mini-Prime-GGUF:Q4_K_M"   # Splash serves it (15-splash-fast.command); was unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M
+model = "nokeepai/Inkling-2-Mini-Prime-GGUF:Q4_K_M"   # Splash serves it (15-splash-fast.command); Prime v1.1 since 2026-11-29 (the repo holds only v1.1 files); was unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M
 temperature = 0.6
 max_tokens = 16384        # reasoning counts too; Inkling reasons at length, so leave plenty of room
 history_tokens = 32000    # about how much of the conversation Jarvis remembers, in tokens (Splash's context is 1,010,000); past it, trimmed to the newest half at once

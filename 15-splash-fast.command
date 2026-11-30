@@ -9,8 +9,10 @@
 #       request waits about 1 s (longer if macOS dropped the files from memory) while it loads them
 #       again. Off keeps the model loaded; the Mac has 128 GB.
 # The model is [llm] model in config.toml (since 2026-11-28 Inkling-2-Mini-Prime: the original model
-# plus a small LoRA against thinking loops; logs/llm_ab_run*.log). A model not yet downloaded is
-# downloaded first. Inkling is unavailable for about a minute (longer while downloading).
+# plus a small LoRA against thinking loops; logs/llm_ab_run*.log; v1.1 since 2026-11-29, taken
+# untested: its own numbers are loops 1.6% -> 0.8%, median thinking 318 -> 137 tokens). Splash follows
+# the repository's default branch, so a newer upload is downloaded on the next start, as is a model
+# not yet downloaded. Inkling is unavailable for about a minute (longer while downloading).
 # Splash then keeps running in this window (log: logs/splash.log). Close the window to stop it.
 cd "$(dirname "$0")"
 export PATH="$HOME/.local/bin:$HOME/.homebrew/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"

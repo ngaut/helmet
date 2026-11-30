@@ -240,6 +240,11 @@ button pairs with it directly. Build, host test and flashing: `firmware/ear-moti
 
 In `config.toml`:
 
+- `[llm] model`: `nokeepai/Inkling-2-Mini-Prime-GGUF:Q4_K_M`. Prime v1.1 since 2026-11-29: the same
+  26.4B MoE (3.4B active), a retrained Prime add-on against thinking loops (by its developer: loops
+  1.6% -> 0.8% of 640 held-out runs, median thinking 318 -> 137 tokens, 15/15 hard debugging tasks);
+  Q4_K_M is 17.78 GB. Taken without our own A/B test. Splash follows the repository's default branch:
+  restarting it with `15-splash-fast.command` downloads the new file.
 - `[asr] model`: e.g. `mlx-community/Qwen3-ASR-1.7B-8bit` (more accurate, slower).
 - Jarvis speaks English by default and switches to the wearer's language when spoken to in another one (`lang_code = "auto"` lets the TTS follow).
 - `[tts] model`, `voice`, `instruct`:
