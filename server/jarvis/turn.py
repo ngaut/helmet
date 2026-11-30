@@ -281,6 +281,9 @@ async def run_turn(sess, ctx, text=None, pcm=None, eyes=None, origin="wearer", a
         status_text = getattr(sess, "turn_status", None) if pcm is not None else None
         sess.turn_status = None
         status = {"role": "system", "content": status_text or live_status(hv, caps)}
+        agreed = grants.confirm(ctx, sess.helmet, text) if origin == "wearer" else None
+        if agreed:                                   # a permission Jarvis asked for: the wearer's answer
+            status["content"] += " " + agreed
         new = [status, {"role": "user", "content": text}]   # what history keeps: text only
         seen = []                                            # the camera frame, sent but not kept
         if eyes:

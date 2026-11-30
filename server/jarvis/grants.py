@@ -14,13 +14,15 @@ nothing that reaches beyond the badge unless it was granted. Six permissions:
 Free: what stays on the badge (screen, lights, sound, touch, IMU, timers), ask() (the local model,
 no tools), send(), status(), clock(), and remember() / recall(), which each program keeps apart.
 
-Who grants (only in a turn the wearer started, by voice or text; never in a turn a program or a
-standing instruction started, so neither a program nor text it passed on can grant itself more):
-    - a program Jarvis writes: what the wearer asked for (badge_program's allow), on top of what
-      the program it replaces had;
-    - an app: what its app.json declares ("permissions": [...]), once the wearer agreed
-      (badge_app run with allow); an update that declares more asks again; it never gets more
-      than it declares;
+Who grants:
+    - a program Jarvis writes: what the wearer asked for (badge_program's allow, taken only in a
+      turn the wearer started, not one a program or a standing instruction started), on top of what
+      the program it replaces had (not what an app it replaces had);
+    - an app: what its app.json declares ("permissions": [...]), when the wearer says yes: badge_app
+      run answers needs_permission, Jarvis asks, and the wearer's next words grant it only if they
+      are a plain yes (confirm(); decided here, not by the model). An update that declares more
+      asks again; it never gets more than it declares; removing the app drops its grants;
+    - more for the running program (badge_permissions grant): the same spoken yes;
     - the admin API (local only): everything, unless the request names less;
     - a program file edited by hand on the Mac (badge_scripts/<helmet>/<node>.lua, a program
       Jarvis has no record of): everything, as the Mac is the owner's. This also covers programs
@@ -35,6 +37,7 @@ import contextvars
 import hashlib
 import json
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -126,24 +129,27 @@ def app_allowed(ctx, name):
     return app_declared(ctx, name) & set(_load(ctx)["apps"].get(name, []))
 
 
-def recorded(ctx, code):
-    """What the program `code` was granted: its record, or the app it launches; None if neither."""
+def recorded(ctx, code, apps=True):
+    """What the program `code` was granted: its record, or (apps) the app it launches; None if
+    neither."""
     if not code:
         return set()
     rec = _load(ctx)["programs"].get(_sha(code))
     if rec is not None:
         return set(rec.get("allow", []))
-    name = launched_app(code)
+    name = launched_app(code) if apps else None
     return app_allowed(ctx, name) if name else None
 
 
 def of_code(ctx, code, owner_file=None):
     """What the program `code` may do. owner_file: the badge's program file on the Mac; that file,
-    with no record, is the owner's own: everything."""
+    with no record, is the owner's own: everything (not while grants.json is unreadable: then its
+    records are unknown, and a restricted program would get everything)."""
     got = recorded(ctx, code)
     if got is not None:
         return got
-    return set(PERMS) if owner_file is not None and code == owner_file else set()
+    owners = owner_file is not None and code == owner_file and not _load(ctx).get("broken")
+    return set(PERMS) if owners else set()
 
 
 def running(ctx, sess):
@@ -183,6 +189,45 @@ def grant_app(ctx, name, perms):
     g = _load(ctx)
     g["apps"][name] = clean(set(g["apps"].get(name, [])) | set(perms))
     _save(ctx)
+
+
+def drop_app(ctx, name):
+    """The app is gone: so are its grants (another app may come under its name)."""
+    g = _load(ctx)
+    if g["apps"].pop(name, None) is not None:
+        _save(ctx)
+
+
+# A grant the wearer is asked to confirm: Jarvis says what the app (or the program) wants, and only
+# the wearer's next words, if they are a plain yes, grant it. Decided here, not by the model, so
+# text a program passed on cannot talk Jarvis into granting.
+_YES_WORD = (r"(yes|yeah|yep|sure|ok|okay|go ahead|do it|allow it|allow|fine|是|是的|对|好|好的|好吧|可以|行|同意|"
+             r"允许|没问题|嗯|给它|给吧)")
+YES = re.compile(rf"\s*{_YES_WORD}([\s,.!。！，~]*{_YES_WORD})?[\s,.!。！，~]*(please|jarvis|贾维斯|吧|呀|的)?[\s.!。！]*", re.I)
+CONFIRM_S = 120
+
+
+def ask(ctx, helmet, app, code, perms):
+    """Ask the wearer for perms for the app `app` (or the program `code`): until their next words."""
+    ctx.setdefault("pending_grants", {})[helmet] = {"app": app, "code": code, "perms": clean(perms), "t": time.time()}
+
+
+def confirm(ctx, helmet, text):
+    """At the start of the wearer's turn: grant what was asked if their words are a yes. A line for
+    the model about it, or None when nothing was pending."""
+    p = ctx.get("pending_grants", {}).pop(helmet, None)
+    if not p or time.time() - p["t"] > CONFIRM_S:
+        return None
+    who = f"the app {p['app']}" if p["app"] else "the badge's program"
+    if not YES.fullmatch(text or ""):
+        return f"The wearer did not grant {who} {', '.join(p['perms'])} (no plain yes): nothing was granted."
+    if p["app"]:
+        grant_app(ctx, p["app"], set(p["perms"]) & app_declared(ctx, p["app"]))
+    else:
+        set_program(ctx, p["code"], of_code(ctx, p["code"], p["code"]) | set(p["perms"]))
+    log.info("%s: the wearer granted %s %s", helmet, who, ", ".join(p["perms"]))
+    return (f"The wearer just said yes: {who} may now use {', '.join(p['perms'])}"
+            + (f" (call badge_app run for {p['app']} again if that is what they asked for)." if p["app"] else "."))
 
 
 def revoke(ctx, sess_code, app, perms):

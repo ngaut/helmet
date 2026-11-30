@@ -29,8 +29,10 @@ badge_apps/<name>/          name: a-z, 0-9 and _ (24 at most)
 - Permissions (`server/jarvis/grants.py`): an app may do through Jarvis only what `permissions`
   declares and the wearer agreed to: `camera` (look, camera pictures), `move` (visor, turret),
   `internet` (fetch, web pictures), `speak` (say), `converse` (tell), `commands` (new voice
-  commands). The first run, or an update that declares more, has Jarvis ask the wearer; a call
-  without the permission fails (its callback gets nil and an error). The screen, lights, sound,
+  commands). The first run, or an update that declares more, has Jarvis ask the wearer, and only
+  their next words grant it, if they are a plain yes ("yes", "可以", "好的"...; decided by Jarvis's
+  code, not its model). A call without the permission fails (its callback gets nil and an error).
+  Removing the app drops its grants. The screen, lights, sound,
   touch, head motion, timers, ask() and remember() need none; an app's remember() is its own.
   The admin API's run grants what the app declares.
 - Memory: Lua gets `memory_kb` (default 256 KB, at most 2048); pictures have their own 2 MB.

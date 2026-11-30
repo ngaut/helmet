@@ -383,6 +383,9 @@ async def sync(sess, ctx):
             why = await remove(sess, ctx, name)
             log.info("%s/%s: app %s removed (its folder is gone)%s", sess.helmet, sess.node, name,
                      f": {why}" if why else "")
+            if not why:
+                from . import grants
+                grants.drop_app(ctx, name)
             continue
         b = await build_async(ctx, name)
         if b.error or sess.apps.get(name) == b.hash:

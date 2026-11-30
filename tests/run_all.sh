@@ -7,6 +7,7 @@ cd "$(dirname "$0")/.."
 python3 tests/test_e2e.py | tail -1
 python3 tests/test_badge_client.py | tail -1
 python3 tests/test_standing.py | tail -1
+python3 tests/test_grants.py | tail -1
 python3 tests/test_sim_web.py | tail -1
 python3 tests/test_sim_virtual.py | tail -1
 python3 tests/test_extension.py | tail -2 | head -1

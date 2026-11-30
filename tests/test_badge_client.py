@@ -754,13 +754,30 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         out["by_program"] = await asyncio.create_task(in_origin("program", jgrants.PERMS, lambda: execute(
             hv, "badge_program", json.dumps({"request": "make the badge show a happy face", "allow": ["internet"]}))))
         out["gen_note"] = "does NOT have permission" in (fake["program_requests"][0]["system"] if fake["program_requests"] else "")
-        # an app: what its app.json declares, once the wearer agreed; revoked; granted back
+        # an app: what its app.json declares, once the wearer said yes (their next words, decided by
+        # Jarvis's code, not its model); a no grants nothing; a standing instruction's turn asks nobody
+        async def wearer_says(text):
+            seq = ctx["turn_seq"]
+            async with http.post(f"http://127.0.0.1:{JV}/api/say", json={"session": sess.id, "text": text}) as r:
+                pass
+            for _ in range(100):
+                if ctx["turn_seq"] > seq:
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.2)
         out["app_ask"] = await asyncio.create_task(in_origin("wearer", jgrants.PERMS, lambda: execute(
             hv, "badge_app", json.dumps({"action": "run", "name": "netapp"}))))
+        await wearer_says("不行")
+        out["after_no"] = sorted(jgrants.app_allowed(ctx, "netapp"))
+        ctx.pop("pending_grants", None)
         out["app_standing"] = await asyncio.create_task(in_origin("standing", jgrants.PERMS, lambda: execute(
-            hv, "badge_app", json.dumps({"action": "run", "name": "netapp", "allow": ["internet", "speak"]}))))
+            hv, "badge_app", json.dumps({"action": "run", "name": "netapp"}))))
+        out["standing_pending"] = bool(ctx.get("pending_grants"))
+        await asyncio.create_task(in_origin("wearer", jgrants.PERMS, lambda: execute(
+            hv, "badge_app", json.dumps({"action": "run", "name": "netapp"}))))
+        await wearer_says("可以")
         out["app_yes"] = await asyncio.create_task(in_origin("wearer", jgrants.PERMS, lambda: execute(
-            hv, "badge_app", json.dumps({"action": "run", "name": "netapp", "allow": ["internet", "speak", "camera"]}))))
+            hv, "badge_app", json.dumps({"action": "run", "name": "netapp"}))))
         ctx["script_events"].clear()
         async with http.post(f"http://127.0.0.1:{JV}/api/script-msg", json={"helmet": "main", "node": "left-badge",
                                                                           "data": {}}) as r:
@@ -777,7 +794,10 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         out["revoked_denied"] = denied()
         out["grant_by_program"] = await asyncio.create_task(in_origin("program", ["internet"], lambda: execute(
             hv, "badge_permissions", json.dumps({"action": "grant", "permissions": ["internet"]}))))
-        out["grant_back"] = await execute(hv, "badge_permissions", json.dumps({"action": "grant", "permissions": ["internet"]}))
+        out["grant_asked"] = await execute(hv, "badge_permissions", json.dumps({"action": "grant", "permissions": ["internet"]}))
+        out["grant_pending"] = sorted(jgrants.app_allowed(ctx, "netapp"))
+        await wearer_says("yes, go ahead")
+        out["grant_back"] = sorted(jgrants.app_allowed(ctx, "netapp"))
         out["mem"] = sorted(p.name for p in (sdir / "main").glob("*.memory.json"))
         # badge_show's spoken end is Jarvis's own words: said even for a program without speak
         shutil.copytree(ROOT / "badge_scripts" / "lib", sdir / "lib")
@@ -791,6 +811,9 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
         out["show_denied"] = denied()
         out["show_said"] = (next((e["data"] for e in ctx["script_events"] if e["name"] == "call:say"), {}) or {}).get("args")
         shutil.rmtree(sdir / "lib")
+        # an app removed takes its grants with it: another app may come under its name
+        out["removed"] = await execute(hv, "badge_app", json.dumps({"action": "remove", "name": "netapp"}))
+        out["grants_left"] = jgrants._load(ctx)["apps"].get("netapp")
         return out
     netapp = adir / "netapp"
     netapp.mkdir(parents=True)
@@ -798,7 +821,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     (netapp / "main.lua").write_text("on('message', function() fetch('https://example.com/y', function() end) "
                                      "remember('mine', 1) end)\n")
     (sdir / "main" / "left-badge.lua").unlink(missing_ok=True)
-    pr, pout, perr = await script_run(36, perms_run, env=dict(aenv, JV_FILES_DIR=str(tmp / 'perm_files')))
+    pr, pout, perr = await script_run(45, perms_run, env=dict(aenv, JV_FILES_DIR=str(tmp / 'perm_files')))
     check("a program granted nothing (the admin API naming none): say, fetch, visor, tell, the camera and "
           "commands are refused; ask() and remember() are free",
           pr.get("none_push") == 200 and pr.get("none") == ["camera", "commands", "converse", "internet", "move", "speak"]
@@ -820,17 +843,21 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
           and pr.get("by_standing", {}).get("permissions") == ["camera"]
           and not pr.get("by_program", {}).get("ok") and pr.get("gen_note"),
           {k: pr.get(k) for k in ("by_wearer", "by_standing", "by_program", "gen_note")})
-    check("an app asks for what it declares: refused until the wearer agrees (not in a standing "
-          "instruction's turn), then it gets that and no more (camera was not declared)",
-          pr.get("app_ask", {}).get("needs_permission") == ["internet", "speak"]
-          and pr.get("app_standing", {}).get("needs_permission") == ["internet", "speak"]
+    check("an app asks for what it declares; the wearer's next words decide: a no grants nothing, a "
+          "standing instruction's turn asks nobody, a yes grants what it declared",
+          pr.get("app_ask", {}).get("needs_permission") == ["internet", "speak"] and pr.get("after_no") == []
+          and pr.get("app_standing", {}).get("needs_permission") == ["internet", "speak"] and not pr.get("standing_pending")
           and pr.get("app_yes", {}).get("ok") and pr["app_yes"].get("permissions") == ["internet", "speak"]
           and pr.get("app_denied") == [] and pr.get("list", {}).get("granted") == ["internet", "speak"],
-          {k: pr.get(k) for k in ("app_ask", "app_standing", "app_yes", "app_denied", "list")})
-    check("the wearer takes internet back: refused again; a program cannot grant it back, the wearer can",
+          {k: pr.get(k) for k in ("app_ask", "after_no", "app_standing", "standing_pending", "app_yes", "app_denied", "list")})
+    check("the wearer takes internet back: refused again; a program cannot grant it back; asked again, "
+          "it comes back only with the wearer's yes",
           pr.get("revoke", {}).get("granted") == ["speak"] and pr.get("revoked_denied") == ["internet"]
-          and not pr.get("grant_by_program", {}).get("ok") and pr.get("grant_back", {}).get("granted") == ["internet", "speak"],
-          {k: pr.get(k) for k in ("revoke", "revoked_denied", "grant_by_program", "grant_back")})
+          and not pr.get("grant_by_program", {}).get("ok") and pr.get("grant_asked", {}).get("asked") == ["internet"]
+          and pr.get("grant_pending") == ["speak"] and pr.get("grant_back") == ["internet", "speak"],
+          {k: pr.get(k) for k in ("revoke", "revoked_denied", "grant_by_program", "grant_asked", "grant_pending", "grant_back")})
+    check("removing an app drops its grants", pr.get("removed", {}).get("ok") and pr.get("grants_left") is None,
+          (pr.get("removed"), pr.get("grants_left")))
     check("an app keeps its own memory, apart from the badge's programs'",
           "left-badge.app-netapp.memory.json" in pr.get("mem", []) and "left-badge.memory.json" in pr.get("mem", []),
           pr.get("mem"))

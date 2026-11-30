@@ -237,6 +237,9 @@ async def sync(sess, ctx):
     have = getattr(sess, "script_hash", None)
     if have is None:
         return
+    code = wanted(ctx, sess.helmet, sess.node)
+    if have and sha(compose(ctx, sess, code)) == have:   # what it runs now, before any wait: its calls
+        _known(sess, compose(ctx, sess, code), code)     # during the sync need its permissions
     before = dict(sess.files) if sess.files is not None else None
     updated = await apps.sync(sess, ctx)                 # apps whose folders changed, or are gone
     if sess.files is not None:
@@ -455,10 +458,10 @@ async def settled(sess, wait=120.0):
             pass
 
 
-async def app_action(ctx, sess, name, action, allow=(), admin=False):
+async def app_action(ctx, sess, name, action, admin=False):
     """install / remove / run the app `name` on this badge; a result for the LLM or the API.
-    run: the app gets what its app.json declares once granted; allow (in a turn the wearer
-    started) or admin (the API) grants it."""
+    run: the app gets what its app.json declares once granted: admin (the API) grants it; else
+    the wearer is asked, and their next words grant it if they are a yes (grants.confirm)."""
     await settled(sess)
     helmet, node = sess.helmet, sess.node
     t0 = time.monotonic()
@@ -466,15 +469,17 @@ async def app_action(ctx, sess, name, action, allow=(), admin=False):
     if action == "run":
         declared = grants.app_declared(ctx, name)
         missing = declared - set(grants._load(ctx)["apps"].get(name, []))
-        given = missing if admin else missing & set(allow) if grants.wearer_turn() else set()
-        if given:
-            grants.grant_app(ctx, name, given)
-            log.info("%s/%s: app %s granted %s", helmet, node, name, ", ".join(grants.clean(given)))
-        missing -= given
+        if missing and admin:
+            grants.grant_app(ctx, name, missing)
+            log.info("%s/%s: app %s granted %s (admin)", helmet, node, name, ", ".join(grants.clean(missing)))
+            missing = set()
         if missing:
+            if grants.wearer_turn():
+                grants.ask(ctx, helmet, name, None, missing)
             return {"ok": False, "needs_permission": grants.clean(missing),
-                    "error": f"the app {name} asks to use: {', '.join(grants.clean(missing))}. Ask the wearer; "
-                             "if they agree, call badge_app run again with allow listing them"}
+                    "error": f"the app {name} asks to use: {', '.join(grants.clean(missing))}. Ask the wearer "
+                             "whether it may (name what it wants); a plain yes as their next words grants it"
+                             if grants.wearer_turn() else f"the app {name} needs the wearer's permission first"}
     if action == "install":
         why = await apps.install(sess, ctx, name)
     elif action == "remove":
@@ -484,6 +489,8 @@ async def app_action(ctx, sess, name, action, allow=(), admin=False):
             if not why:
                 _write(ctx, helmet, node, "", history=True)
         why = why or await apps.remove(sess, ctx, name)
+        if not why:
+            grants.drop_app(ctx, name)
     else:
         code = f'app "{name}"\n'
         why = await try_on(sess, ctx, code, settle=1.0)
@@ -516,7 +523,7 @@ async def app_tool(hv, args):
         return {"ok": False, "error": "no badge that takes apps is online"}
     if name not in apps.names(ctx):
         return {"ok": False, "error": f"no app {name!r}; the apps are: {', '.join(apps.names(ctx)) or 'none'}"}
-    return await app_action(ctx, sess, name, action, allow=grants.clean(args.get("allow")))
+    return await app_action(ctx, sess, name, action)
 
 
 async def permissions_tool(hv, args):
@@ -551,12 +558,12 @@ async def permissions_tool(hv, args):
         over = perms - grants.app_declared(ctx, app)
         if over:
             return {"ok": False, "error": f"the app {app} does not ask for {', '.join(grants.clean(over))}"}
-        grants.grant_app(ctx, app, perms)
-        return {"ok": True, "granted": grants.clean(grants.app_allowed(ctx, app))}
-    if not code:
+    elif not code:
         return {"ok": False, "error": "the badge runs no program"}
-    grants.set_program(ctx, code, grants.of_code(ctx, code, code) | perms, f"{sess.helmet}/{sess.node}")
-    return {"ok": True, "granted": grants.clean(grants.of_code(ctx, code, code))}
+    grants.ask(ctx, sess.helmet if sess else hv.sess.helmet, app, None if app else code, perms)
+    return {"ok": True, "asked": grants.clean(perms),
+            "done": "not granted yet: ask the wearer whether it may (name what); a plain yes as their next "
+                    "words grants it"}
 
 
 # ---------------------------------------------------------------- written by Jarvis's LLM
@@ -790,7 +797,7 @@ async def program(hv, request, reset=False, allow=()):
         log.warning("%s/%s: badge_program asked for %s outside a wearer's turn: not granted", helmet, node,
                     ", ".join(sorted(asked)))
         asked = set()
-    allowed = asked | (grants.recorded(ctx, current) or set())
+    allowed = asked | (grants.recorded(ctx, current, apps=False) or set())   # (not what an app had)
     llm = ctx["llm"]
     messages = [{"role": "system", "content": GEN_SYSTEM + _perm_note(allowed)
                  + "\nThe badge runs this program now:\n```lua\n" + (current.strip() or "-- (none)") + "\n```"},

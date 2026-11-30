@@ -83,21 +83,19 @@ SPECS = {
         "description": "Run an app on the ear badge: a game or a bigger program with pictures, from the "
                        "Mac's app folder. action list: the apps there and which are on the badge; run: put "
                        "it on the badge (the first time takes a while; an update sends only what changed) "
-                       "and start it; remove: delete it from the badge. To stop an app, badge_program with "
-                       "reset.",
+                       "and start it; if it answers needs_permission, ask the wearer whether the app may "
+                       "use those, and after their yes run it again; remove: delete it from the badge. To "
+                       "stop an app, badge_program with reset.",
         "parameters": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["list", "run", "remove"]},
-            "name": {"type": "string", "description": "the app's name, as list gives it"},
-            "allow": {"type": "array", "items": {"type": "string", "enum": PERMS},
-                      "description": "run: permissions the app asked for that the wearer has just agreed to "
-                                     "(only after asking them)"}},
+            "name": {"type": "string", "description": "the app's name, as list gives it"}},
             "required": ["action"]},
     },
     "badge_permissions": {
         "cap": "script",
         "description": "What the ear badge's program or an app may do through Jarvis (camera, move, internet, "
                        "speak, converse, commands): list it, revoke some when the wearer says so, or grant some "
-                       "when the wearer asks to.",
+                       "when the wearer asks to (then ask them to confirm: their yes grants it).",
         "parameters": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["list", "grant", "revoke"]},
             "permissions": {"type": "array", "items": {"type": "string", "enum": PERMS}},
@@ -174,6 +172,8 @@ def _check(name, args):
             if ("minimum" in p and v < p["minimum"]) or ("maximum" in p and v > p["maximum"]):
                 raise ValueError(f"{k}={v} is outside {p.get('minimum')}..{p.get('maximum')}")
         if p["type"] == "array":
+            if isinstance(v, str):                     # (models sometimes send one word for a list)
+                v = [x.strip() for x in v.split(",") if x.strip()]
             if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
                 raise ValueError(f"{k} must be a list of words")
             bad = [x for x in v if "enum" in p.get("items", {}) and x not in p["items"]["enum"]]
