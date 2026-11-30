@@ -69,14 +69,19 @@ HOME = 'use "home"; '           # put before a program's first line (same line: 
 
 
 def libs(ctx):
-    """{name: bytes} of the libraries to keep on the badges."""
+    """{name: bytes} of the libraries to keep on the badges: badge_scripts/lib, and "face", the
+    face style in use (faces.py) if any."""
+    from . import faces
     d = _dir(ctx) / "lib"
     out = {}
     for p in sorted(d.glob("*.lua")) if d.is_dir() else []:
-        if _FILE.match(p.stem) and len(out) < MAX_FILES:
+        if _FILE.match(p.stem) and p.stem != "face" and len(out) < MAX_FILES - 1:
             data = p.read_bytes()
             if len(data) <= MAX_CODE:
                 out[p.stem] = data
+    style = faces.code(ctx)
+    if style:
+        out["face"] = style
     return out
 
 
@@ -307,6 +312,9 @@ def handle(sess, ctx, m):
             log.info("%s/%s: script event %s %s", sess.helmet, sess.node, ev["name"],
                      json.dumps(ev["data"], ensure_ascii=False)[:200])
             d = ev["data"] if isinstance(ev["data"], dict) else {}
+            if ev["name"] == "face_error":                                 # home: the face style failed
+                from . import faces
+                faces.failed(sess, ev["data"])
             if ev["name"] == "ask_answer" and sess.asking:                # home: a tap on badge_ask's options
                 sess.asking.tapped(d)
             if sess.widget and d.get("id") == sess.widget.get("id"):     # home: the widget's end
@@ -481,6 +489,7 @@ The program runs in a sandbox (Lua 5.4). These are the only things it can use:
   on(event, fn)                one handler per event (fn = nil removes it). Events and arguments:
       "start"   ()                       once, when the program has loaded
       "phase"   (p)                      Jarvis: "listening", "thinking", "speaking" or "idle"
+      "mood"    (m)                      the face's mood now (as the screen shows it)
       "link"    (state, detail)          "finding", "pairing", "connecting", "online", "offline"
       "text"    (kind, text)             kind "transcript" (what the wearer said) or "reply" (Jarvis)
       "visor"   (v)                      v.online, v.open, v.moving (booleans)
@@ -503,6 +512,7 @@ The program runs in a sandbox (Lua 5.4). These are the only things it can use:
   melody(notes)                notes = {{freq, ms [, volume]}, ...}; freq 0 is a rest; 8 s at most
   battery()                    battery percent, or nil
   mic_level()                  how loud it is around the wearer now, 0 (quiet) .. 100, or nil
+  voice_level()                how loud Jarvis's voice is now, 0..100 (0 unless it speaks)
   brightness(percent)          the screen's backlight, 5..100; brightness(nil) gives it back
   Through Jarvis (each takes a moment; fn(result) or fn(nil, error); returns false when it cannot
   be sent, e.g. offline):

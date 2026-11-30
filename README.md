@@ -81,6 +81,19 @@ countdown, a counter, a list or a progress bar there at once, with no program. A
 simulator's left badge runs `badge_scripts/sim/left-badge.lua` if there is one (copy
 `badge_scripts/examples/thinking-pulse.lua` there: the arcs breathe while Jarvis thinks).
 
+### Face styles on request
+
+Nothing is preset: ask Jarvis for a look ("make my face Matrix style, green code rain", "a
+TiDB-themed face") and its `badge_face_style` tool has the local LLM write the style as a Lua
+library (`face.draw(s, dt)`: every mood, listening, thinking, and speaking with the voice's level).
+Jarvis tries it on the badge (a style that fails is sent back to the model with the error, up to
+three tries) and keeps it by name in `face_styles/<name>.lua` (local data); "switch to the matrix
+face" picks a kept one, "normal face" goes back to the built-in face, and the choice stays after a
+restart (`face_styles/current.txt`). The style in use goes to the badge as the library `face`, and
+`home` draws it in the frame buffer; the firmware shows it in every phase (`gfx.face(true)`), gives
+programs the face's mood (`on("mood")`) and Jarvis's voice level (`voice_level()`), and a press on
+the face still talks to Jarvis. Code: `server/jarvis/faces.py`, `badge_scripts/lib/home.lua`.
+
 ## Standing instructions: everyday agents without code
 
 Tell Jarvis what to do later or again, and it keeps a standing instruction (`server/jarvis/standing.py`):

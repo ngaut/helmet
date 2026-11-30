@@ -67,7 +67,8 @@ async def main():
     tmp = Path(tempfile.mkdtemp())
     ctx, jr, http = await jarvis({"server": {"device_key": "secret-k", "log_dir": str(tmp / "logs"),
                                              "devices_file": str(tmp / "devices.json"),
-                                             "scripts_dir": str(tmp / "badge_scripts")},
+                                             "scripts_dir": str(tmp / "badge_scripts"),
+                                             "face_dir": str(tmp / "face_styles")},
                                   "llm": {"url": base}, "asr": {"backend": "mlx", "url": base},
                                   "tts": {"backend": "mlx", "url": base}})
     demo = (ROOT / "badge_scripts/examples/thinking-pulse.lua").read_text()   # the demo script
@@ -680,6 +681,42 @@ async def main():
               (page1, page2, page3, shown, said, sess.widget,
                [(r["messages"][-1].get("content"), [t["function"]["name"] for t in r.get("tools", [])])
                 for r in fake["llm_requests"][-3:]]))
+        # a face style made on request: Jarvis's model writes it (a first try that fails is fixed), the
+        # badge draws it in every phase (also while Jarvis speaks: there it turns cyan), "normal" ends it
+        async def face_px():
+            return await page.evaluate("""() => {
+              const c = document.getElementById('left'), g = c.getContext('2d');
+              const p = g.getImageData(Math.round(144 * c.width / 360), Math.round(170 * c.height / 360), 1, 1).data;
+              return p[0] > 200 && p[1] < 60 && p[2] > 200 ? 'magenta' : p[0] < 60 && p[1] > 200 && p[2] > 200 ? 'cyan' : 'other';
+            }""")
+        said_f = await chat_turn("make my face style magenta squares, broken at first")
+        await asyncio.sleep(0.5)
+        idle_px = await face_px()
+        await page.locator("#left").screenshot(path=str(SHOTS / "1e_face_style.png"))
+        tries = [r["attempt"] for r in fake["program_requests"] if r["system"].startswith("You design a face style")]
+        n_ai = await page.locator(".msg.ai").count()
+        await page.fill("#text", "what time is it")
+        await page.press("#text", "Enter")
+        busy_px = set()
+        for _ in range(160):
+            ph = await page.evaluate("window.__sim.phase")
+            if ph in ("thinking", "speaking"):
+                busy_px.add((ph, await face_px()))
+            if ph == "idle" and await page.locator(".msg.ai").count() > n_ai and busy_px:
+                break
+            await asyncio.sleep(0.05)
+        kept = sorted(x.name for x in (tmp / "face_styles").glob("*"))
+        said_n = await chat_turn("the normal face style again")
+        await asyncio.sleep(0.5)
+        normal_px = await face_px()
+        check("a face style made on request: Jarvis's model writes it as a library (its first, broken try is "
+              "sent back and fixed), the badge's home draws it, also while Jarvis thinks and speaks (cyan); "
+              "it is kept by name; 'normal' brings the built-in face back",
+              "Face:" in said_f and tries == [1, 2] and idle_px == "magenta" and ("speaking", "cyan") in busy_px
+              and ("speaking", "other") not in busy_px and "test_squares.lua" in kept and "current.txt" in kept
+              and normal_px == "other" and (tmp / "face_styles/current.txt").read_text().strip() == ""
+              and "Face:" in said_n,
+              (said_f, tries, idle_px, busy_px, kept, normal_px, said_n))
         # realtime: a program draws where the finger is, every frame (on "frame", touch(), gfx);
         # from the press to the green square on the page's screen, counted in display frames
         rt = ("gfx.clear('black') gfx.present() "

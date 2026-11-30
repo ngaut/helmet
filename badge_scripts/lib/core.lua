@@ -48,6 +48,7 @@ core.draw = raw_draw                                 -- libraries draw through t
 
 -- gfx (the frame buffer) holds the screen the same way: from gfx.present() to gfx.release()
 local raw_present, raw_release = gfx.present, gfx.release
+core.present, core.release = raw_present, raw_release     -- libraries (home's face style) present through these
 function gfx.present()
   core.app_screen = true
   return raw_present()

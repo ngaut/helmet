@@ -24,6 +24,22 @@ SPECS = {
         "parameters": {"type": "object", "properties": {
             "mood": {"type": "string", "enum": MOODS}}, "required": ["mood"]},
     },
+    "badge_face_style": {
+        "cap": "script",
+        "description": "Change how the face on the ear badge's screen looks (its style, in every mood and "
+                       "while listening, thinking and speaking); badge_face only picks the mood. make: design "
+                       "a new style from the wearer's description (e.g. 'Matrix style: green code rain', "
+                       "'TiDB-themed', 'pixel cat eyes') and show it; it takes several seconds. use: switch "
+                       "to a kept style by name, or 'normal' for the built-in face. list: the kept styles. "
+                       "remove: delete one.",
+        "parameters": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["make", "use", "list", "remove"]},
+            "name": {"type": "string", "description": "a short English name for the style, a-z (e.g. matrix, "
+                                                      "tidb_hex); use: a kept name, or normal"},
+            "description": {"type": "string", "description": "make: the look the wearer wants, with every "
+                                                             "detail they gave (colours, motifs, feel)"}},
+            "required": ["action"]},
+    },
     "turret_aim": {
         "cap": "turret",
         "description": "Point the crown turret in a direction, relative to where the wearer faces; its camera "
@@ -227,12 +243,16 @@ async def _jarvis_side(session, name, args):
         return await badge_tools.app_tool(session, args)
     if name == "badge_permissions":
         return await badge_tools.permissions_tool(session, args)
+    if name == "badge_face_style":
+        from . import faces
+        return await faces.tool(session, args)
     if name == "badge_program":
         return await scripts.program(session, str(args["request"]), bool(args.get("reset")), args.get("allow") or ())
     return None
 
 
-JARVIS_SIDE = {"badge_show", "badge_ask", "badge_app", "badge_permissions", "badge_program", *standing.SPECS}
+JARVIS_SIDE = {"badge_show", "badge_ask", "badge_app", "badge_permissions", "badge_program", "badge_face_style",
+               *standing.SPECS}
 
 
 async def execute(session, name, arguments):

@@ -752,6 +752,14 @@ static int l_brightness(lua_State *L)
     return 0;
 }
 
+static int l_voice_level(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    int v = s->h.voice_level ? s->h.voice_level(s->h.user) : 0;
+    lua_pushinteger(L, v < 0 ? 0 : v > 100 ? 100 : v);
+    return 1;
+}
+
 static int l_mic_level(lua_State *L)
 {
     badge_script_t *s = self(L);
@@ -1444,6 +1452,13 @@ static int l_gfx_present(lua_State *L)
     return 0;
 }
 
+static int l_gfx_face(lua_State *L)
+{
+    badge_script_t *s = self(L);
+    if (s->h.fb_face) s->h.fb_face(lua_toboolean(L, 1), s->h.user);
+    return 0;
+}
+
 static int l_gfx_release(lua_State *L)
 {
     badge_script_t *s = self(L);
@@ -1626,7 +1641,7 @@ static int open_sandbox(lua_State *L)
         {"print", l_print}, {"now", l_now},   {"after", l_after}, {"every", l_every}, {"cancel", l_cancel},
         {"on", l_on},       {"face", l_face}, {"light", l_light}, {"send", l_send},   {"show", l_show},
         {"draw", l_draw},   {"tone", l_tone}, {"melody", l_melody}, {"battery", l_battery}, {"_call", l_call},
-        {"brightness", l_brightness}, {"mic_level", l_mic_level}, {"_hooks", l_hooks}, {"use", l_use},
+        {"brightness", l_brightness}, {"mic_level", l_mic_level}, {"voice_level", l_voice_level}, {"_hooks", l_hooks}, {"use", l_use},
         {"touch", l_touch}, {"perf", l_perf}, {"imu", l_imu}, {"app", l_app}, {"readfile", l_readfile},
         {NULL, NULL},
     };
@@ -1634,7 +1649,7 @@ static int open_sandbox(lua_State *L)
     luaL_setfuncs(L, api, 0);
     static const luaL_Reg gfx[] = {
         {"clear", l_gfx_clear}, {"rect", l_gfx_rect}, {"pixels", l_gfx_pixels}, {"text", l_gfx_text},
-        {"present", l_gfx_present}, {"release", l_gfx_release}, {"image", l_gfx_image}, {"load", l_gfx_load},
+        {"present", l_gfx_present}, {"release", l_gfx_release}, {"face", l_gfx_face}, {"image", l_gfx_image}, {"load", l_gfx_load},
         {"video", l_gfx_video}, {NULL, NULL},
     };
     luaL_newlib(L, gfx);

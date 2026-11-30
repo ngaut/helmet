@@ -67,6 +67,31 @@ async def chat(request):
         else:
             code = "-- happy face and arcs at 99\non('start', function() face('happy') light('arcs', 99) end)\n"
         await say("Here it is:\n```lua\n" + code + "```\n", step=40)
+    elif str(msgs[0].get("content", "")).startswith("You design a face style"):
+        # Jarvis's face style designer (faces.make): a ```lua library with draw(s, dt)
+        ask = next(m["content"] for m in msgs if m["role"] == "user")
+        tries = sum(m["role"] == "assistant" for m in msgs)
+        request.app["program_requests"].append({"request": ask, "attempt": tries + 1, "system": msgs[0]["content"],
+                                                "last": msgs[-1]["content"]})
+        if "broken" in ask and tries == 0:
+            code = "-- a first try with a mistake\nlocal face = {}\nfunction face.draw(s) gfx.rect(\nreturn face\n"
+        else:
+            code = ("-- Test squares: magenta, cyan while Jarvis speaks\nlocal face = {}\n"
+                    "function face.draw(s)\n  gfx.clear('black')\n"
+                    "  local col = s.phase == 'speaking' and 0x00ffff or 0xff00ff\n"
+                    "  gfx.rect(64, 90, 40, 40, col) gfx.rect(136, 90, 40, 40, col)\n"
+                    "  if s.mood == 'happy' then gfx.rect(100, 170, 40, 10, 0xffff00) end\nend\nreturn face\n")
+        await say("Here it is:\n```lua\n" + code + "```\n", step=40)
+    elif last["role"] == "tool" and "badge_face_style" in called:
+        res = json.loads(last["content"])
+        await say(f"Face: {res.get('done')}." if res.get("ok") else f"It did not work: {res.get('error')}.")
+    elif last["role"] == "user" and "badge_face_style" in tools and "face style" in last["content"]:
+        normal = "normal" in last["content"]
+        args = json.dumps({"action": "use", "name": "normal"} if normal else
+                          {"action": "make", "name": "test squares", "description": last["content"]})
+        await r.write(_sse({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_f", "type": "function",
+                                                                   "function": {"name": "badge_face_style",
+                                                                                "arguments": args}}]}}]}))
     elif last["role"] == "user" and str(last["content"]).startswith("(A standing instruction"):
         await say("Standing: " + last["content"].split(") ", 1)[1])
     elif last["role"] == "tool" and "standing_add" in called:

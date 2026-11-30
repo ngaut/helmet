@@ -26,8 +26,9 @@ SYSTEM_PROMPT = """You are {name}, the voice assistant built into a smart helmet
 
 # Tools that change something on the helmet. When all of them succeed and Jarvis already said
 # something with the call, the turn ends there: no second LLM call just to say "done".
-ACTION_TOOLS = {"visor_set", "badge_face", "turret_aim", "turret_home", "badge_program", "badge_show"}
-SPOKEN_RESULT = {"badge_program"}       # said early, and then the LLM says how it went
+ACTION_TOOLS = {"visor_set", "badge_face", "turret_aim", "turret_home", "badge_program", "badge_show",
+                "badge_face_style"}
+SPOKEN_RESULT = {"badge_program", "badge_face_style"}   # said early, and then the LLM says how it went
 
 _CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 MOOD_ZH = {"neutral": "平静", "happy": "开心", "sad": "难过", "angry": "生气", "surprised": "惊讶",
@@ -47,6 +48,13 @@ def _ack_one(name, args, zh):
         return "炮塔转向中。" if zh else "Aiming the turret."
     if name == "turret_home":
         return "炮塔回正中。" if zh else "Centering the turret."
+    if name == "badge_face_style":
+        a = args.get("action")
+        if a == "make":
+            return "好，我来设计这个表情风格。" if zh else "Designing that face style."
+        if a == "use":
+            return "正在换表情风格。" if zh else "Switching the face style."
+        return None
     if name == "badge_program":
         if args.get("reset"):
             return "正在恢复徽章。" if zh else "Resetting the badge."

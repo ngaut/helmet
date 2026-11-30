@@ -20,6 +20,8 @@
  *                                 "text"     (kind, text)           "transcript" (what Jarvis heard) / "reply"
  *                                 "message"  (data)                 a script_msg from Jarvis (any JSON value)
  *                                 "visor"    ({online, open, moving})
+ *                                 "mood"     (mood)                 the face's mood now, as the screen shows
+ *                                                                    it (listening: surprised; thinking: thinking)
  *                                 "touch"    (kind, x, y)           "tap" / "double_tap" on the face, x, y on
  *                                                                    the 240 x 240 canvas (outside: the ring)
  *   face(mood)                  show a mood (neutral, happy, sad, surprised, thinking, sleepy, ...);
@@ -39,6 +41,7 @@
  *   melody({{freq, ms [, volume]}, ...}) -> ok   freq 0 = a rest; at most 64 notes, 8 s
  *   battery() -> percent | nil
  *   mic_level() -> 0..100 | nil   how loud it is around the wearer now
+ *   voice_level() -> 0..100       how loud Jarvis's voice is now (0 while it does not speak)
  *   brightness(percent) / brightness(nil)   the screen's backlight (5..100)
  *   Through Jarvis (on the Mac; fn(result) or fn(nil, error); false when it cannot be sent). The
  *   Mac decides what a program may do (server/jarvis/grants.py: camera, move, internet, speak,
@@ -65,7 +68,9 @@
  *   "#rrggbb" or 0xrrggbb):
  *     gfx.clear(color), gfx.rect(x, y, w, h, color), gfx.pixels(x, y, w, h, rgb565_le_string),
  *     gfx.text(x, y, text, color [, size [, align]]) -> width, gfx.present() (shows what changed),
- *     gfx.release() (the face again)
+ *     gfx.release() (the face again), gfx.face(on): the frame buffer is the face (a face
+ *     style): it shows while Jarvis listens, thinks and speaks too, and a press on it talks to
+ *     Jarvis instead of reaching the script (until gfx.face(false), draw(nil) or gfx.release())
  *   on("frame", function(dt_ms, n)) every display frame; touch() -> down, x, y (canvas pixels);
  *   imu() -> pitch, roll, yaw (deg: + nod down, + right ear down, + turn right; yaw drifts),
  *   gx, gy, gz (deg/s, head frame: x right, y forward, z up), ax, ay, az (g), still; nil without
@@ -144,6 +149,10 @@ typedef struct {
        loud the microphone hears it now, 0..100 (-1 unknown). */
     void (*brightness)(int percent, void *user);
     int (*mic_level)(void *user);
+    /* voice_level: how loud Jarvis's voice is now, 0..100 (0 when it does not speak). fb_face: the
+       script's gfx.face(on) (the frame buffer is the face). NULL: none. */
+    int (*voice_level)(void *user);
+    void (*fb_face)(bool on, void *user);
     /* The library `name`'s Lua source for use(): a malloc'd copy (freed by the caller) and its
        length, or NULL when the badge has none. */
     char *(*lib)(const char *name, size_t *len, void *user);

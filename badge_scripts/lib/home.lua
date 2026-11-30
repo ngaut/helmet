@@ -88,4 +88,40 @@ core.listen('touch', function(kind, x, y)    -- a tap on the widget closes it; o
 end)
 core.on_release(render)
 
+-- A face style (the library "face", which Jarvis writes on request and keeps on the badge): it
+-- draws the face in the frame buffer while nothing else holds the screen, in every phase.
+-- face.draw(s, dt): s.mood, s.phase, s.level (Jarvis's voice, 0..100), s.t (ms). A style that
+-- fails is reported once and the built-in face comes back.
+local okf, style = pcall(use, 'face')
+if okf and type(style) == 'table' and type(style.draw) == 'function' then
+  local st = {mood = 'neutral', phase = 'idle', level = 0, t = 0}
+  local acc, showing, failed = 0, false, false
+  core.listen('mood', function(m) st.mood = m end)
+  core.listen('phase', function(p) st.phase = p end)
+  core.listen('frame', function(dt)
+    if failed then return end
+    if w or core.app_screen then                 -- a widget, or the program's own screen
+      if showing then showing = false gfx.face(false) end
+      return
+    end
+    acc = acc + (dt or 16)
+    if showing and acc < 33 then return end      -- about 30 frames a second
+    st.t, st.level, st.dt = now(), voice_level(), acc
+    acc = 0
+    local ok, err = pcall(style.draw, st, st.dt)
+    if not ok then
+      failed = true
+      send('face_error', tostring(err))
+      gfx.face(false)
+      core.release()
+      return
+    end
+    gfx.face(true)
+    showing = true
+    core.present()
+  end)
+elseif not okf and not tostring(style):find('no library', 1, true) then
+  send('face_error', tostring(style))
+end
+
 return {open = open, close = close, showing = function() return w end}

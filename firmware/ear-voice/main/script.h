@@ -86,6 +86,14 @@ void script_set_text(int (*fn)(uint16_t *fb, int x, int y, const char *text, uin
 /* An event for the script: args_json is a JSON array of its arguments. Any thread. */
 void script_event(const char *event, const char *args_json);
 
+/* The face the screen shows now (its mood, as the firmware decides it: listening is "surprised",
+   thinking "thinking", a script's face(), else Jarvis's badge_face) and Jarvis's voice level
+   (0..100, 0 when it does not speak): the script gets on("mood", m) when the mood changes, and
+   voice_level(). From the screen, every step. script_fb_face: the script's frame buffer is a
+   face (gfx.face(true)): the screen shows it in every phase, and presses on it talk to Jarvis. */
+void script_face_state(const char *mood, int voice_level);
+bool script_fb_face(void);
+
 /* The visor as the receiver reports it: an event for the script when it changes. Any thread. */
 void script_visor(bool online, bool open, bool moving);
 

@@ -60,14 +60,14 @@ The whole list is in `firmware/common/badge_script/include/badge_script.h`:
 |---|---|
 | `print(...)`, `now()` | log; milliseconds since boot |
 | `after(ms, fn)`, `every(ms, fn)`, `cancel(id)` | timers (16; `every` at least 20 ms; a failing `every` stops) |
-| `on(event, fn)` | `start`, `phase` (listening / thinking / speaking / idle), `link`, `text` (transcript / reply), `message` (from Jarvis), `visor` ({online, open, moving}), `touch` (tap / double_tap) |
+| `on(event, fn)` | `start`, `phase` (listening / thinking / speaking / idle), `link`, `text` (transcript / reply), `message` (from Jarvis), `visor` ({online, open, moving}), `touch` (tap / double_tap), `mood` (the face's mood as the screen shows it) |
 | `face(mood)` / `face(nil)` | hold a mood on the screen while Jarvis is idle / give it back |
 | `light(style, glow)` / `light(nil)` | hold the side lighting on both ears: `"core"`, `"ring"`, `"arcs"`, glow 0..255 / give it back to the visor |
 | `show(text [, ms [, color]])` | a line of text on the screen |
 | `draw(shapes)` / `draw(nil)` | its own picture instead of the face: fill, circle, rect, line, arc, text (0..239) |
 | `picture(source)` | the camera's view (`"camera"`) or a public image, on the screen |
 | `tone(freq, ms [, vol])`, `melody(notes)` | beeps and tunes through the speaker (not while Jarvis speaks) |
-| `battery()`, `mic_level()`, `brightness(pct)` | the battery, how loud it is around, the backlight |
+| `battery()`, `mic_level()`, `voice_level()`, `brightness(pct)` | the battery, how loud it is around, how loud Jarvis's voice is (0..100, 0 unless speaking), the backlight |
 | `say(text)` | Jarvis says it aloud (phase `speaking` meanwhile; the wearer talking interrupts it) |
 | `ask(prompt, fn)` | an answer from Jarvis's language model (prompt up to 64 KB, answer up to 16 KB, one question at a time) |
 | `jarvis(tool, args, fn)` | a helmet action: visor_set, turret_aim, turret_home, look, badge_face, status_get, time_now |
@@ -81,6 +81,7 @@ The whole list is in `firmware/common/badge_script/include/badge_script.h`:
 | `on("frame", fn(dt_ms, n))` | every display frame (up to 60 a second) while the program has it: realtime programs, games |
 | `touch()` | the finger now: down, x, y on the 240 x 240 canvas (a press inside it is the program's while it holds the screen; the ring around it still talks to Jarvis) |
 | `gfx.clear`, `gfx.rect`, `gfx.text`, `gfx.pixels`, `gfx.present`, `gfx.release` | a 240 x 240 frame buffer: draw, then `present()` shows what changed; text in the badge's fonts (16 px, or 32 for English and digits) |
+| `gfx.face(on)` | the frame buffer is the face (a face style, `home` uses it): shown while Jarvis listens, thinks and speaks too, and presses on it talk to Jarvis |
 | `imu()` | the head now: pitch, roll, yaw (degrees; yaw drifts slowly), rates (deg/s) and acceleration (g) in the head frame, still; nil without an IMU |
 | `on("gesture", fn(name))` | `"nod"`, `"shake"` from the badge's own detector (Jarvis gets them too: standing instructions on `nod` / `shake`) |
 | `perf()` | frames, fps, Lua time per frame, frames over budget, touch to present, present to screen |

@@ -29,3 +29,5 @@ badge_scripts/*/
 # badge apps (your own: local data, like badge_scripts); the demo is in git
 badge_apps/*/
 !badge_apps/demo/
+# face styles Jarvis writes on request (faces.py): local data
+face_styles/

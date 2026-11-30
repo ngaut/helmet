@@ -225,7 +225,7 @@ static void on_press(lv_event_t *e)
         s_pressed = true;
         s_talking = false;
         s_pressed_at_us = esp_timer_get_time();    /* talking starts in ui_helloapp_poll */
-        s_press_app = s_drawn && s_fb_shown && s_canvas && !lv_obj_has_flag(s_canvas, LV_OBJ_FLAG_HIDDEN) &&
+        s_press_app = s_drawn && s_fb_shown && !script_fb_face() && s_canvas && !lv_obj_has_flag(s_canvas, LV_OBJ_FLAG_HIDDEN) &&
                       x >= 0 && y >= 0 && x < SDG_UI_SAFE_W && y < SDG_UI_SAFE_H;
         if (s_press_app) script_touch_state(true, x, y);
     } else if (s_pressed) {                 /* RELEASED or PRESS_LOST */
@@ -404,7 +404,7 @@ static void script_screen(bool busy)
         script_screen_shown((uint32_t)esp_timer_get_time() - at);
     }
     if (s_canvas) {
-        if (s_drawn && !busy) {
+        if (s_drawn && (!busy || (s_fb_shown && script_fb_face()))) {     /* (a face style: in every phase) */
             if (fresh) {                            /* a new screen (a question, a card): the last caption would cover it */
                 fresh = false;
                 s_caption_until_us = 0;
@@ -537,9 +537,11 @@ static bool font_has(const lv_font_t *font, const char *text)
     return true;
 }
 
+static const char *const MOOD_NAMES[FACE_COUNT] = {"neutral", "happy", "sad", "angry", "surprised", "sleepy",
+                                                   "thinking", "love"};
 static face_mood_t mood_named(const char *m)
 {
-    static const char *N[FACE_COUNT] = {"neutral", "happy", "sad", "angry", "surprised", "sleepy", "thinking", "love"};
+    const char *const *N = MOOD_NAMES;
     for (int i = 0; i < FACE_COUNT; i++) {
         if (strcmp(m, N[i]) == 0) return (face_mood_t)i;
     }
@@ -598,6 +600,7 @@ static void show_state(const voice_snapshot_t *v)
     }
     ui_face_set_mood(mood);
     ui_face_speak(v->phase == VOICE_SPEAKING ? v->speaker_level / 100.0f : 0.0f);
+    script_face_state(MOOD_NAMES[mood], v->phase == VOICE_SPEAKING ? v->speaker_level : 0);   /* (a face style) */
 
     /* The side lighting while the visor is closed; the face whenever Jarvis is busy. */
     lighting_style_t style;

@@ -62,8 +62,11 @@ static struct {
 } s_req;
 
 /* The last state of the events a script needs from its start (they are sent only on changes). */
-static const char *const STICKY[] = {"link", "phase", "visor"};
-static char *s_sticky[3];
+static const char *const STICKY[] = {"link", "phase", "visor", "mood"};
+#define N_STICKY (int)(sizeof STICKY / sizeof STICKY[0])
+static char *s_sticky[N_STICKY];
+static volatile int s_voice_level;          /* Jarvis's voice now, 0..100 (script_face_state) */
+static volatile bool s_fb_face;             /* gfx.face(true): the frame buffer is the face */
 
 static uint32_t h_now(void *u) { return jv_now_ms(); }
 static uint32_t h_now_us(void *u) { return jv_now_us(); }
@@ -150,7 +153,8 @@ static void h_draw(const char *json, void *u)
     jv_lock(s_qmu);
     free(s_drawing);
     s_drawing = copy;
-    if (!json) {                                       /* draw(nil): no picture either */
+    if (!json) {                                       /* draw(nil): no picture either, nor a face */
+        s_fb_face = false;
         free(s_pic);
         s_pic = NULL;
     }
@@ -202,6 +206,8 @@ static long h_app_read(const char *app, const char *path, size_t at, void *buf, 
 }
 static void h_brightness(int pct, void *u) { if (s_hooks.brightness) s_hooks.brightness(pct); }
 static int h_mic_level(void *u) { return s_hooks.mic_level ? s_hooks.mic_level() : -1; }
+static int h_voice_level(void *u) { return s_voice_level; }
+static void h_fb_face(bool on, void *u) { s_fb_face = on; }
 static int h_battery(void *u) { return s_hooks.battery ? s_hooks.battery() : -1; }
 
 static bool h_call(int id, const char *op, const char *args, void *u)
@@ -342,11 +348,11 @@ static const char *load_here(const char *name, const char *code)
     const char *err = badge_script_load(s_bs, name, code);
     jv_script_running(badge_script_running(s_bs));
     if (!err && badge_script_running(s_bs)) {
-        char *now[3];                                      /* where things stand now */
+        char *now[N_STICKY];                               /* where things stand now */
         jv_lock(s_qmu);
-        for (int i = 0; i < 3; i++) now[i] = s_sticky[i] ? strdup(s_sticky[i]) : NULL;
+        for (int i = 0; i < N_STICKY; i++) now[i] = s_sticky[i] ? strdup(s_sticky[i]) : NULL;
         jv_unlock(s_qmu);                                  /* (the event queue takes it too) */
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < N_STICKY; i++) {
             if (now[i]) badge_script_event(s_bs, STICKY[i], now[i]);
             free(now[i]);
         }
@@ -426,6 +432,7 @@ void script_init(jv_client_t *client)
                              .light = h_light, .send = h_send, .error = h_error, .realloc = jv_realloc_slow,
                              .show = h_show, .draw = h_draw, .sound = h_sound, .battery = h_battery, .call = h_call,
                              .brightness = h_brightness, .mic_level = h_mic_level, .lib = h_lib,
+                             .voice_level = h_voice_level, .fb_face = h_fb_face,
                              .app_info = h_app_info, .app_file = h_app_file,
                              .sound_play = h_sound_play, .sound_stop = h_sound_stop,
                              .sound_ms = h_sound_ms, .app_read = h_app_read,
@@ -585,7 +592,7 @@ void script_on_message(const char *data_json, void *user)
 void script_event(const char *event, const char *args_json)
 {
     if (!s_bs) return;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < N_STICKY; i++) {
         if (strcmp(event, STICKY[i]) != 0) continue;
         char *copy = args_json ? strdup(args_json) : NULL;
         jv_lock(s_qmu);
@@ -595,6 +602,19 @@ void script_event(const char *event, const char *args_json)
     }
     badge_script_event(s_bs, event, args_json);
 }
+
+void script_face_state(const char *mood, int voice_level)
+{
+    static char last[16];
+    s_voice_level = voice_level;
+    if (!mood || strcmp(mood, last) == 0) return;
+    snprintf(last, sizeof last, "%s", mood);
+    char a[32];
+    snprintf(a, sizeof a, "[\"%s\"]", last);
+    script_event("mood", a);
+}
+
+bool script_fb_face(void) { return s_fb_face; }
 
 void script_visor(bool online, bool open, bool moving)
 {
