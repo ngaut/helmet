@@ -96,6 +96,11 @@ local okf, style = pcall(use, 'face')
 if okf and type(style) == 'table' and type(style.draw) == 'function' then
   local st = {mood = 'neutral', phase = 'idle', level = 0, t = 0}
   local acc, showing, failed = 0, false, false
+  -- First, every mood in every phase once (one a frame, before the real frame): a style that
+  -- fails in a mood it was not tried in is caught now, while Jarvis still listens for face_error.
+  local MOODS = {'neutral', 'happy', 'sad', 'angry', 'surprised', 'sleepy', 'thinking', 'love'}
+  local PHASES = {'idle', 'listening', 'thinking', 'speaking'}
+  local tried = 0
   core.listen('mood', function(m) st.mood = m end)
   core.listen('phase', function(p) st.phase = p end)
   core.listen('frame', function(dt)
@@ -108,7 +113,14 @@ if okf and type(style) == 'table' and type(style.draw) == 'function' then
     if showing and acc < 33 then return end      -- about 30 frames a second
     st.t, st.level, st.dt = now(), voice_level(), acc
     acc = 0
-    local ok, err = pcall(style.draw, st, st.dt)
+    local ok, err = true, nil
+    if tried < #MOODS * #PHASES then
+      local m, p = MOODS[tried % #MOODS + 1], PHASES[tried // #MOODS + 1]
+      tried = tried + 1
+      ok, err = pcall(style.draw, {mood = m, phase = p, level = p == 'speaking' and 60 or 0, t = st.t, dt = 33}, 33)
+      if not ok then err = 'in mood ' .. m .. ', phase ' .. p .. ': ' .. tostring(err) end
+    end
+    if ok then ok, err = pcall(style.draw, st, st.dt) end
     if not ok then
       failed = true
       send('face_error', tostring(err))

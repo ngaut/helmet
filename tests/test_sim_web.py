@@ -709,8 +709,8 @@ async def main():
         said_n = await chat_turn("the normal face style again")
         await asyncio.sleep(0.5)
         normal_px = await face_px()
-        check("a face style made on request: Jarvis's model writes it as a library (its first, broken try is "
-              "sent back and fixed), the badge's home draws it, also while Jarvis thinks and speaks (cyan); "
+        check("a face style made on request: Jarvis's model writes it as a library (its first try fails in one "
+              "mood only: the badge tries every mood and phase, and the error goes back to be fixed), the badge's home draws it, also while Jarvis thinks and speaks (cyan); "
               "it is kept by name; 'normal' brings the built-in face back",
               "Face:" in said_f and tries == [1, 2] and idle_px == "magenta" and ("speaking", "cyan") in busy_px
               and ("speaking", "other") not in busy_px and "test_squares.lua" in kept and "current.txt" in kept

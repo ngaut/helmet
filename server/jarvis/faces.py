@@ -18,7 +18,8 @@ from . import scripts
 log = logging.getLogger("jarvis.faces")
 NAME = re.compile(r"^[a-z0-9_]{1,24}$")
 NORMAL = {"normal", "default", "none", "builtin", "built_in", "off"}
-ERROR_WAIT = 2.5                 # a style that fails says so within this (home.lua: face_error)
+ERROR_WAIT = 3.0                 # a style that fails says so within this (home.lua tries every mood
+                                 # in every phase first, one a frame: about 1.1 s; face_error)
 GEN_TRIES = 3
 MAX_STYLES = 32
 

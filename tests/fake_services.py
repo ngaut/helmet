@@ -74,7 +74,8 @@ async def chat(request):
         request.app["program_requests"].append({"request": ask, "attempt": tries + 1, "system": msgs[0]["content"],
                                                 "last": msgs[-1]["content"]})
         if "broken" in ask and tries == 0:
-            code = "-- a first try with a mistake\nlocal face = {}\nfunction face.draw(s) gfx.rect(\nreturn face\n"
+            code = ("-- a first try that fails in one mood only\nlocal face = {}\nfunction face.draw(s)\n"
+                    "  gfx.clear('black')\n  if s.mood == 'sad' then local x = nil + 1 end\nend\nreturn face\n")
         else:
             code = ("-- Test squares: magenta, cyan while Jarvis speaks\nlocal face = {}\n"
                     "function face.draw(s)\n  gfx.clear('black')\n"
