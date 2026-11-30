@@ -36,6 +36,6 @@ source scripts/_venv.sh
 make_venv .venv -r requirements.txt
 export PYTHONPATH="$PWD/server"
 .venv/bin/python -m jarvis.llm_ab --b-url "http://127.0.0.1:$PORT_B/v1" --b-model "$MODEL_B" --b-label "$LABEL_B" \
-  --b-no-thought --b-extra '{"chat_template_kwargs": {"enable_thinking": false}}' \
+  --b-no-thought --b-late-system user --b-extra '{"chat_template_kwargs": {"enable_thinking": false}}' \
   --out logs/llm_ab_small.json "$@" 2>&1 | tee logs/llm_ab_small.log
 echo; echo "(saved to logs/llm_ab_small.log and logs/llm_ab_small.json; you can close this window)"
