@@ -89,11 +89,11 @@ def main():
     check("only a turn the wearer started is the wearer's", asyncio.run(origins()) == [True, False, False])
 
     # what each call needs
-    needs = [("say", {}, "speak"), ("turn", {}, "converse"), ("fetch", {}, "internet"), ("commands", {}, "commands"),
+    needs = [("say", {}, "speak"), ("turn", {}, "converse"), ("fetch", {}, "internet"), ("commands", {"list": [{"name": "x"}]}, "commands"), ("commands", {"list": []}, None),
              ("picture", {"source": "camera"}, "camera"), ("picture", {"source": "https://x/y.png"}, "internet"),
              ("tool", {"name": "look"}, "camera"), ("tool", {"name": "visor_set"}, "move"),
              ("tool", {"name": "badge_face"}, None), ("ask", {}, None), ("remember", {}, None), ("clock", {}, None)]
-    check("each program call needs its permission; ask, remember, clock and the face need none",
+    check("each program call needs its permission; ask, remember, clock, the face and an empty command list need none",
           all(scripts._needs(op, a) == w for op, a, w in needs))
     check("a conversation a program starts: its tools follow its permissions, never the admin ones",
           grants.tools_for({"move"}) >= {"visor_set", "turret_aim", "badge_show"} and "look" not in grants.tools_for({"move"})

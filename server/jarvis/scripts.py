@@ -926,6 +926,8 @@ def _needs(op, args):
         return next((p for p, t in grants.PERM_TOOLS.items() if name in t), None)
     if op == "picture":
         return "camera" if str(args.get("source", "")) == "camera" else "internet"
+    if op == "commands" and not args.get("list"):
+        return None                                  # (none: every program says so when it comes online)
     return {"say": "speak", "turn": "converse", "fetch": "internet", "commands": "commands"}.get(op)
 
 
