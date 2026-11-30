@@ -133,12 +133,15 @@ yellow, orange, cyan, magenta, purple, pink, gray, black):
 Also: now(), math, string, table, utf8. Nothing else: no gfx.present, on(), timers, draw(),
 face(), print in a loop. Keep state in locals of the library (e.g. falling characters).
 
-The screen is round: only the circle of radius 118 around (120, 120) is visible; keep the face
-inside it. Black is off.
+The frame buffer is the middle of the round screen; the ring around it is the side lighting.
+Fill the whole 240 x 240 square with the style: a background motif across all of it (not a small
+panel), and big eyes, each about 40 to 70 px, that read from a metre away. Black is off.
 
 Requirements:
 - Follow the wearer's description closely: its colours, motifs, letters, mood and feel. If it
   names a brand or a film, use its colours, shapes and atmosphere, not a copy of its logo.
+- Rich, not sparse: e.g. a code rain wants 14 to 20 columns, each with a trail of 6 to 10
+  characters fading from bright to dark; a pattern style wants the pattern over the whole square.
 - Every mood looks clearly different (eyes and brows shaped differently, colour or motion), and
   the eyes blink now and then (except sleepy).
 - listening: attentive; thinking: something keeps moving; speaking: a mouth or a part follows
@@ -196,7 +199,11 @@ async def make(hv, name, description):
     before = current(ctx)
     path = _dir(ctx) / f"{n}.lua"
     old = path.read_bytes() if path.exists() else None
-    messages = [{"role": "system", "content": SYSTEM},
+    system = SYSTEM
+    if old is not None:                               # the same name again: change that style
+        system += ("\n\nThe style '" + n + "' is now:\n```lua\n" + old.decode("utf-8", "replace")
+                   + "\n```\nChange it as the wearer asks; keep what they did not ask to change.")
+    messages = [{"role": "system", "content": system},
                 {"role": "user", "content": f"The wearer wants: {str(description)[:2000]}"}]
     t0 = time.monotonic()
     err = None
