@@ -42,9 +42,6 @@ Double-click in Finder (Terminal opens; output also goes to `logs/`):
 | `17-multi-turn-test.command` | Experiment: thought wordings over 11-turn conversations → `logs/multi_turn.log` |
 | `22-update-from-github.command` | Updates this folder from GitHub (fast-forward only; the first run asks you to sign in to GitHub) |
 | `23-models.command` | Read-only: the models on this Mac, their sizes, and which ones Jarvis uses → `logs/models.log` |
-| `25-small-model-ab-test.command` | Compares Qwen3.5-4B (llama.cpp's llama-server, thinking off) with Inkling on Jarvis's own requests → `logs/llm_ab_small.log` |
-| `24-small-mac-setup.command` | A second Jarvis on a 16 GB Mac: Qwen3.5-4B (about 3 GB, recommended), a smaller Inkling or a cloud model; asks before each change |
-| `26-small-model-server.command` | On such a Mac, in place of `15-splash-fast`: Qwen3.5-4B on llama.cpp's llama-server, port 8000 |
 
 Or from a terminal:
 
@@ -285,7 +282,7 @@ In `config.toml`:
   goes in the environment, not in a file: `export JARVIS_LLM_API_KEY=...` in `~/.zprofile`, then a new
   Terminal window. Splash's own request fields are then not sent, and `max_tokens` is capped at
   `cloud_max_tokens` (4096). Speech recognition and synthesis stay local (`1-speech-service.command`,
-  about 3 GB). `24-small-mac-setup.command` (choice 5) sets this up.
+  about 3 GB).
 - `[asr] model`: e.g. `mlx-community/Qwen3-ASR-1.7B-8bit` (more accurate, slower).
 - Jarvis speaks English by default and switches to the wearer's language when spoken to in another one (`lang_code = "auto"` lets the TTS follow).
 - `[tts] model`, `voice`, `instruct`:

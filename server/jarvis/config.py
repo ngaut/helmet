@@ -50,8 +50,6 @@ DEFAULTS = {
         "thought": "",
         "thought_zh": "",           # used when the wearer speaks Chinese; "" = use thought
         "prewarm": True,            # prefill the next prompt between turns (turn.prewarm)
-        "late_system": "",          # "user": the status note goes as a user message, for chat templates
-                                    # that allow a system message only at the start (Qwen3.5)
         "priority": "",             # Splash: "foreground" puts Jarvis's turns ahead of other apps'
                                     # requests, and its prewarm then runs as "background"; "" = not sent
     },

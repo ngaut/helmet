@@ -65,15 +65,6 @@ def clean_transcript(text: str) -> str:
 
 
 # ---------------------------------------------------------------- LLM
-def late_system(messages, mode):
-    """Jarvis puts the live status note in a system message late in the conversation (so the cached
-    prompt before it survives). Some chat templates allow a system message only at the start
-    (Qwen3.5's raises an error): mode "user" sends those as user messages instead."""
-    if mode != "user":
-        return messages
-    return [m if i == 0 or m.get("role") != "system" else {**m, "role": "user"} for i, m in enumerate(messages)]
-
-
 class LLM:
     def __init__(self, cfg, http: aiohttp.ClientSession):
         self.c, self.http = cfg, http
@@ -88,7 +79,7 @@ class LLM:
         """Have the server process a prompt now and keep it cached, generating one token: a later
         request that extends it then only prefills what it adds (Splash keeps a state at the last
         32-token page of every prompt). Returns the server's timings, if any."""
-        body = {"model": self.c["model"], "messages": late_system(messages, self.c.get("late_system")), "max_tokens": 1,
+        body = {"model": self.c["model"], "messages": messages, "max_tokens": 1,
                 "temperature": self.c["temperature"]}
         if tools:
             body["tools"] = tools
@@ -108,7 +99,7 @@ class LLM:
         overrides: request fields that replace the configured ones (temperature, max_tokens)."""
         body = {
             "model": self.c["model"],
-            "messages": late_system(messages, self.c.get("late_system")),
+            "messages": messages,
             "stream": True,
             "temperature": self.c["temperature"],
             "max_tokens": self.c["max_tokens"],

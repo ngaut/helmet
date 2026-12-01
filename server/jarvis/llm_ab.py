@@ -25,7 +25,6 @@ from pathlib import Path
 import aiohttp
 
 from . import config, tools
-from .backends import late_system
 from .camera import test_picture
 from .turn import VISION_PROMPT, _AIM_EN, _AIM_ZH, pick_thought, promises_to_look, system_prompt, wants_eyes
 
@@ -189,9 +188,9 @@ def score_room(item, reply):
 class Side:
     """One server. extra: request fields of its own (merged over [llm] extra; chat_template_kwargs
     merged key by key); thought: whether it gets Jarvis's finished thought (Inkling's template)."""
-    def __init__(self, label, url, model, extra=None, thought=True, late_system=""):
+    def __init__(self, label, url, model, extra=None, thought=True):
         self.label, self.url, self.model = label, url.rstrip("/"), model
-        self.extra, self.thought, self.late_system = dict(extra or {}), thought, late_system
+        self.extra, self.thought = dict(extra or {}), thought
         self.rows = []
 
 
@@ -224,7 +223,6 @@ def turn_body(cfg, side, user):
     body = {"model": side.model, "stream": True, "max_tokens": c["max_tokens"], "temperature": c["temperature"],
             "messages": msgs, "tools": [t for t in tools.schemas(CAPS) if t["function"]["name"] not in ("status_get", "time_now")]}
     _extra(c, side, body)
-    body["messages"] = late_system(body["messages"], side.late_system or c.get("late_system"))
     thought = pick_thought(c, text) if side.thought else ""
     if thought:
         body["chat_template_kwargs"] = {**(body.get("chat_template_kwargs") or {}), "jarvis_thought": thought}
@@ -368,10 +366,9 @@ if __name__ == "__main__":
     ap.add_argument("--b-extra", default="{}", help="B's own request fields, JSON (e.g. Qwen's "
                     '{"chat_template_kwargs": {"enable_thinking": false}})')
     ap.add_argument("--b-no-thought", action="store_true", help="B does not get Inkling's finished thought")
-    ap.add_argument("--b-late-system", default="", help='"user": B gets the status note as a user message (Qwen3.5)')
     a = ap.parse_args()
     cfg = config.load(a.config)
     sides = [Side("A", cfg["llm"]["url"], cfg["llm"]["model"]),
-             Side(a.b_label, a.b_url, a.b_model, json.loads(a.b_extra), not a.b_no_thought, a.b_late_system)]
+             Side(a.b_label, a.b_url, a.b_model, json.loads(a.b_extra), not a.b_no_thought)]
     print(f"A = {sides[0].model} at {sides[0].url} (Jarvis's)\n{a.b_label} = {a.b_model} at {a.b_url}")
     asyncio.run(run(cfg, sides, a.runs, a.think_runs, a.out, a.parts.split(",")))
