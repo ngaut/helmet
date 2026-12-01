@@ -1,7 +1,7 @@
 #!/bin/bash
 # Read-only: the models on this Mac and their sizes (Splash's models, the Hugging Face cache,
 # Ollama and LM Studio if present), and which ones Jarvis uses now. -> logs/models.log
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 export PATH="$HOME/.local/bin:$HOME/.homebrew/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 mkdir -p logs
 exec > >(tee logs/models.log) 2>&1

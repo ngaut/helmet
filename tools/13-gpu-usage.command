@@ -1,7 +1,7 @@
 #!/bin/bash
 # Read-only: how busy the GPU is while Splash answers, alone and with four answers at once.
 # Sends 6 short test questions to Splash (about one minute). Writes logs/gpu_usage.log.
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 export PATH="$HOME/.local/bin:$HOME/.homebrew/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 mkdir -p logs
 {

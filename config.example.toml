@@ -24,10 +24,10 @@ extra = { reasoning_effort = "none" }   # merged verbatim into every request
 # Inkling-2-Mini writes a thinking message before every answer, even at reasoning_effort none
 # (~200 chars, ~0.4 s); enable_thinking=false and thinking budgets do not stop it. Jarvis hands it a
 # finished thought instead, so its first token is the answer: first output 557 -> 168 ms, still
-# right 29/30 (5-reasoning-test.command). This needs Splash started with our template
+# right 29/30 (tools/5-reasoning-test.command). This needs Splash started with our template
 # (15-splash-fast.command); with Splash's own template the thought is ignored. "" turns it off.
 # A Chinese question gets a Chinese thought: with the English one the model added reasoning of its
-# own in 10 of 15 Chinese turns, with this one in 0 of 15 (17-multi-turn-test.command, 2026-11-26).
+# own in 10 of 15 Chinese turns, with this one in 0 of 15 (tools/17-multi-turn-test.command, 2026-11-26).
 # "in English" keeps English questions in English after Chinese ones (0 of 36 replies in the wrong
 # language, against 1 without it; a few more turns reason: 7 of 33 against 4).
 thought = "Thought done. Reply in English, in one or two short spoken sentences, or call the needed tool."

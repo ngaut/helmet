@@ -1,7 +1,7 @@
 #!/bin/bash
 # Read-only: how Splash (the Inkling LLM server) was started, its options for vision, and whether
 # it currently accepts images. Writes logs/splash_info.log. Changes nothing.
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 export PATH="$HOME/.local/bin:$HOME/.homebrew/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 mkdir -p logs
 {

@@ -7,7 +7,7 @@
 #   5. stop it and print the three side by side
 # About 15 minutes; Jarvis cannot answer while Splash restarts. Afterwards start Splash for Jarvis
 # again with 15-splash-fast.command. Results: logs/splash_upgrade.log, logs/llm_speed_*.json.
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 export PATH="$HOME/.local/bin:$HOME/.homebrew/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 mkdir -p logs
 LOG=logs/splash_upgrade.log

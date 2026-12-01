@@ -6,7 +6,7 @@
 #      the same model ([llm] model in config.toml) and port as before
 # Splash then keeps running in this window (log: logs/splash.log), started as 15-splash-fast.command
 # starts it. Close the window to stop it.
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 export PATH="$HOME/.local/bin:$HOME/.homebrew/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 mkdir -p logs
 MODEL=$(sed -n '/^\[llm\]/,/^\[/s/^model *= *"\([^"]*\)".*/\1/p' config.toml 2>/dev/null | head -1)

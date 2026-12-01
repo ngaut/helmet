@@ -7,7 +7,7 @@
 # vision service; the first run downloads about 18 GB, plus its vision projector), runs the comparison (about 20 minutes), then stops that Splash; its files stay in
 # Splash's model folder. Jarvis keeps using port 8000 meanwhile and config.toml is not changed.
 # Results: logs/llm_ab.log (summary) and logs/llm_ab.json (every answer).
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 export PATH="$HOME/.local/bin:$HOME/.homebrew/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 mkdir -p logs
 MODEL_B="${MODEL_B:-nokeepai/Inkling-2-Mini-Prime-GGUF:Q4_K_M}"

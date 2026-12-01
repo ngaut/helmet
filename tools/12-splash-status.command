@@ -1,7 +1,7 @@
 #!/bin/bash
 # Read-only: what Splash reports about itself right now, including whether the Neural Engine
 # (ane_ffn) is used for the loaded model. Writes logs/splash_status.log. Changes nothing.
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 export PATH="$HOME/.local/bin:$HOME/.homebrew/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 mkdir -p logs
 {

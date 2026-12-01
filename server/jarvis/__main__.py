@@ -28,7 +28,7 @@ async def _warmup_vision(ctx):
             {"type": "text", "text": "Say OK."}, {"type": "image_url", "image_url": {"url": url}}]}], None, lambda s: None)
         logging.info("vision model ready")
     except Exception as e:
-        logging.warning("vision warm-up failed (does the LLM server take images? 9-vision-test.command checks): %s",
+        logging.warning("vision warm-up failed (does the LLM server take images? tools/9-vision-test.command checks): %s",
                         str(e)[:200])
 
 

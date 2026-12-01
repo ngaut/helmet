@@ -1,8 +1,7 @@
 # helmet-os · M0: Jarvis server + helmet simulator
 
-The project lives at github.com/ngaut/helmet (private): this software, and the helmet's CAD in `cad/`
+The project lives at github.com/ngaut/helmet (public): this software, and the helmet's CAD in `cad/`
 (parametric shell, visor drive, turret, checks; `cad/README.md`). On the Mac, `22-update-from-github.command`
-| `23-models.command` | Read-only: the models on this Mac, their sizes, and which ones Jarvis uses → `logs/models.log` |
 brings this folder up to date.
 
 Runs "the helmet speaks → Jarvis answers → the visor moves" on a Mac, with no hardware. Architecture: project doc `system_architecture.md`; measurements: `m0_results.md`; protocol: `protocol/PROTOCOL.md`.
@@ -23,25 +22,37 @@ Double-click in Finder (Terminal opens; output also goes to `logs/`):
 
 | File | What it does |
 | --- | --- |
+| `0-keep-awake.command` | Keeps the Mac awake and the screen unlocked while its window is open |
 | `1-speech-service.command` | ASR + TTS service (first run downloads the models: ASR ~1 GB, TTS ~2 GB) |
 | `2-self-check.command` | Tests the LLM (incl. tool calling), TTS and ASR with latencies → `logs/check.log` |
 | `3-jarvis-server.command` | Jarvis server; admin page at http://127.0.0.1:8765/ |
 | `4-simulated-helmet.command` | A simulated helmet says seven things (two use the camera), English and Mandarin (Jarvis's voice plays on the Mac speaker) → `logs/sim.log` |
-| `5-reasoning-test.command` | Compares parameters that shorten LLM reasoning → `logs/think.log` |
 | `6-open-motion-game.command` | Opens the default motion game (Cyber Orb) in Chrome |
 | `7-badge-inspect.command` | Read-only look at the badge on USB: chip, flash, partition table, installed app |
 | `8-badge-flash.command` | Writes a badge firmware: right-ear motion or left-ear voice (shows the plan, asks, backs up first) |
-| `10-splash-info.command` | Read-only: how Splash (the Inkling server) was started, its vision options, `/v1/models` |
-| `11-splash-vision.command` | Upgrades Splash to 1.7.3 (Inkling vision) and restarts Inkling; asks before each step |
-| `9-vision-test.command` | Can the LLM read a test picture, and does the Mac camera work? → `logs/vision.log` |
-| `12-splash-status.command` | Read-only: Splash's version, start options and `/status` (Neural Engine, cache, memory) → `logs/splash_status.log` |
-| `13-gpu-usage.command` | Read-only: GPU busy % and tokens/s with one answer and four at once → `logs/gpu_usage.log` |
-| `14-fast-reply-test.command` | Experiment: answers with and without the model's own reasoning (text completions) → `logs/fast_reply.log` |
 | `15-splash-fast.command` | Restarts Splash with Jarvis's chat template and `--idle-release off` (see Latency) |
-| `16-cache-diag.command` | Read-only: where the next prompt stops matching Splash's cache → `logs/cache_diag.log` |
-| `17-multi-turn-test.command` | Experiment: thought wordings over 11-turn conversations → `logs/multi_turn.log` |
+| `19-web-simulator.command` | Opens the web simulator in Chrome (see Web simulator) |
 | `22-update-from-github.command` | Updates this folder from GitHub (fast-forward only; the first run asks you to sign in to GitHub) |
-| `23-models.command` | Read-only: the models on this Mac, their sizes, and which ones Jarvis uses → `logs/models.log` |
+| `install-extension.command` | Opens Chrome's extensions page and the extension folder (see Motion games) |
+
+Measurements, experiments and one-off upgrades are in `tools/` (same numbers as before):
+
+| File | What it does |
+| --- | --- |
+| `tools/5-reasoning-test.command` | Compares parameters that shorten LLM reasoning → `logs/think.log` |
+| `tools/9-vision-test.command` | Can the LLM read a test picture, and does the Mac camera work? → `logs/vision.log` |
+| `tools/10-splash-info.command` | Read-only: how Splash (the Inkling server) was started, its vision options, `/v1/models` |
+| `tools/11-splash-vision.command` | Upgrades Splash to 1.7.3 (Inkling vision) and restarts Inkling; asks before each step |
+| `tools/12-splash-status.command` | Read-only: Splash's version, start options and `/status` (Neural Engine, cache, memory) → `logs/splash_status.log` |
+| `tools/13-gpu-usage.command` | Read-only: GPU busy % and tokens/s with one answer and four at once → `logs/gpu_usage.log` |
+| `tools/14-fast-reply-test.command` | Experiment: answers with and without the model's own reasoning (text completions) → `logs/fast_reply.log` |
+| `tools/16-cache-diag.command` | Read-only: where the next prompt stops matching Splash's cache → `logs/cache_diag.log` |
+| `tools/17-multi-turn-test.command` | Experiment: thought wordings over 11-turn conversations → `logs/multi_turn.log` |
+| `tools/18-studio-record.command` | Records the product film's conversation (`sim/studio`) |
+| `tools/20-llm-ab-test.command` | A candidate LLM against Jarvis's current one on Jarvis's own requests (`python -m jarvis.llm_ab`) |
+| `tools/21-splash-upgrade.command` | Upgrades Splash (Homebrew) and measures whether Jarvis got faster |
+| `tools/22-llm-speed.command` | How fast Jarvis's LLM is on Jarvis's own requests (`python -m jarvis.llm_speed`) |
+| `tools/23-models.command` | Read-only: the models on this Mac, their sizes, and which ones Jarvis uses → `logs/models.log` |
 
 Or from a terminal:
 
@@ -218,14 +229,14 @@ turret camera.
 The vision model is Inkling-2-Mini itself, on the same server as the conversation (it reads
 images natively), so no second model is needed. Splash 1.7.2 serves Inkling as text only;
 1.7.3 adds its vision tower and downloads the 0.64 GB projector at the next start
-(`11-splash-vision.command` does the upgrade and restart). A separate vision model can
+(`tools/11-splash-vision.command` does the upgrade and restart). A separate vision model can
 be configured in `[vision]` (`scripts/start_vision.sh` runs mlx-vlm on port 8002), but is not needed.
 
 - The camera opens only for a look and is released right after (about a second of camera light).
   Set `keep_open = true` in `[vision]` for faster looks with the light always on.
 - No picture is stored unless `save_last = true`. Pictures never leave the Mac.
 - macOS asks once whether Terminal may use the camera; allow it, then restart the Jarvis server.
-- `9-vision-test.command` checks that the model reads a test picture (text "HELMET 42", a red
+- `tools/9-vision-test.command` checks that the model reads a test picture (text "HELMET 42", a red
   square) and that the camera works.
 
 ## Motion games: the Helmet Motion extension
@@ -331,7 +342,9 @@ Covers:
 extension/       Helmet Motion browser extension (motion games)
 firmware/        ear-motion: right-ear badge head tracker (BLE motion service) + side lighting
                  ear-voice: left-ear badge, Jarvis's face, microphone and speaker (Wi-Fi), drives the visor
-                 common/helmet_light: the reactor side lighting shared by both badges
+                 common/: what both badges share: the platform (sdgoods_board, sdgoods_launcher, lvgl with
+                   lvgl_patches, jpegenc, sugarat_imu), the face (badge_face), the data store (app_data_store),
+                   the motion fusion (motion) and the reactor side lighting (helmet_light)
                  common/badge_script, common/lua: the badge's Lua sandbox (Lua 5.4.7)
                  common/turret_ctl: the crown turret's motion controller (the turret node: firmware/turret/core)
                  reactor: optional reactor controller patch (follow the badges' channel)
@@ -343,6 +356,7 @@ server/jarvis/sim_web/  the web simulator page and its WebAssembly modules
 protocol/        protocol description
 tests/           fake services + end-to-end test
 scripts/         start scripts (*.command are the double-click versions)
+tools/           double-click measurements, experiments and one-off upgrades
 ```
 
 ## Not done yet (later milestones)

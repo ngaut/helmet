@@ -1,7 +1,7 @@
 #!/bin/bash
 # Read-only experiment: in longer conversations, does Inkling add reasoning of its own after our thought?
 # Three thoughts x two 8-turn conversations (about a minute). Writes logs/multi_turn.log.
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.homebrew/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 mkdir -p logs
 source scripts/_venv.sh

@@ -25,7 +25,7 @@ The film says this on screen (top right, and on the end card).
 | `badges/` | `left_film.c`, `right_film.c` and stubs: the badge UIs on a PC; `build.sh` makes `/tmp/left_film`, `/tmp/right_film` |
 | `stage/stage.html` | The stage: helmet, conversation, badge screens, camera inset, title cards; `render(frame)` draws one frame |
 | `film.py` | Timeline, badge frames, filming with headless Chrome, sound (voices, servo, cues and a synthesized music bed), final mix at -16 LUFS |
-| `record.py`, `scene.py` | Live recorder: a virtual helmet talking to a second assistant server (port 8775, named Vega) through ASR, LLM and TTS; `18-studio-record.command` runs it on the Mac |
+| `record.py`, `scene.py` | Live recorder: a virtual helmet talking to a second assistant server (port 8775, named Vega) through ASR, LLM and TTS; `tools/18-studio-record.command` runs it on the Mac |
 
 ## Make the film
 
