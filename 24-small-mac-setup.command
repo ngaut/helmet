@@ -27,7 +27,9 @@ ask() { read -r -p "$1 [y/N] " a; [[ "$a" == "y" || "$a" == "Y" ]]; }
 MEM_GB=$(( $(sysctl -n hw.memsize) / 1073741824 ))
 echo "This Mac: $(sysctl -n machdep.cpu.brand_string), ${MEM_GB} GB, $(df -h "$HOME" | awk 'NR==2 {print $4}') free on disk"
 [ "$(uname -m)" = "arm64" ] || { echo "Jarvis needs an Apple silicon Mac (M1 or later). Stopping."; exit 1; }
-command -v splash >/dev/null || echo "Splash is not installed yet: brew install incoai/tap/splash"
+CHIP=$(sysctl -n machdep.cpu.brand_string)
+OLD_CHIP=""                                  # Splash needs an M3 or newer (and macOS 26.4+)
+case "$CHIP" in *" M1"*|*" M2"*) OLD_CHIP=1 ;; esac
 command -v uv >/dev/null || command -v python3.12 >/dev/null || echo "Python 3.11+ is not installed yet: brew install python@3.12 uv"
 echo
 
@@ -38,13 +40,21 @@ if [ ! -f config.toml ]; then
 fi
 echo "Models for 16 GB (Inkling Q4_K_M, 17.8 GB, does not fit):"
 echo "  0. Qwen3.5-4B (llama.cpp)  3 GB  recommended: room for speech and apps; no GPU limit change"
+if [ -n "$OLD_CHIP" ]; then
+  echo "  (1-4, smaller Inklings: not on this Mac: they run on Splash, which needs an M3 or newer)"
+else
 echo "  smaller Inklings (Splash):"
 echo "  1. unsloth UD-Q2_K_XL   9.1 GB  same top token 91.6%  (recommended: fits without step 2)"
 echo "  2. unsloth UD-IQ3_XXS  11.7 GB  94.7%  (needs step 2; tight with speech running)"
 echo "  3. Prime IQ2_M         11.2 GB  lossy, with Prime's fix against loops (needs step 2)"
 echo "  4. unsloth UD-IQ1_M     8.0 GB  90.2%  (the smallest)"
+fi
 echo "  5. no local model: a cloud service (OpenAI-compatible; needs its key)"
 read -r -p "Which one [0]? " C
+case "${C:-0}" in
+  1|2|3|4) [ -n "$OLD_CHIP" ] && { echo "Splash does not run on $CHIP: choose 0 or 5."; exit 1; }
+           command -v splash >/dev/null || echo "Splash is not installed yet: brew install incoai/tap/splash" ;;
+esac
 KIND=inkling
 case "${C:-0}" in
   0) MODEL="unsloth/Qwen3.5-4B-GGUF:UD-Q4_K_XL"; KIND=small ;;
