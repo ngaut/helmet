@@ -111,6 +111,10 @@ protocol: a run no longer depends on the machine's speed and gives the same resu
 film (`sim/studio/web`) is shot that way, and `tests/test_sim_virtual.py` checks the firmware's
 timing to the millisecond with it.
 
+`jarvis_link.js` is the Jarvis end of the protocol in the page (handshake, nodes, commands and
+acks, voice to the badge, signed scripts), shared by `virtual.js` and the web version's Jarvis
+(`sim/cloud/cloud.js`). Load it before either.
+
 ## Building
 
 ```

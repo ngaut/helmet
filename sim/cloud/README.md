@@ -7,7 +7,7 @@ so the page brings its own Jarvis, and the model is a cloud service behind Verce
 | Piece | Where |
 | --- | --- |
 | Badges, turret, visor receiver, side lighting (firmware) | the browser, unchanged (WebAssembly) |
-| Jarvis: the protocol (handshake, turns, commands and acks, voice down to the badge) | the browser: `cloud.js`, in place of the WebSocket to the Mac |
+| Jarvis: the protocol (handshake, turns, commands and acks, voice down to the badge) | the browser: `cloud.js` on `sim/web/jarvis_link.js`, in place of the WebSocket to the Mac |
 | Its system prompt, vision prompt and tools | `jarvis.json`, exported from `server/jarvis` (`python3 sim/cloud/export.py`) |
 | The model (chat with tool calls; images for the camera) | `api/llm.mjs` -> any OpenAI-compatible service |
 | Its voice | `api/tts.mjs` -> the service's `/audio/speech` if `TTS_MODEL` is set; else the browser's own voice |

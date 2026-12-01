@@ -211,6 +211,7 @@ async def shoot(work, p, voices16, stills, out, span=None):
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: m.type == "error" and errors.append(m.text))
+        await page.add_init_script(path=str(ROOT / "sim" / "web" / "jarvis_link.js"))
         await page.add_init_script(path=str(ROOT / "sim" / "web" / "virtual.js"))
         await page.add_init_script(script=F.preload())
         await page.add_init_script(path=str(HERE / "concept.js"))

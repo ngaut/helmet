@@ -25,11 +25,11 @@ def build(out):
     html = (out / "index.html").read_text()
     if MARK not in html:
         raise SystemExit("index.html changed: cannot find where to load cloud.js")
-    html = html.replace(MARK, '<script src="cloud.js"></script>\n' + MARK, 1)
+    html = html.replace(MARK, '<script src="jarvis_link.js"></script>\n<script src="cloud.js"></script>\n' + MARK, 1)
     html = html.replace("<title>Helmet simulator</title>", "<title>Helmet simulator (web)</title>", 1)
     (out / "index.html").write_text(html)
-    for f in ("cloud.js", "jarvis.json"):
-        shutil.copy(HERE / f, out / f)
+    for f in (ROOT / "sim/web/jarvis_link.js", HERE / "cloud.js", HERE / "jarvis.json"):
+        shutil.copy(f, out / f.name)
     model = out / "helmet_model.bin"
     r = subprocess.run([sys.executable, str(ROOT / "sim/web/build_model.py"), str(ROOT / "cad"), str(model)],
                        capture_output=True, text=True)

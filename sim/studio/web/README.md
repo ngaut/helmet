@@ -19,7 +19,7 @@ The film says this on screen (bottom right, and on the end card).
 
 ## How it is shot
 
-- `sim/web/virtual.js` (the simulator's virtual mode, also used by the deterministic tests) and
+- `sim/web/virtual.js` with `sim/web/jarvis_link.js` (the simulator's virtual mode, also used by the deterministic tests) and
   `overlay.js` run before the page's own scripts:
   - It puts the page on a virtual clock (timers, animation frames, `performance.now`). The film
     advances it one frame at a time, so the result does not depend on the machine's speed.

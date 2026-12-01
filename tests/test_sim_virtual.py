@@ -56,6 +56,7 @@ async def run_once(browser):
     page = await browser.new_page(viewport={"width": 1280, "height": 900})
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
+    await page.add_init_script(path=str(VIRTUAL / "jarvis_link.js"))
     await page.add_init_script(path=str(VIRTUAL / "virtual.js"))
     await page.route("**/*", route)
     await page.goto("http://localhost:8765/sim/")

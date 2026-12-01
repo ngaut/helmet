@@ -1,8 +1,8 @@
 // The web simulator's own Jarvis, for the version on Vercel (no Mac, no local models).
-// Loaded before the page's scripts, it stands in for the Jarvis server the way sim/web/virtual.js
-// does for the film, but in real time and with a real model:
+// Loaded before the page's scripts (after sim/web/jarvis_link.js), it stands in for the Jarvis server
+// the way sim/web/virtual.js does for the film, but in real time and with a real model:
 //   - the WebSocket the badge and turret firmware open goes to an in-page server that speaks the
-//     real protocol (hello / challenge / auth, state, turn, text, cmd / ack, reply, pcm16 voice);
+//     real protocol (jarvis_link.js: hello / challenge / auth, state, cmd / ack, pcm16 voice);
 //   - a turn: the wearer's words (the service's transcription of the badge's microphone, or the
 //     browser's speech recognition, or typed text) go to /api/llm with the same system prompt and
 //     tools as the Mac's Jarvis (jarvis.json, exported from server/jarvis); the tools it calls go
@@ -15,7 +15,6 @@
   const J = { ready: null, cfg: null, history: [], log: [] };
   window.__cloud = J;
   const realFetch = window.fetch.bind(window);
-  const enc = new TextEncoder();
   const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
   const later = (ms, fn) => setTimeout(fn, ms);
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -88,8 +87,8 @@
     const u = String(url);
     if (u.includes('/api/sim-key')) return Promise.resolve(jsonResponse(simKey()));
     if (u.includes('/api/sim-restart')) {
-      const n = conns.filter((c) => c.online).length;
-      for (const c of [...conns]) c.ws.close();
+      const n = link.online().length;
+      for (const c of [...link.conns]) c.ws.close();
       J.history = [];
       return Promise.resolve(jsonResponse({ ok: true, closed: n }));
     }
@@ -100,80 +99,12 @@
   };
 
   // ---------------------------------------------------------------- the in-page server
-  async function hmacHex(keyHex, msg) {
-    const k = await crypto.subtle.importKey('raw', enc.encode(keyHex), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-    return hex(await crypto.subtle.sign('HMAC', k, enc.encode(msg)));
-  }
-  const conns = [];
-  let session = 0, cmdId = 0;
-  const pending = new Map();
-  const CAP_OF = { visor_set: 'visor', badge_face: 'face', turret_aim: 'turret', turret_home: 'turret', camera_snap: 'camera' };
-
-  function send(c, m) {
-    const s = JSON.stringify({ v: 1, ...m });
-    later(1, () => c.ws._deliver(s));
-  }
-  const online = () => conns.filter((c) => c.online);
-  const nodeFor = (cap) => online().findLast((c) => c.caps.has(cap)) || null;
-  const badge = () => online().findLast((c) => c.node === 'left-badge') || null;
-  function caps() {
-    const s = new Set();
-    for (const c of online()) for (const x of c.caps) s.add(x);
-    return s;
-  }
-  function state() {
-    const s = {};
-    for (const c of online()) Object.assign(s, c.state);
-    return s;
-  }
-  function cmd(name, args, timeout = 6000) {
-    const c = nodeFor(CAP_OF[name]);
-    if (!c) return Promise.resolve({ ok: false, error: 'this part is not online' });
-    const id = ++cmdId;
-    send(c, { type: 'cmd', id, name, args });
-    return new Promise((resolve) => {
-      pending.set(id, resolve);
-      later(timeout, () => { if (pending.delete(id)) resolve({ ok: false, error: 'the helmet did not answer' }); });
-    });
-  }
-  const phase = (p) => { const c = badge(); if (c) send(c, { type: 'status', phase: p }); };
-
-  const server = {
-    connect(ws) {
-      const c = { ws, stage: 'hello', caps: new Set(), state: {}, online: false, mic: null };
-      conns.push(c);
-      return c;
-    },
-    async receive(c, d) {
-      if (typeof d !== 'string') {                     // pcm16 up from the microphone (kind 0x01)
-        const b = new Uint8Array(d);
-        if (b[0] === 0x01 && c.mic) c.mic.push(b.slice(1));
-        return;
-      }
-      let m;
-      try { m = JSON.parse(d); } catch { return; }
-      if (c.stage === 'hello' && m.type === 'hello') {
-        const k = simKey();
-        c.node = m.node;
-        c.caps = new Set(m.caps || []);
-        c.cnonce = m.cnonce;
-        c.snonce = hex(crypto.getRandomValues(new Uint8Array(16)));
-        c.stage = 'auth';
-        send(c, { type: 'challenge', snonce: c.snonce, proof: await hmacHex(k.key, `jarvis-server:${m.cnonce}:${c.snonce}`) });
-      } else if (c.stage === 'auth' && m.type === 'auth') {
-        for (const o of conns) if (o !== c && o.online && o.node === c.node) o.ws.close();   // a newer page
-        c.stage = 'online';
-        c.online = true;
-        send(c, { type: 'welcome', session: ++session, tools: [] });
-        note(`online: ${c.node}`);
-      } else if (m.type === 'state') {
-        if (Array.isArray(m.caps)) c.caps = new Set(m.caps);
-        const { v, type, caps: _, ...rest } = m;
-        Object.assign(c.state, rest);
-      } else if (m.type === 'ack') {
-        pending.get(m.id)?.(m);
-        pending.delete(m.id);
-      } else if (m.type === 'turn') {
+  const link = window.JarvisLink({
+    later, now: () => performance.now(), key: () => simKey().key,
+    on: {
+      online(c) { note(`online: ${c.node}`); },
+      mic(c, b) { if (b[0] === 0x01 && c.mic) c.mic.push(b.slice(1)); },    // pcm16 up from the microphone
+      turn(c, m) {
         if (m.action === 'start') {
           c.mic = [];
           listen.start();
@@ -188,44 +119,12 @@
           listen.stop();
           phase('idle');
         }
-      } else if (m.type === 'text' && typeof m.text === 'string' && m.text.trim()) {
-        turn(m.text.trim());
-      }
+      },
+      text(c, m) { if (typeof m.text === 'string' && m.text.trim()) turn(m.text.trim()); },
     },
-    closed(c) {
-      c.online = false;
-      const i = conns.indexOf(c);
-      if (i >= 0) conns.splice(i, 1);
-    },
-  };
-
-  class CloudWS {
-    constructor(url) {
-      this.url = url;
-      this.readyState = 0;
-      this.binaryType = 'blob';
-      this.onopen = this.onmessage = this.onclose = this.onerror = null;
-      this.c = server.connect(this);
-      later(5, () => { this.readyState = 1; this.onopen?.({}); });
-    }
-    send(d) {
-      if (this.readyState !== 1) return;
-      const copy = typeof d === 'string' ? d
-        : (d instanceof ArrayBuffer ? d.slice(0) : d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength));
-      later(1, () => server.receive(this.c, copy));
-    }
-    close() {
-      if (this.readyState >= 2) return;
-      this.readyState = 3;
-      later(1, () => { server.closed(this.c); this.onclose?.({ code: 1000 }); });
-    }
-    _deliver(m) {
-      if (this.readyState !== 1) return;
-      this.onmessage?.({ data: typeof m === 'string' ? m : m.buffer.slice(m.byteOffset, m.byteOffset + m.byteLength) });
-    }
-  }
-  CloudWS.CONNECTING = 0; CloudWS.OPEN = 1; CloudWS.CLOSING = 2; CloudWS.CLOSED = 3;
-  window.WebSocket = CloudWS;
+  });
+  const { send, cmd, badge, caps, state } = link;
+  const phase = (p) => { const c = badge(); if (c) send(c, { type: 'status', phase: p }); };
 
   // ---------------------------------------------------------------- hearing the wearer
   // The browser's own recognition runs alongside, for a server without ASR_MODEL.
@@ -326,26 +225,6 @@
       return null;
     }
   }
-  function playOnBadge(c, pcm) {
-    return new Promise((resolve) => {
-      let off = 0;
-      const t0 = performance.now();
-      const pump = () => {
-        const due = Math.min(pcm.length, Math.round(((performance.now() - t0) / 1000 + 0.6) * 16000));
-        while (off < due) {
-          const n = Math.min(3200, due - off);
-          const b = new Uint8Array(1 + n * 2);
-          b[0] = 0x02;
-          b.set(new Uint8Array(pcm.buffer, pcm.byteOffset + off * 2, n * 2), 1);
-          c.ws._deliver(b);
-          off += n;
-        }
-        if (off < pcm.length) later(100, pump);
-        else later(Math.max(0, pcm.length / 16 - (performance.now() - t0)), resolve);
-      };
-      pump();
-    });
-  }
   function browserSay(text) {
     return new Promise((resolve) => {
       if (!window.speechSynthesis) { later(Math.min(8000, 60 * text.length), resolve); return; }
@@ -365,7 +244,7 @@
       if (!saidAny) { saidAny = true; phase('speaking'); }
       if (c) send(c, { type: 'reply', text });
       const pcm = await voice;
-      if (pcm && c && c.online) await playOnBadge(c, pcm);
+      if (pcm && c && c.online) await link.play(c, pcm);
       else await browserSay(text);
     });
     return speaking;
