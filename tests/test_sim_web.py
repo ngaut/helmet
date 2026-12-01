@@ -163,7 +163,7 @@ async def main():
             await page.wait_for_function(f"document.querySelectorAll('.msg.ai').length > {n}", timeout=30000)
             await page.wait_for_function("window.__sim.phase === 'idle'", timeout=30000)
             await asyncio.sleep(0.6)
-            return await page.locator(".msg.ai").last.text_content()
+            return await page.locator(".msg.ai").nth(n).text_content()    # the reply (more may follow it)
         said = await chat_turn("make the badge show a happy face")
         prog = await page.evaluate("[window.__badges.script(), window.__badges.light()]")
         logtext = await page.locator("#log").text_content()
@@ -899,7 +899,7 @@ async def main():
         talk_to = await page.evaluate("performance.now()")
         await page.mouse.up()
         await page.wait_for_function("window.__sim.phase === 'idle'", timeout=30000)
-        await asyncio.sleep(1.0)
+        await page.wait_for_function(f"performance.now() > {talk_to} + 2500", timeout=30000)
         blocks = kinds(await page.evaluate("(() => { const t = window.__sim.audioTap; window.__sim.audioTap = null; return t; })()"))
         during = [b for b in blocks if talk_from + 50 < b["at"] < talk_to]
         check("while a program holds the screen, holding the ring around its square talks to Jarvis (the pad "

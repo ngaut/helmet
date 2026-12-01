@@ -1,8 +1,9 @@
 // The firmware's clock in the page. Browsers slow a hidden tab's timers to once a second (and
 // to once a minute after five minutes) and stop its animation frames, which would stall the
 // firmware's waits and ticks. A dedicated worker's timer is not slowed, so a worker beats every
-// 10 ms and the page runs the firmware's due timers on each beat, hidden or not; while the page
-// is hidden, the beat also runs the firmware's frames without drawing (app.js).
+// 10 ms and the page runs the firmware's due timers on each beat, hidden or not; when the animation
+// frames fall behind (the page is hidden, or drawing is slow), the beat also runs the firmware's
+// frames without drawing (app.js).
 // Under the film's or the tests' virtual clock (sim/web/virtual.js) the page's own timers are
 // already virtual and deterministic: then this uses them and no worker.
 // SPDX-License-Identifier: Apache-2.0

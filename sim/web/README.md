@@ -104,7 +104,12 @@ mount are under Hardware and Crown turret. Two things it shows about the real ha
 
 The firmware's waits and ticks run on `clock.js`: a worker beats every 10 ms, so they keep their
 time in a hidden tab, where the browser stops animation frames and slows timers to once a second.
-While the page is hidden the beat also steps the firmware without drawing.
+Whenever the animation frames fall behind (the page is hidden, or drawing is slow) the beat also
+steps the firmware without drawing, so the firmware's timing never depends on the drawing.
+The 3D view takes at most about a fifth of the page's main thread: `view3d.js` measures what a
+frame costs, draws less often when it is slow, and lowers its resolution (down to a third) while
+a frame takes over 30 ms. Where WebGL runs on the CPU (headless Chrome, no usable GPU) it draws
+without antialiasing. On the virtual clock every frame is drawn in full.
 
 `virtual.js` puts the page on a virtual clock instead, with a scripted Jarvis that speaks the real
 protocol: a run no longer depends on the machine's speed and gives the same result every time. The

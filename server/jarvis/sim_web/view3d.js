@@ -21,11 +21,32 @@ export const CAM_W = 640, CAM_H = 480, CAM_VFOV = 42;
 export const CAM_HFOV = 2 * Math.atan(Math.tan((CAM_VFOV / 2) * Math.PI / 180) * CAM_W / CAM_H) * 180 / Math.PI;
 const CAM_EXPOSURE = 1.2;                                   // the camera's auto exposure, for a dim room
 
+// Is WebGL drawn on the CPU (SwiftShader, llvmpipe: headless Chrome, a machine without a usable GPU)?
+// Then the helmet costs about a second a frame with antialiasing, so it is drawn without.
+function softwareGL() {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl');
+    const info = gl && gl.getExtension('WEBGL_debug_renderer_info');
+    const name = gl ? String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)) : '';
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
+  } catch {
+    return false;
+  }
+}
+const VIRTUAL = !!globalThis.__virtual;      // the film's and the tests' virtual clock: every frame, full quality
+
 export class HelmetView {
   constructor(el) {
     this.el = el;
-    const r = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    r.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+    this.software = !VIRTUAL && softwareGL();
+    const r = new THREE.WebGLRenderer({ antialias: !this.software, alpha: true });
+    // The drawing's resolution: the screen's, lowered while a frame costs too much (see render).
+    this.fullRatio = Math.min(2, devicePixelRatio || 1);
+    this.ratio = this.fullRatio;
+    this.cost = 0;                           // ms the main thread spends on a frame of the 3D view (average)
+    this.frames = 0;
+    r.setPixelRatio(this.ratio);
     r.outputEncoding = THREE.sRGBEncoding;
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.0;
@@ -224,7 +245,32 @@ export class HelmetView {
     return { yaw, pitch, x: (ndc.x + 1) / 2 * w, y: (1 - ndc.y) / 2 * h, dist: -v.z, inView };
   }
 
+  // How long until the 3D view should be drawn again (ms): it may take about a fifth of the main
+  // thread, so that a slow GPU (or none) never holds up the firmware, the radio and the turret.
+  wait(sinceLast) {
+    return VIRTUAL ? 0 : Math.max(0, this.cost * 4 - sinceLast);
+  }
+
   render(inset) {
+    const t0 = performance.now();
+    this.draw(inset);
+    if (VIRTUAL || (++this.frames % 8 && this.cost)) return;          // measured every 8th frame
+    // The GPU finishes the frame later; reading one pixel waits for it, so the cost is the real one.
+    this.r.getContext().readPixels(0, 0, 1, 1, 0x1908, 0x1401, this.px || (this.px = new Uint8Array(4)));
+    const dt = performance.now() - t0;
+    this.cost = this.cost ? this.cost * 0.8 + dt * 0.2 : dt;
+    // Too slow for a fluid view: draw fewer pixels (down to a third of the screen's); fast again: more.
+    const next = this.cost > 30 ? Math.max(this.fullRatio / 3, this.ratio * 0.8)
+      : this.cost < 8 ? Math.min(this.fullRatio, this.ratio / 0.8) : this.ratio;
+    if (Math.abs(next - this.ratio) > 1e-3) {
+      this.ratio = next;
+      this.r.setPixelRatio(next);
+      this.resize();
+      this.cost = 0;                         // measure again at the new size
+    }
+  }
+
+  draw(inset) {
     const r = this.r;
     const W = this.el.clientWidth, H = this.el.clientHeight;
     const [tx, ty, tz] = this.target;

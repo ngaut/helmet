@@ -594,10 +594,12 @@ function caps() {
 const GESTURES = ['', 'nod', 'shake', 'recenter'];
 let gestureCount = 0;
 // One step of everything: the firmware, the radio, the turret, the room. once: only bring the
-// helmet's pose up to date (for a picture). draw = false: do not draw (the page is hidden; the
-// clock's beat runs the steps then, see clock.js).
-let lastFrameAt = 0;
-function frame(once = false, draw = true) {
+// helmet's pose up to date (for a picture). draw = false: do not draw (the clock's beat runs the
+// steps when the animation frames fall behind: the page is hidden, or the 3D view is slow; see clock.js).
+// draw3d = false: draw the badge screens and the panel, not the 3D view (its turn comes later).
+let lastFrameAt = 0, last3d = 0;
+const unpainted = { left: false, right: false };      // screens changed in a step that did not draw
+function frame(once = false, draw = true, draw3d = true) {
   const now = performance.now();
   lastFrameAt = now;
   sim.pose = headPose(now);
@@ -608,7 +610,9 @@ function frame(once = false, draw = true) {
   badges.pose(sim.pose.yaw, sim.pose.pitch, sim.pose.roll, sim.stream);
   const changed = badges.step(now);
   for (const side of ['left', 'right']) {
-    if (!changed[side] || !draw) continue;
+    unpainted[side] ||= changed[side];
+    if (!unpainted[side] || !draw) continue;
+    unpainted[side] = false;
     badges[side].paint(imgs[side].data);
     ctxs[side].putImageData(imgs[side], 0, 0);
     view.screen(side, imgs[side]);
@@ -626,8 +630,11 @@ function frame(once = false, draw = true) {
   const showInset = real || (view.loaded && sim.turretAttached && view.hasTurret);
   tc.classList.toggle('show', showInset);
   tc.classList.toggle('real', real);
-  view.render(showInset && !real ? { x: tc.offsetLeft, y: tc.offsetTop, w: tc.offsetWidth, h: tc.offsetHeight } : null);
-  if (showInset) drawInset(light);
+  if (draw3d) {
+    view.render(showInset && !real ? { x: tc.offsetLeft, y: tc.offsetTop, w: tc.offsetWidth, h: tc.offsetHeight } : null);
+    last3d = performance.now();
+    if (showInset) drawInset(light);
+  }
   if (now - lastPanel > 120) {
     const tm = turret.mode();
     $('tPose').textContent = turret.powered ? `${tp.yaw.toFixed(1)}° / ${tp.pitch.toFixed(1)}°` : '—';
@@ -676,11 +683,12 @@ function frame(once = false, draw = true) {
   }
 }
 function loop() {
-  frame();
+  const now = performance.now();
+  frame(false, true, view.wait(now - last3d) === 0);
   requestAnimationFrame(loop);
 }
 clock.onBeat((now) => {
-  if (document.hidden && now - lastFrameAt >= 33) frame(false, false);
+  if (now - lastFrameAt >= 33) frame(false, false);
 });
 
 sim.turret = turret.state();
