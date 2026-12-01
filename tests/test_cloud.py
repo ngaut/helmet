@@ -170,7 +170,7 @@ async def main():
         await page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] * 0.42)
         await page.mouse.down()
         await page.wait_for_function("window.__sim.talking === true", timeout=8000)
-        await asyncio.sleep(1.5)
+        await asyncio.sleep(4)
         await page.mouse.up()
         try:
             await page.wait_for_function(f"document.querySelectorAll('.msg.ai').length > {n}", timeout=20000)
