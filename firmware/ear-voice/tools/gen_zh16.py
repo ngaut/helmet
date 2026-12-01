@@ -47,7 +47,7 @@ def main():
     text = out.read_text(encoding="utf-8")
     head = ("/* The badge's 16 px Chinese font: made by firmware/ear-voice/tools/gen_zh16.py (do not edit).\n"
             " * Glyphs: Noto Sans SC Regular, Copyright (c) 2014-2021 Adobe (http://www.adobe.com/), with\n"
-            " * Reserved Font Name 'Source'; SIL Open Font License 1.1 (components/sdgoods_board/fonts/OFL.txt). */\n")
+            " * Reserved Font Name 'Source'; SIL Open Font License 1.1 (firmware/common/sdgoods_board/fonts/OFL.txt). */\n")
     text = re.sub(r"--symbols \S+", f"--symbols <{len(want)} characters: see gen_zh16.py>", text)
     text = text.replace(str(font), font.name).replace(str(out), str(out.relative_to(ROOT)))
     out.write_text(head + text, encoding="utf-8")

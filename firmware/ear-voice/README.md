@@ -87,7 +87,7 @@ The Sugarat Reactor's side lighting (three styles of reactor art) runs on both e
 Jarvis can send this badge one Lua 5.4 script (`../../badge_scripts/`, `PROTOCOL.md` "Badge
 scripts"), signed with the badge's own key over the connection's nonces. The badge keeps it as
 `/appdata/helmet_ear_voice/script.lua` and runs it at every start, so new face and lighting
-behaviour needs no reflashing. Storage (`main/app_data_store.c`, `main/jarvis/jv_port_esp.c`):
+behaviour needs no reflashing. Storage (`../common/app_data_store/app_data_store.c`, `main/jarvis/jv_port_esp.c`):
 
 - appdata is mounted when the script store is first used (`app_data_store_open`, after LVGL, so
   the mount's few internal-RAM objects do not split the display's DMA block; FATFS's own buffers
@@ -143,7 +143,7 @@ Lua and the sandbox add about 105 KB to the firmware.
 | Visor receiver protocol (20-byte packets, retries, confirmation; byte layout checked against the receiver's own struct) | `main/jarvis/jv_visor.c` |
 | Visor commands, state and caps for Jarvis | `main/jarvis/jv_visor_link.c` |
 | ESP-NOW: visor receiver and side lighting | `main/visor.c` |
-| Screen: Wi-Fi setup, face, captions, hold-to-talk pad | `main/apps/ui_helloapp.c`, `main/apps/ui_face.c` |
+| Screen: Wi-Fi setup, face, captions, hold-to-talk pad | `main/apps/ui_helloapp.c`, `../common/badge_face/ui_face.c` |
 | Lua script: events in, face and lighting out, kept in flash | `main/script.c`, `../common/badge_script`, `../common/lua` |
 
 `jv_ws.c` and `jv_client.c` use only BSD sockets and cJSON, so the same code runs on a PC.
@@ -172,7 +172,8 @@ unchanged single-app table (the same as the ear-motion firmware).
 idf.py build
 ```
 
-Changes outside `main/`: `components/sdgoods_board/src/sdgoods_audio.c` switches the amplifier
+The platform, LVGL, the face and the data store are shared with ear-motion (`../common/`).
+Changes outside `main/`: `../common/sdgoods_board/src/sdgoods_audio.c` switches the amplifier
 only for the BSP's own music, as the `sugarat_audio` README recommends, so changing the volume
 does not pop Jarvis's voice. `sdkconfig.defaults` moves Wi-Fi/LWIP buffers and task stacks to
 PSRAM and drops their IRAM optimizations (as the kit's `deotaland-agent-link` README advises),

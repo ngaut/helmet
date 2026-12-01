@@ -11,7 +11,7 @@ no server, phone or earbuds are involved. The BLE service is specified in
   (x right, y forward, z up) and fuses gyro + accelerometer with a Mahony filter.
 - Streams the 22-byte pose packet at 50 Hz to a subscribed browser, and nod / shake gestures.
 - Long press on the screen = recenter (gesture 3: the browser takes the current pose as straight ahead).
-- Screen: a pair of animated robot eyes (`main/apps/ui_face.c`) that blink, glance around and
+- Screen: a pair of animated robot eyes (`../common/badge_face/ui_face.c`, shared with ear-voice) that blink, glance around and
   show the state: sleepy while waiting for the browser, awake and following the head while
   streaming, happy on a nod or when the browser connects, angry on a shake, surprised on
   recenter, sad with a red caption if the IMU fails. A short caption appears for a few seconds

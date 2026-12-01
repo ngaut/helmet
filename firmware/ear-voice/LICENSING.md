@@ -4,7 +4,7 @@
 上述名称、设备与本基础代码的著作权及相关权利，均归**深圳希德创新网络有限公司（SDGOODS）**所有。
 许可只授权著作权，**不包含项目名、产品名与商标**（见 [TRADEMARK.md](TRADEMARK.md)）。
 
-**本仓库（平台层 `components/sdgoods_board/` 与应用层 `main/）统一以 Apache-2.0 发布。**
+**本仓库（平台层 `../common/sdgoods_board/` 与应用层 `main/）统一以 Apache-2.0 发布。**
 这是 OSI 认可的开源许可：**商业与非商业用途均免费**，可以闭源、可以修改、可以再分发，
 只需保留版权声明与许可声明，并随分发携带 `NOTICE` 文件。
 
@@ -17,11 +17,11 @@
 
 | 部分 | 许可 | 商业使用 |
 |---|---|---|
-| `components/sdgoods_board/`（平台层） | Apache-2.0 | ✅ 免费，无需授权 |
+| `../common/sdgoods_board/`（平台层） | Apache-2.0 | ✅ 免费，无需授权 |
 | `main/`（应用层） | Apache-2.0 | ✅ 免费，无需授权 |
 | `tools/`（脚本） | Apache-2.0 | ✅ 免费，无需授权 |
-| `main/patches/` | MIT | ✅ 免费（LVGL 原许可） |
-| `components/sdgoods_board/fonts/` | SIL OFL 1.1 | ✅ 免费（字体原许可） |
+| `../common/lvgl_patches/` | MIT | ✅ 免费（LVGL 原许可） |
+| `../common/sdgoods_board/fonts/` | SIL OFL 1.1 | ✅ 免费（字体原许可） |
 
 再分发时请遵守 Apache-2.0 第 4 条：带上 `LICENSE` 与 `NOTICE`，并保留文件头里的版权与许可声明。
 

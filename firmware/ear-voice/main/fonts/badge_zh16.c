@@ -1,6 +1,6 @@
 /* The badge's 16 px Chinese font: made by firmware/ear-voice/tools/gen_zh16.py (do not edit).
  * Glyphs: Noto Sans SC Regular, Copyright (c) 2014-2021 Adobe (http://www.adobe.com/), with
- * Reserved Font Name 'Source'; SIL Open Font License 1.1 (components/sdgoods_board/fonts/OFL.txt). */
+ * Reserved Font Name 'Source'; SIL Open Font License 1.1 (firmware/common/sdgoods_board/fonts/OFL.txt). */
 /*******************************************************************************
  * Size: 16 px
  * Bpp: 4

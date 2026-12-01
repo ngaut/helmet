@@ -41,7 +41,7 @@ CONFIG_LV_USE_SNAPSHOT=y
 #   · 固件体积省下约 1MB（Bluedroid + Wi-Fi 协议栈 + PHY）
 #   · 内部 RAM 也不再被 Wi-Fi 静态 RX 缓冲占用（对显示管线是净收益）
 # 想加回来：删掉 sdkconfig 与 sdkconfig.defaults 里这两组开关的关闭项，
-#   再把 components/sdgoods_board/{src,include} 下的 sdgoods_wifi/ble 文件与本表
+#   再把 firmware/common/sdgoods_board/{src,include} 下的 sdgoods_wifi/ble 文件与本表
 #   里那些 SRCS / REQUIRES 改动还原（或直接用 --no-trim 重新派生）。
 # Helmet ear motion: BLE peripheral with the NimBLE host (lighter than Bluedroid).
 # NimBLE host memory comes from PSRAM so the display pipeline keeps its internal RAM.

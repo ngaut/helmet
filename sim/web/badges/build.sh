@@ -32,13 +32,13 @@ LIGHT="$HL/helmet_light.c $HL/helmet_light_draw.c $HL/lighting_art.c $HL/light_p
 
 build() {  # <name> <firmware> <stub dir> <glue.c> <out.wasm> <extra sources...>
   local name=$1 fwd=$2 stub=$3 glue=$4 out=$5; shift 5
-  local SRC; SRC=$(find "$FW/$fwd/components/lvgl/src" -name '*.c')
+  local SRC; SRC=$(find "$FW/common/lvgl/src" -name '*.c')
   $CC -target wasm32-wasi -mexec-model=reactor -O2 ${STRIP--s} -w -Wl,-z,stack-size=1048576 \
     -DLV_CONF_KCONFIG_EXTERNAL_INCLUDE='"host_lv_conf_ext.h"' -DLV_CONF_SKIP \
-    -I"$HERE/$stub" -I"$HERE" -I"$FW/$fwd/components/lvgl" -I"$FW/$fwd/main" -I"$FW/$fwd/main/apps" \
+    -I"$HERE/$stub" -I"$HERE" -I"$FW/common/lvgl" -I"$FW/common/badge_face" -I"$FW/common/app_data_store" -I"$FW/$fwd/main" -I"$FW/$fwd/main/apps" \
     -I"$FW/$fwd/main/jarvis" -I"$FW/ear-voice/main/jarvis" -I"$FW/common/motion" -I"$HL/include" -I"$CJSON" $EXTRA_I \
-    $SRC "$FW/$fwd/components/sdgoods_board/fonts/si_yuan_black_icon_16.c" \
-    "$FW/$fwd/main/apps/ui_helloapp.c" "$FW/$fwd/main/apps/ui_face.c" $LIGHT $ASSETS \
+    $SRC "$FW/common/sdgoods_board/fonts/si_yuan_black_icon_16.c" \
+    "$FW/$fwd/main/apps/ui_helloapp.c" "$FW/common/badge_face/ui_face.c" $LIGHT $ASSETS \
     "$HERE/sim_port.c" "$HERE/$glue" "$@" -o "$out"
 }
 mkdir -p "$OUT"

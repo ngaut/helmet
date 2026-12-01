@@ -20,6 +20,8 @@ __pycache__/
 *.tgz
 *.bundle
 firmware/*/build/
+# the component manager writes dependencies.lock with this machine's paths
+firmware/*/dependencies.lock
 firmware/*/managed_components/
 firmware/*/sdkconfig.old
 # badge scripts the badges run (Jarvis writes and removes them): local data, like devices.json

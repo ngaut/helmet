@@ -13,13 +13,13 @@ Copyright (c) 2026 深圳希德创新网络有限公司 (SDGOODS)
 许可范围
 ----------------------------------------------------------------
 
-本仓库（含平台层 `components/sdgoods_board/` 与应用层 `main/`）**统一以
+本仓库（含平台层 `../common/sdgoods_board/` 与应用层 `main/`）**统一以
 Apache License 2.0 发布**：可自由用于商业或非商业目的，可闭源、可修改、
 可再分发，只需保留版权声明与许可声明，并随分发携带 `NOTICE` 文件。
 
   例外（许可由上游决定，我们无权更改，沿用原许可）：
-    main/patches/                    MIT（LVGL 衍生）
-    components/sdgoods_board/fonts/  SIL OFL 1.1（Noto Sans SC 子集字体衍生）
+    ../common/lvgl_patches/                    MIT（LVGL 衍生）
+    ../common/sdgoods_board/fonts/  SIL OFL 1.1（Noto Sans SC 子集字体衍生）
 
 详见 [LICENSING.md](LICENSING.md) 与 [NOTICE](NOTICE)。
 

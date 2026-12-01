@@ -19,7 +19,7 @@
  * 这个文件属于**应用层**：它决定「用哪些应用、首屏是什么、怎么接线」。
  * 平台能力（屏 / 触摸 / 电源键 / 音频 / 应用框架 / 字体）
  * ［派生工程「最小体积」裁剪］Wi-Fi / BLE 已整体移除、中文字库已删除。
- * 全部来自 components/sdgoods_board，用一行 `#include "sdgoods_board.h"` 拿到。
+ * 全部来自 firmware/common/sdgoods_board，用一行 `#include "sdgoods_board.h"` 拿到。
  *
  * 想加自己的应用？（在本仓库内加演示应用）照着 main/apps/app_template.c 手写，
  * 再参考 main/apps/apps_registry.c 的「新增一个应用」三步；要独立开发并上架自己的应用，

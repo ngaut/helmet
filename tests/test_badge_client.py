@@ -483,7 +483,7 @@ picture('{web_url}/red.png', function(r, err) send('pic', r or err) end)
     import re as _re
     def font_cps(p):
         return {int(x, 16) for x in _re.findall(r"/\* U\+([0-9A-F]{4,5}) ", (ROOT / p).read_text())}
-    have = font_cps("firmware/ear-voice/components/sdgoods_board/fonts/si_yuan_black_icon_16.c") | \
+    have = font_cps("firmware/common/sdgoods_board/fonts/si_yuan_black_icon_16.c") | \
         font_cps("firmware/ear-voice/main/fonts/badge_zh16.c")
     common = "".join(l.strip() for l in (ROOT / "firmware/ear-voice/tools/zh_common_3500.txt").read_text().splitlines()
                      if not l.startswith("#"))

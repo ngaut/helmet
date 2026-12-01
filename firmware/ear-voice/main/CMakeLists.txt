@@ -1,16 +1,12 @@
 # main/ —— 应用层（二次开发主要在这里）
 #
-# 平台层（屏 / 触摸 / 音频 / LVGL 移植 / 应用框架 / 字体）是独立组件：
-#   components/sdgoods_board/
+# 平台层（屏 / 触摸 / 音频 / LVGL 移植 / 应用框架 / 字体）是独立组件，两个耳章共用：
+#   firmware/common/sdgoods_board/（还有 common/lvgl、common/badge_face、common/app_data_store）
 # 应用层通过 REQUIRES sdgoods_board 使用它，一行 #include "sdgoods_board.h" 即可。
 
 idf_component_register(
     SRCS
         "main.c"
-
-        # --- 应用层小工具（不注册成「应用」，只被 main.c / 页面调用）---
-        # app_data_store：持久化数据的参考实现（appdata 优先，拿不到退 NVS）
-        "app_data_store.c"
 
         # --- 应用注册表（新增应用要在这里接线） ---
         "apps/apps_registry.c"
@@ -20,7 +16,6 @@ idf_component_register(
 
         # --- helloapp 应用（本工程唯一应用：开机直入） ---
         "apps/ui_helloapp.c"
-        "apps/ui_face.c"
         "fonts/badge_zh16.c"        # the badge's Chinese (tools/gen_zh16.py)
 
         # --- Helmet ear voice: Jarvis client (portable, also built on a PC by tests/host) ---
@@ -41,12 +36,14 @@ idf_component_register(
 
     INCLUDE_DIRS
         "apps"                  # 让 #include "ui_xxx.h" 直接可用
-        "."                     # 让 #include "app_data_store.h" 直接可用
+        "."
         "jarvis"
 
     REQUIRES
         sdgoods_board
         sdgoods_launcher
+        badge_face
+        app_data_store
         driver
         esp_event
         esp_timer
@@ -85,13 +82,12 @@ add_dependencies(${COMPONENT_LIB} gen_build_version)
 target_include_directories(${COMPONENT_LIB} PRIVATE ${_bv_dir})
 
 # ---- 应用第三方组件补丁（LVGL 的 GIF canvas 走 PSRAM 等）----
-# managed_components/ 不入库、由组件管理器下载，所以补丁放在 main/patches/ 随源码提交，
-# 每次 configure 幂等地覆盖过去 —— 保证「clone 后直接编译」得到与发布版一致的固件。
-# 详见 main/patches/README.md。该步失败会让 configure 直接报错（有意为之）。
+# 补丁随源码提交在 firmware/common/lvgl_patches/，每次 configure 幂等地覆盖到 common/lvgl ——
+# 保证「clone 后直接编译」得到与发布版一致的固件。详见 common/lvgl_patches/README.md。该步失败会让 configure 直接报错（有意为之）。
 idf_build_get_property(_patch_python PYTHON)
 execute_process(
-    COMMAND ${_patch_python} ${CMAKE_CURRENT_SOURCE_DIR}/patches/apply_lvgl_patches.py
-    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/..
+    COMMAND ${_patch_python} ${CMAKE_CURRENT_SOURCE_DIR}/../../common/lvgl_patches/apply_lvgl_patches.py
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../common
     RESULT_VARIABLE _lvgl_patch_rc
     OUTPUT_VARIABLE _lvgl_patch_out
     ERROR_VARIABLE  _lvgl_patch_err
