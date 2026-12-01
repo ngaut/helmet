@@ -29,10 +29,9 @@ import soundfile as sf
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 WEB = ROOT / "server" / "jarvis" / "sim_web"
-FONTS = HERE.parent / "stage" / "fonts"
-_spec = __import__("importlib.util").util.spec_from_file_location("studio_film", HERE.parent / "film.py")
-studio = __import__("importlib.util").util.module_from_spec(_spec)      # the studio's sound helpers
-_spec.loader.exec_module(studio)
+FONTS = HERE.parent / "fonts"
+sys.path.insert(0, str(HERE.parent))
+import sound as studio                                                   # noqa: E402 (tones, servo, music)
 
 FPS = 30
 W, H = 1920, 1080

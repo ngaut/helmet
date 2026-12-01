@@ -1,7 +1,7 @@
 /*
  * Robot-eye face for the round badge screen: two glowing eyes that blink, look around and
  * change expression with smooth transitions. Pure LVGL (no ESP-IDF calls), so the host
- * previews (the web simulator, each badge's tests/preview) render exactly the same code.
+ * previews (the web simulator, ear-motion's tests/preview) render exactly the same code.
  *
  * Both ear badges show it (ear-voice also pulses the eyes with Jarvis's voice: ui_face_speak).
  * Expressions use the same names as Jarvis's badge_face tool.

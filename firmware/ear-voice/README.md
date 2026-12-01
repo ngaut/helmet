@@ -159,8 +159,8 @@ means no visor tool, a receiver lost mid-command fails with a reason before Jarv
 after a reconnect an answer meant for the old connection is dropped (Jarvis numbers commands per
 connection, so it would otherwise answer the new connection's command with the same number). That test found a real bug: writing to a socket the server had closed raised SIGPIPE.
 
-`tests/preview/` renders the screen on a PC with the project's own LVGL and the device's LVGL
-settings (`docs/voice_face_states.png`, `docs/voice_face.gif`).
+The web simulator (`sim/web`) runs this firmware's screen on a PC with the project's own LVGL
+(`docs/voice_face_states.png` and `docs/voice_face.gif` came from an earlier PC preview).
 
 ## Build
 

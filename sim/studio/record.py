@@ -11,7 +11,8 @@ The helmet side is simulated, with the same behaviour as the hardware:
   - the camera is a still picture (scene.jpg) given to the server as its camera source.
 Recorded per take: every message from the server with its arrival time, the assistant's audio
 chunks with arrival times, the user's audio, the helmet state changes, and the server's metrics.
-Nothing is edited: the film is rendered from these files (sim/studio/film.py).
+Nothing is edited: the films' lines and response times come from these recordings
+(sim/studio/web/lines.json).
 
   python sim/studio/record.py [--takes 3] [--name Vega]
 """
