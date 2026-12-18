@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Helmet Motion",
+  "version": "0.2.0",
+  "description": "Turns the helmet's head tracking into phone-style motion sensor events (deviceorientation / devicemotion) for web motion games.",
+  "permissions": [
+    "scripting",
+    "storage",
+    "tabs",
+    "webNavigation"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Helmet Motion: click to enable on this site"
+  },
+  "icons": {
+    "128": "icon128.png"
+  }
+}

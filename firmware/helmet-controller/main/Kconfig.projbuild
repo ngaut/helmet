@@ -1,0 +1,43 @@
+menu "Helmet controller"
+
+config HC_BADGE_MAC
+    string "Wi-Fi STA MAC of the left ear badge (the only controller it obeys)"
+    default "00:00:00:00:00:00"
+    help
+        The published image holds 00:00:00:00:00:00 and obeys no one; build.sh writes this
+        helmet's left badge MAC (from local/hardware.json) in its place.
+
+# Defaults: the Seeed XIAO ESP32-C5 (D4 = GPIO23, D5 = GPIO24, D0/A0 = GPIO1). D6 / D7 are left
+# alone: they are UART0, where the boot ROM prints.
+config HC_UART_TX
+    int "Servo bus: UART TX GPIO (XIAO D4)"
+    default 23
+config HC_UART_RX
+    int "Servo bus: UART RX GPIO (XIAO D5; joined to TX through 1 kOhm: one half-duplex line)"
+    default 24
+config HC_SERVO_ID_LEFT
+    int "Left visor servo ID"
+    default 1
+config HC_SERVO_ID_RIGHT
+    int "Right visor servo ID"
+    default 2
+config HC_LEFT_CLOSED
+    int "Left servo position, visor closed (steps)"
+    default 1000
+config HC_LEFT_OPEN
+    int "Left servo position, visor open (steps; 46 deg of visor = 271 deg of servo = 3083 steps)"
+    default 4083
+config HC_RIGHT_CLOSED
+    int "Right servo position, visor closed (steps)"
+    default 3096
+config HC_RIGHT_OPEN
+    int "Right servo position, visor open (steps; mirrored)"
+    default 13
+config HC_BATTERY_GPIO
+    int "Battery voltage ADC GPIO (XIAO D0/A0, the only ADC on its header; -1: not measured)"
+    default 1
+config HC_BATTERY_DIVIDER_X100
+    int "Battery divider ratio x 100 (200: two equal resistors)"
+    default 200
+
+endmenu

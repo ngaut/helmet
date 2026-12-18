@@ -1,0 +1,53 @@
+# Copied to config.toml on first run (by any script in scripts/), with a random device key.
+
+[server]
+host = "0.0.0.0"          # the helmet connects over the LAN
+port = 8765               # 8000 is the LLM, 8001 is ASR / TTS
+device_key = "change-me"  # replaced with a random string on first run; the helmet and simulator use the same key
+admin_from_lan = false    # admin page / API are localhost-only (they show conversations and can move the visor)
+
+[llm]                     # your existing OpenAI-compatible LLM server
+url = "http://127.0.0.1:8000/v1"
+model = "nokeepai/Inkling-2-Mini-Prime-GGUF:Q4_K_M"   # Splash serves it (15-splash-fast.command)
+temperature = 0.6
+max_tokens = 16384        # reasoning counts too; Inkling reasons at length, so leave plenty of room
+history_tokens = 32000    # about how much of the conversation Jarvis remembers, in tokens (Splash's context is 1,010,000); past it, trimmed to the newest half at once
+extra = { reasoning_effort = "none" }   # merged verbatim into every request
+# Inkling writes a thinking message before every answer; Jarvis hands it a finished one instead
+# (needs Splash on our template: 15-splash-fast.command; README "Latency"). "" turns it off.
+thought = "Thought done. Reply in English, in one or two short spoken sentences, or call the needed tool."
+thought_zh = "想好了。用中文回答，一两句简短的口语，或调用需要的工具。"   # say the language: after English turns, Prime otherwise answered Chinese in English
+# Prefill the next prompt between turns (README "Latency").
+prewarm = true
+# Splash: Jarvis's turns go ahead of other apps' requests ("" for servers without priorities).
+priority = "foreground"
+
+[asr]                     # speech recognition: mlx-audio (scripts/start_audio.sh)
+backend = "mlx"           # mlx | mock
+url = "http://127.0.0.1:8001/v1"
+model = "mlx-community/Qwen3-ASR-0.6B-8bit"
+language = ""             # empty = auto-detect (English and Mandarin both work); or force e.g. "English"
+
+[tts]                     # speech synthesis: the same mlx-audio service
+backend = "mlx"           # mlx | say (macOS built-in, no model) | tone (beeps only)
+url = "http://127.0.0.1:8001/v1"
+model = "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16"
+voice = "Ryan"            # English: Ryan, Aiden; Mandarin: Vivian, Serena, Uncle_Fu, Dylan (Beijing), Eric (Sichuan)
+instruct = ""             # speaking style, e.g. "calm, composed British butler" (1.7B models only; 0.6B ignores it)
+lang_code = "auto"        # follows the reply language (Jarvis speaks English by default)
+streaming_interval = 0.32 # seconds of audio per streamed chunk; smaller = earlier first audio
+say_voice = "Tingting"    # macOS voice used when the TTS service is unreachable
+
+[vision]                  # Jarvis's eyes until the helmet has a camera: the Mac's webcam
+enabled = true
+source = "0"              # camera index (0 = built-in; an iPhone used as Continuity Camera may take 0), or "file:/path.jpg"
+settle_s = 0.6            # auto-exposure time after the camera opens
+keep_open = false         # true = faster looks, but the camera light stays on all the time
+max_side = 1280           # 1280x720 = the camera's own size and exactly 32x18 Inkling tokens (40 px each), no padding
+save_last = false         # true = keep the last picture in logs/last_look.jpg (debugging)
+# The vision model is the [llm] one (Inkling reads images); url / model here would use another.
+
+[jarvis]
+name = "Jarvis"
+system_prompt = ""        # empty = built-in prompt
+error_phrase = "Sorry, something went wrong on my end."   # spoken to the wearer when a turn fails

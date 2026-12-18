@@ -1,0 +1,13 @@
+diff --git a/common/servo_radio/servo_radio.h b/common/servo_radio/servo_radio.h
+index 03cc59d..7d4d5e0 100644
+--- a/common/servo_radio/servo_radio.h
++++ b/common/servo_radio/servo_radio.h
+@@ -8,7 +8,7 @@
+ enum {
+     SERVO_RADIO_START_CHANNEL = 6,
+     SERVO_RADIO_MAX_PEERS = 3,
+-    SERVO_SPEED_MIN = 10,
++    SERVO_SPEED_MIN = 5,
+     SERVO_SPEED_MAX = 50,
+     SERVO_SPEED_DEFAULT = 25,
+     SERVO_SPEED_INCREMENT = 5,

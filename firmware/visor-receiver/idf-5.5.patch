@@ -1,0 +1,14 @@
+--- a/esp32c3/main/main.c
++++ b/esp32c3/main/main.c	2026-11-27 04:19:56.765966344 +0000
+@@ -7,7 +7,11 @@
+ #include "driver/ledc.h"
+ #include "esp_err.h"
+ #include "esp_log.h"
++#if __has_include("esp_rom_serial_output.h")
+ #include "esp_rom_serial_output.h"
++#else
++#include "esp_rom_uart.h"
++#endif
+ #include "esp_system.h"
+ #include "freertos/FreeRTOS.h"
+ #include "freertos/task.h"

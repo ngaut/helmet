@@ -1,0 +1,31 @@
+# local, private or generated: never committed
+config.toml
+config.toml.old
+devices.json
+devices.tmp
+helmet_model.bin
+helmet_model.tmp
+logs/
+_to_delete/
+sim/sim_out/
+.venv*/
+__pycache__/
+*.pyc
+.DS_Store
+*.tgz
+*.bundle
+firmware/*/build/
+# the component manager writes dependencies.lock with this machine's paths
+firmware/*/dependencies.lock
+firmware/*/managed_components/
+firmware/*/sdkconfig.old
+# badge scripts the badges run (Jarvis writes and removes them): local data, like devices.json
+badge_scripts/*/
+!badge_scripts/examples/
+!badge_scripts/lib/
+# badge apps (your own: local data, like badge_scripts); the demo is in git
+badge_apps/*/
+!badge_apps/demo/
+# face styles Jarvis writes on request (faces.py): local data
+face_styles/
+local/

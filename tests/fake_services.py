@@ -1,0 +1,190 @@
+"""Fake LLM / ASR / TTS services with OpenAI-compatible endpoints, for tests.
+Conversation content is Mandarin on purpose: that is what the real system handles."""
+import base64
+import io
+import asyncio
+import json
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+from aiohttp import web
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+from jarvis.audio import pcm_to_wav  # noqa: E402
+
+TTS_RATE = 24000
+
+
+def _sse(obj):
+    return ("data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode()
+
+
+async def chat(request):
+    body = await request.json()
+    if not any(m.get("role") == "user" for m in body.get("messages", [])):     # as Splash does
+        return web.json_response({"error": {"message": "messages must include a user message",
+                                            "type": "invalid_request_error"}}, status=400)
+    if not body.get("stream"):                 # Jarvis's prewarm: prefill only, one token
+        request.app["prefill_requests"].append(body)
+        return web.json_response({"choices": [{"message": {"role": "assistant", "content": "."}}],
+                                  "timings": {"prompt_n": 10, "cache_n": 0}})
+    request.app["llm_requests"].append(body)
+    msgs = body["messages"]
+    last = msgs[-1]
+    tools = [t["function"]["name"] for t in body.get("tools", [])]
+    if last["role"] == "user" and last["content"] == "boom":
+        return web.Response(status=500, text="simulated LLM failure")
+    r = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+    await r.prepare(request)
+
+    async def say(text, step=2):
+        for i in range(0, len(text), step):
+            try:
+                await r.write(_sse({"choices": [{"delta": {"content": text[i:i + step]}}]}))
+            except ConnectionResetError:       # Jarvis hung up (barge-in)
+                return
+            await asyncio.sleep(0.005)
+
+    seen = next((m for m in reversed(msgs[-2:]) if isinstance(m.get("content"), list)), None)
+    called = [tc["function"]["name"] for m in msgs[-3:] if m.get("role") == "assistant"
+              for tc in m.get("tool_calls") or []]
+    if str(msgs[0].get("content", "")).startswith("You design a face style"):
+        # Jarvis's face style designer (faces.make): a spec in JSON that facekit draws
+        ask = next(m["content"] for m in msgs if m["role"] == "user")
+        tries = sum(m["role"] == "assistant" for m in msgs)
+        request.app["program_requests"].append({"request": ask, "attempt": tries + 1, "system": msgs[0]["content"],
+                                                "last": msgs[-1]["content"]})
+        spec = ('{"palette": {"bg": "#000000", "main": "#ff00ff"}, "eyes": {"shape": "round", "size": 40}, '
+                '"moods": {"happy": {"color": "#ffff00"}}}')
+        await say("```json\n" + ("{\"palette\": oops" if "broken" in ask and tries == 0 else spec) + "\n```\n",
+                  step=40)
+    elif last["role"] == "tool" and "badge_face_style" in called:
+        res = json.loads(last["content"])
+        await say(f"Face: {res.get('done')}." if res.get("ok") else f"It did not work: {res.get('error')}.")
+    elif last["role"] == "user" and "badge_face_style" in tools and "face style" in last["content"]:
+        normal = "normal" in last["content"]
+        args = json.dumps({"action": "use", "name": "normal"} if normal else
+                          {"action": "make", "name": "test squares", "request": last["content"]})
+        await r.write(_sse({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_f", "type": "function",
+                                                                   "function": {"name": "badge_face_style",
+                                                                                "arguments": args}}]}}]}))
+    elif last["role"] == "tool" and "badge_ask" in called:
+        res = json.loads(last["content"])
+        got = ["+".join(a["picked"]) if "picked" in a else "said " + a["said"] for a in res.get("answers", [])]
+        await say(f"Answers: {'; '.join(got)}." if res.get("ok") else f"It did not work: {res.get('error')}.")
+    elif last["role"] == "user" and "badge_ask" in tools and "ask me about dinner" in last["content"]:
+        await say("Have a look at the badge.", step=40)
+        args = json.dumps({"questions": [
+            {"question": "晚上吃什么？", "options": ["面条", "面包", "不吃了"], "recommended": "面条"},
+            {"question": "要什么？", "options": ["水果", "白水", "面包"], "multi_select": True},
+            {"question": "几点吃？", "options": ["六点", "十点"]}]}, ensure_ascii=False)
+        await r.write(_sse({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_a", "type": "function",
+                                                                   "function": {"name": "badge_ask", "arguments": args}}]}}]}))
+    elif last["role"] == "tool" and "badge_show" in called:
+        res = json.loads(last["content"])
+        await say(f"On the badge: {res.get('shown')}." if res.get("ok") else f"It did not work: {res.get('error')}.")
+    elif last["role"] == "user" and "badge_show" in tools and "show a countdown" in last["content"]:
+        args = json.dumps({"kind": "countdown", "seconds": 2, "title": "Tea", "say_at_end": "Tea is ready"})
+        await r.write(_sse({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_w", "type": "function",
+                                                                   "function": {"name": "badge_show", "arguments": args}}]}}]}))
+    elif seen is not None:                                     # vision request: a picture just before the words
+        url = next(p["image_url"]["url"] for p in seen["content"] if p.get("type") == "image_url")
+        img = Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1]))).convert("RGB")
+        request.app["vision_requests"].append({"body": body, "size": img.size})
+        rr, gg, bb = img.resize((1, 1)).getpixel((0, 0))
+        color = "red" if rr > max(gg, bb) else "green" if gg > bb else "blue"
+        await say(f"I can see a {color} card in front of the computer, about the size of a hand.")
+    elif last["role"] == "tool":
+        res = json.loads(last["content"])
+        english = any(m["role"] == "user" and "visor" in m["content"] for m in msgs[-4:])
+        if english:
+            await say("Done, the visor is closed. Anything else?" if res.get("ok")
+                      else f"Sorry, that failed: {res.get('error')}.")
+        else:
+            await say("好的，面罩已经合上了。还需要别的吗？" if res.get("ok") else f"抱歉，没做成：{res.get('error')}。")
+    elif ("面罩" in last["content"] or "visor" in last["content"]) and "visor_set" in tools:
+        if request.app.get("inline_tools"):
+            await say('<tool_call>{"name": "visor_set", "arguments": {"open": false}}</tool_call>')
+        else:
+            if not request.app.get("silent_tools"):
+                await say("Closing the visor." if "visor" in last["content"] else "好的，马上合上面罩。")
+            args = '{"open": false}'
+            await r.write(_sse({"choices": [{"delta": {"tool_calls": [
+                {"index": 0, "id": "call_a", "type": "function", "function": {"name": "visor_set", "arguments": ""}}]}}]}))
+            for i in range(0, len(args), 4):
+                await r.write(_sse({"choices": [{"delta": {"tool_calls": [
+                    {"index": 0, "function": {"arguments": args[i:i + 4]}}]}}]}))
+    elif "turret" in last["content"].lower() and "turret_aim" in tools:
+        args = '{"yaw": -30, "pitch": -20}'
+        await r.write(_sse({"choices": [{"delta": {"tool_calls": [
+            {"index": 0, "id": "call_t", "type": "function", "function": {"name": "turret_aim", "arguments": args}}]}}]}))
+    elif "look" in tools and any(w in last["content"].lower() for w in ("see", "看", "describe")):
+        args = json.dumps({"question": last["content"]})
+        await r.write(_sse({"choices": [{"delta": {"tool_calls": [
+            {"index": 0, "id": "call_l", "type": "function", "function": {"name": "look", "arguments": args}}]}}]}))
+    elif "bike" in last["content"].lower():         # a model that promises to look and does not
+        await say("Let me take a look outside.")
+    elif "ponder" in last["content"].lower():      # a model that thinks a while before it answers
+        await asyncio.sleep(2.5)
+        await say("Done pondering.")
+    elif "慢" in last["content"]:
+        await say("这是一个很长很长的回答，" * 3, step=1)
+        await asyncio.sleep(3)
+        await say("结束了。")
+    else:
+        await say("<think>先想一下</think>**你好**，我是 Jarvis。有什么吩咐？")
+    try:
+        await r.write(b"data: [DONE]\n\n")
+        await r.write_eof()
+    except ConnectionResetError:
+        pass
+    return r
+
+
+async def transcribe(request):
+    data = await request.post()
+    raw = data["file"].file.read()
+    assert raw[:4] == b"RIFF"
+    secs = (len(raw) - 44) / 32000
+    request.app["asr_calls"].append(round(secs, 2))
+    rule = request.app.get("asr_rule")          # (seconds, text for shorter audio, text for longer)
+    text = "把面罩合上" if not rule else (rule[1] if secs < rule[0] else rule[2])
+    return web.json_response({"text": "language Chinese<asr_text>" + text})
+
+
+def _tone(sec):
+    t = np.arange(int(TTS_RATE * sec)) / TTS_RATE
+    return (0.2 * 32767 * np.sin(2 * math.pi * 300 * t)).astype("<i2").tobytes()
+
+
+async def speech(request):
+    b = await request.json()
+    request.app["tts_requests"].append(b)
+    pcm = _tone(0.06 * len(b["input"]))
+    if not b.get("stream"):
+        return web.Response(body=pcm_to_wav(pcm, TTS_RATE), content_type="audio/wav")
+    r = web.StreamResponse(headers={"Content-Type": "audio/pcm"})
+    await r.prepare(request)
+    step = int(TTS_RATE * 0.32) * 2 + 1                       # odd byte count on purpose
+    try:
+        for i in range(0, len(pcm), step):
+            await r.write(pcm[i:i + step])
+            await asyncio.sleep(0.02)
+        await r.write_eof()
+    except ConnectionResetError:
+        pass
+    return r
+
+
+def make_app():
+    app = web.Application()
+    app["llm_requests"], app["tts_requests"], app["vision_requests"], app["asr_calls"] = [], [], [], []
+    app["program_requests"] = []
+    app["prefill_requests"] = []
+    app.router.add_post("/v1/chat/completions", chat)
+    app.router.add_post("/v1/audio/transcriptions", transcribe)
+    app.router.add_post("/v1/audio/speech", speech)
+    return app
