@@ -98,6 +98,7 @@ for q in MAG:                                                               # 4 
     qq,nq=H.project_to_dome(P,q); q_mag.append(qq)
     base=base+((H.cyl_along(5.8,4.8,qq+nq*(2.6+2.4),nq,32)) - SO(2.6) - pan_env(C,dpan,0.3)) - H.cyl_along(4.1,5.0,qq+nq*(0.8+2.5),nq,32)   # 磁铁孔通到底面，磁铁从下面压入 + 胶（不留封闭腔）
 qq,nq=H.project_to_dome(P,POGO)
+np.save(out+'pogo.npy',np.array([POGO,n,dv,ac]))                                 # 弹簧针窗：炮塔座面上的中心、炮塔座法向、两个边方向（check_hardware 查触点板和线）
 base=base+((win(qq+nq*4.0,PW_+3.0,PH_+3.0,6.0)-SO(2.6))-pan_env(C,dpan,0.3))-win(qq,PW_,PH_,12.0)   # 弹簧针座
 RIM=3.0; PT=0.5
 rim=cylY(15.0,C[1],C[1]+RIM,C[0],C[2]) - cylY(13.4,C[1]-0.1,C[1]+RIM+0.1,C[0],C[2])     # 围边：里面盘着去转台的线

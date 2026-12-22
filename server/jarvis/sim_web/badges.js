@@ -412,6 +412,10 @@ export async function loadBadges(leftBytes, rightBytes, hooks, now) {
     radioLoss(percent) { radioLoss = percent; lx.radio_loss(percent | 0); },
     blockVisor(on) { lx.receiver_block(on ? 1 : 0); },
     receiverTravel() { return lx.receiver_travel(); },
+    // The crown turret on its mount or not (the presence pin), and what the controller's switch
+    // for its 5 V says: 'controller off', 'absent', 'seating', 'on', 'fault', 'locked off', 'off (battery)'.
+    turretOnMount(on) { lx.receiver_turret(on ? 1 : 0); },
+    turretPower() { return ['controller off', 'absent', 'seating', 'on', 'fault', 'locked off', 'off (battery)'][lx.receiver_turret_state() + 1]; },
     receiverChannel() { return lx.receiver_channel(); },
     visorState() { return ['offline', 'closed', 'open', 'closing', 'opening'][lx.left_visor_state()]; },
     glow() { return { left: lx.left_glow(), right: rx.right_glow(), rightChannel: rx.right_channel() }; },

@@ -7,8 +7,9 @@ config HC_BADGE_MAC
         The published image holds 00:00:00:00:00:00 and obeys no one; build.sh writes this
         helmet's left badge MAC (from local/hardware.json) in its place.
 
-# Defaults: the Seeed XIAO ESP32-C5 (D4 = GPIO23, D5 = GPIO24, D0/A0 = GPIO1). D6 / D7 are left
-# alone: they are UART0, where the boot ROM prints.
+# Defaults: the Seeed XIAO ESP32-C5 (D0/A0 = GPIO1, D1 = GPIO0, D4 = GPIO23, D5 = GPIO24,
+# D8 = GPIO8, D9 = GPIO9). D6 / D7 are left alone: they are UART0, where the boot ROM prints; D2 / D3
+# are strapping pins.
 config HC_UART_TX
     int "Servo bus: UART TX GPIO (XIAO D4)"
     default 23
@@ -39,5 +40,14 @@ config HC_BATTERY_GPIO
 config HC_BATTERY_DIVIDER_X100
     int "Battery divider ratio x 100 (200: two equal resistors)"
     default 200
+config HC_TURRET_EN_GPIO
+    int "Turret power: the load switch's EN (XIAO D1; 100 kOhm to ground; -1: no turret port)"
+    default 0
+config HC_TURRET_FAULT_GPIO
+    int "Turret power: the load switch's FAULT (XIAO D8; open drain, 10 kOhm to 3V3)"
+    default 8
+config HC_TURRET_SENSE_GPIO
+    int "Turret pogo pin 3: presence and the laser's helmet-side enable (XIAO D9; 1 kOhm to the pin)"
+    default 9
 
 endmenu

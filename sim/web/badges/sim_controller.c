@@ -8,6 +8,8 @@
  *   - Blocked (a fault in the page): the visor cannot move from where it is; a servo pushing
  *     against it reports a high load, and the core backs a close off to open (or stops an open).
  *   - Its speed survives a power cycle (NVS); the servos hold their position without power.
+ *   - The crown turret's 5 V goes through its switch (core/turret_pwr.c): the page says whether a
+ *     turret sits on the mount (the presence pin) and powers the turret as the switch says.
  * The page reads the travel to turn the 3D visor.
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -16,14 +18,16 @@
 #include <math.h>
 #include <string.h>
 
+#include "turret_pwr.h"
 #include "visor_ctl.h"
 
 /* the firmware's menuconfig defaults (main/Kconfig.projbuild) */
 static const float CLOSED[2] = {1000, 3096}, OPEN[2] = {4083, 13};
 
 static struct {
-    bool powered, blocked;
+    bool powered, blocked, turret_on_mount;
     visor_ctl_t ctl;
+    turret_pwr_t turret;
     uint8_t saved_speed;
     float pos[2], goal[2], sps[2];   /* the servos */
     float stuck;                     /* where the blocked visor is held (travel) */
@@ -53,6 +57,7 @@ void sim_controller_power(bool on, uint32_t now)
                               .open = {(uint16_t)OPEN[0], (uint16_t)OPEN[1]},
                               .speed = c.saved_speed, .servo_goal = servo_goal};
     visor_ctl_init(&c.ctl, &cfg, now);
+    turret_pwr_init(&c.turret, now);
     c.ctl.channel = (uint8_t)(1 + (now / 7) % 13);             /* wherever its scan happens to be */
     c.last = now;
 }
@@ -86,9 +91,16 @@ void sim_controller_tick(uint32_t now)
                                            .moving = c.pos[s] != c.goal[s] && !pushing, .load = pushing ? 900 : 130};
         }
         visor_ctl_tick(&c.ctl, c.last, r, 3900);
+        /* the presence pin: pulled low by a turret on the mount unless the controller drives it */
+        bool low = c.turret_on_mount && !turret_pwr_drive_high(&c.turret);
+        turret_pwr_tick(&c.turret, c.last, low, false, 3900, false);
         (void)visor_ctl_speed_dirty(&c.ctl, c.last);           /* "saved": kept across power */
     }
 }
+
+void sim_controller_turret(bool on_mount) { c.turret_on_mount = on_mount; }
+
+int sim_controller_turret_state(void) { return c.powered ? (int)c.turret.state : -1; }
 
 bool sim_controller_handle(const uint8_t *in, size_t len, uint8_t channel, uint32_t now, uint8_t out[JV_SERVO_BYTES])
 {

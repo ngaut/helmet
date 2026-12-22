@@ -316,6 +316,12 @@ __attribute__((export_name("receiver_power"))) void receiver_power(int on)
     sim_controller_power(on, sim_now);
 }
 
+__attribute__((export_name("receiver_turret"))) void receiver_turret(int on_mount) { sim_controller_turret(on_mount != 0); }
+__attribute__((export_name("receiver_turret_state"))) int receiver_turret_state(void)
+{
+    sim_controller_tick(sim_now);
+    return sim_controller_turret_state();
+}
 __attribute__((export_name("receiver_travel"))) float receiver_travel(void) { return sim_controller_travel(); }
 __attribute__((export_name("receiver_channel"))) int receiver_channel(void) { return sim_controller_powered() ? sim_controller_channel() : 0; }
 

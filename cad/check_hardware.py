@@ -4,6 +4,7 @@
 3. 装配路径：每个件沿它的装入方向一步步移动（每 0.5 mm），扫过的体积和已经装好的件、主壳不许重叠：
    舵机（从壳里面沿 +x 推进耳后舵机舱）→ 舵盘（从外面穿过端面的孔套上）→ 盖板 → 小齿轮（从外面拧在舵盘上）→ 齿轮罩。
 4. 可拆护杠。舵机按 STS3032-C001 机身 23.2 × 12.1 × 28.5（无安装耳）。
+5. 炮塔供电：头顶弹簧针窗里的触点座（3 针，接炮塔底座的弹簧针）、它后面的焊脚和往后出的线，再沿壳里面走到电子舱舱底走线孔。
 
     PYTHONPATH=. python3 check_hardware.py      # → build/reports/check_hardware.txt（不通过返回非 0）
 """
@@ -145,6 +146,52 @@ if 'chin_bar' in PR:
           f'热熔螺母埋在导轨里的比例 {100 * ins_left:.0f}%')
     gate('手拧螺丝拧得上、不顶脸', f'进螺母 {min(eng, 5.7):.1f} mm、尖后面 {inner_skin:.1f} mm', eng >= 4.0 and inner_skin >= 1.0 and ov_ts <= 0.5 and ins_left >= 0.97,
          '进螺母 ≥ 4、螺丝尖后面 ≥ 1 mm 料、杆不碰孔、螺母整个埋在导轨里')
+
+# ------------------------------------------------------------------ 炮塔供电：触点座和线
+say('## 炮塔供电：触点座和壳里的线')
+_pg = os.path.join(HERE, 'parts/turret/pogo.npy')
+if not os.path.exists(_pg):
+    gate('炮塔供电线', '没有 parts/turret/pogo.npy', False, '先跑 turret.py')
+else:
+    pc, pn, pdv, pac = np.load(_pg)                       # 窗中心（炮塔座面上）、炮塔座法向、沿舵机长边（+ 朝后）、横向
+    shell_m = load('shell')
+    shell_t = trimesh.load(os.path.join(HERE, 'parts', 'shell.stl'))
+
+    def pblk(a0, a1, b0, b1, z0, z1):                     # 窗坐标里的长方体：沿 pdv、pac、pn
+        cc = pc + pdv * (a0 + a1) / 2 + pac * (b0 + b1) / 2 + pn * (z0 + z1) / 2
+        return Manifold.cube([a1 - a0, b1 - b0, z1 - z0], True).transform(np.hstack([np.column_stack([pdv, pac, pn]), cc.reshape(3, 1)]))
+
+    def hmin(m):
+        return float(HF.dist(np.asarray(m.to_mesh().vert_properties)[:, :3]).min())
+
+    o_ = pc + pn * 20
+    hits = sorted(float(np.dot(o_ - l_, pn)) - 20 for l_ in shell_t.ray.intersects_location([o_ + pdv * 6], [-pn])[0])
+    depth = hits[-1] - hits[0] if hits else 0.0             # 窗边上的料：座面到壳里面
+    body = pblk(-4.4, 4.4, -2.15, 2.15, -depth, 0.3)        # 触点座本体（8.8 × 4.3，和窗一样深）
+    tails = pblk(-4.4, 4.4, -2.15, 2.15, -depth - 3.4, -depth - 0.05)   # 焊脚 + 热缩管
+    lead = pblk(4.4, 14.0, -2.15, 2.15, -depth - 3.0, -depth - 0.4)     # 线从焊脚往后（朝电子舱）弯出去
+    ov = [(m_ ^ shell_m).volume() for m_ in (body, tails, lead)]
+    hd = min(hmin(tails), hmin(lead))
+    say(f'  窗 8.8 × 4.3 穿透，窗边料深 {depth:.1f} mm（触点座胶在里面）；座身 / 焊脚 / 往后出线和壳重叠 {ov[0]:.2f} / {ov[1]:.2f} / {ov[2]:.2f} mm³，离头最近 {hd:.1f} mm')
+    gate('炮塔触点座装得进弹簧针窗', f'窗边料深 {depth:.1f} mm、重叠 {max(ov):.2f} mm³、离头 {hd:.1f} mm',
+         depth >= 3.0 and max(ov) <= 0.5 and hd >= 10.0, '窗边料 ≥ 3 mm 可以胶，焊脚和出线不碰壳、不进贴头的 10 mm 内衬')
+    # 线：从窗后面沿壳里面（窗外侧 x，让开凹坑）往后到电子舱舱底的走线孔
+    hole = H.pod_pt(P, 0, 4.5, H.POD_BOARD[3] - P['wall'])
+    X_ = float(pc[0] - 4.0)
+    c0 = np.array([X_, 60.0, 0.0])
+    a0_ = math.atan2(pc[2] - c0[2], pc[1] - c0[1])
+    a1_ = math.atan2(hole[2] - c0[2], hole[1] - c0[1])
+    route = []
+    for a_ in np.linspace(a0_, a1_, 120):
+        d_ = np.array([0.0, math.cos(a_), math.sin(a_)])
+        l_ = shell_t.ray.intersects_location([c0], [d_])[0]
+        if len(l_):
+            route.append(l_[np.argmin(np.linalg.norm(l_ - c0, axis=1))])
+    route = np.array(route + [hole])
+    L_ = float(np.linalg.norm(np.diff(route, axis=0), axis=1).sum() + np.linalg.norm(route[0] - pc))
+    rh = float(HF.dist(route[:-1]).min())
+    say(f'  线沿壳里面（x {X_:.0f}，让开凹坑）走到电子舱舱底走线孔：{L_:.0f} mm，离头最近 {rh:.1f} mm（线贴壳，在内衬外面）；下料按 {10 * math.ceil((L_ + 60) / 10):.0f} mm')
+    gate('炮塔供电线走得到电子舱', f'{L_:.0f} mm、离头 {rh:.1f} mm', rh >= 11.5 and L_ < 300, '贴壳走、离头 ≥ 11.5（内衬 10 + 线 1.5）')
 
 fail = [g for g in G if not g[2]]
 say('## 关卡')

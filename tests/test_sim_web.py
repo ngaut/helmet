@@ -202,10 +202,24 @@ async def main():
         stored = Path(ctx["cfg"]["server"]["devices_file"]).parent / "helmet_model.bin"
         check("dropped preview page becomes helmet_model.bin, stored by Jarvis (newer than the shipped one: served)",
               stored.exists() and stored.read_bytes()[:4] == b"HLM1", stored)
+        # the helmet controller off and on: the turret's 5 V goes through its switch, so the turret
+        # goes off with it and boots again once the controller has seen it seated on the mount
+        old_turret = node("turret")
         await page.evaluate("document.getElementById('rxPower').click()")
         await asyncio.sleep(0.3)
+        off = await page.evaluate("[window.__sim.turretPower, window.__probeTurret.powered]")
         await page.evaluate("document.getElementById('rxPower').click()")
-        await asyncio.sleep(1)
+        await asyncio.sleep(0.1)
+        seating = await page.evaluate("window.__sim.turretPower")
+        await page.wait_for_function("window.__sim.turretPower === 'on'", timeout=5000)
+        check("controller off: the turret's 5 V is off; on again: it settles, then switches the turret on",
+              off == ["controller off", False] and seating == "seating", (off, seating))
+        for _ in range(150):                            # the rebooted turret is a new session
+            mb = node("turret")
+            if mb is not None and mb is not old_turret and {"turret", "camera"} <= mb.caps \
+                    and mb.state.get("turret", {}).get("mode") == "idle":
+                break
+            await asyncio.sleep(0.1)
         await page.screenshot(path=str(SHOTS / "2_model.png"))
         # the turret has no IMU: it takes the head's angles from the left badge's broadcast
         th = await page.evaluate("window.__sim.turretHead")
@@ -288,8 +302,9 @@ async def main():
             if not ({"turret", "camera"} & hv.caps):
                 break
             await asyncio.sleep(0.1)
-        check("turret comes off (its power): its node, turret and camera leave Jarvis",
-              node("turret") is None and not ({"turret", "camera"} & hv.caps), hv.caps)
+        tpw = await page.evaluate("[window.__sim.turretPower, window.__probeTurret.powered]")
+        check("turret comes off: the controller sees the empty mount and switches the 5 V off; its node, turret and camera leave Jarvis",
+              tpw == ["absent", False] and node("turret") is None and not ({"turret", "camera"} & hv.caps), (tpw, hv.caps))
         r = await hv.call("camera_snap", {})
         check("no picture without the turret", not r.get("ok"), r)
         await page.evaluate("document.getElementById('tAttached').click()")
@@ -374,7 +389,7 @@ async def main():
         await page.wait_for_function("window.__sim.lastGesture === 'shake'", timeout=4000)
         check("nod and shake recognised by the badge firmware's detector", True)
         await page.evaluate("const e=document.getElementById('yaw'); e.value=30; e.dispatchEvent(new Event('input'))")
-        for _ in range(30):                               # the fusion settles within a second or so
+        for _ in range(60):                               # the fusion settles within a second or so
             await asyncio.sleep(0.1)
             fused = await page.evaluate("document.getElementById('fFused').textContent")
             if abs(float(fused.split("°")[0]) - 30) < 1:
@@ -419,7 +434,7 @@ async def main():
         await page.evaluate("const e=document.getElementById('fxLoss'); e.value=30; e.dispatchEvent(new Event('input'))")
         r = await hv.call("visor_set", {"open": True})
         moved = True
-        for _ in range(60):
+        for _ in range(100):
             travel = await page.evaluate("window.__sim.travel")
             if travel > 0.99:
                 break

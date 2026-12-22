@@ -1,8 +1,9 @@
 /*
- * The helmet controller (ESP32-C5 in the electronics pod). For now: the visor. It answers the left
- * badge's visor packets on ESP-NOW (`jv_visor.h`) and drives the two STS3032 visor servos on one Feetech bus; it measures
- * the battery and does not start a move on a weak cell. The logic is in core/visor_ctl.c (host
- * tests: tests/run.sh); this file is the radio, the bus, the ADC and NVS.
+ * The helmet controller (ESP32-C5 in the electronics pod). It answers the left badge's visor packets
+ * on ESP-NOW (`jv_visor.h`) and drives the two STS3032 visor servos on one Feetech bus; it measures
+ * the battery and does not start a move on a weak cell; it switches the crown turret's 5 V. The
+ * logic is in core/visor_ctl.c and core/turret_pwr.c (host tests: tests/run.sh); this file is the
+ * radio, the bus, the pins, the ADC and NVS.
  *
  * Pins and servo positions: menuconfig, "Helmet controller" (defaults: the XIAO ESP32-C5). The badge's MAC is private: build.sh writes it in from local/hardware.json.
  * SPDX-License-Identifier: Apache-2.0
@@ -10,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "driver/gpio.h"
 #include "driver/uart.h"
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
@@ -27,6 +29,7 @@
 #include "sdkconfig.h"
 
 #include "sts_bus.h"
+#include "turret_pwr.h"
 #include "visor_ctl.h"
 
 static const char *TAG = "helmet";
@@ -43,6 +46,7 @@ typedef struct {
 static uint8_t s_badge[ESP_NOW_ETH_ALEN];
 static QueueHandle_t s_inbox;
 static visor_ctl_t s_ctl;
+static turret_pwr_t s_turret;
 static const uint8_t ID[2] = {CONFIG_HC_SERVO_ID_LEFT, CONFIG_HC_SERVO_ID_RIGHT};
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
@@ -118,6 +122,43 @@ static uint16_t battery_mv(void)
     return (uint16_t)(mv * CONFIG_HC_BATTERY_DIVIDER_X100 / 100);
 }
 
+/* ---- the turret's power (README, "The turret's power") ---- */
+
+#define TURRET_PORT (CONFIG_HC_TURRET_EN_GPIO >= 0)
+
+static void turret_pins_init(void)
+{
+#if TURRET_PORT
+    gpio_config_t en = {.pin_bit_mask = 1ULL << CONFIG_HC_TURRET_EN_GPIO, .mode = GPIO_MODE_OUTPUT};
+    gpio_config(&en);
+    gpio_set_level(CONFIG_HC_TURRET_EN_GPIO, 0);
+    gpio_config_t in = {.pin_bit_mask = (1ULL << CONFIG_HC_TURRET_FAULT_GPIO) | (1ULL << CONFIG_HC_TURRET_SENSE_GPIO),
+                        .mode = GPIO_MODE_INPUT};           /* external pull-ups (10 k on FAULT, 100 k on the pin) */
+    gpio_config(&in);
+#endif
+}
+
+/* One tick: read the pin and FAULT, decide, set the switch and the pin. */
+static void turret_tick(uint32_t now, uint16_t mv)
+{
+#if TURRET_PORT
+    bool low = gpio_get_level(CONFIG_HC_TURRET_SENSE_GPIO) == 0;
+    bool fault = gpio_get_level(CONFIG_HC_TURRET_FAULT_GPIO) == 0;
+    turret_pwr_state_t was = s_turret.state;
+    turret_pwr_tick(&s_turret, now, low, fault, mv, false);     /* no laser yet: nothing asks for it */
+    gpio_set_level(CONFIG_HC_TURRET_EN_GPIO, turret_pwr_switch_on(&s_turret));
+    if (turret_pwr_drive_high(&s_turret)) {
+        gpio_set_level(CONFIG_HC_TURRET_SENSE_GPIO, 1);
+        gpio_set_direction(CONFIG_HC_TURRET_SENSE_GPIO, GPIO_MODE_OUTPUT);
+    } else {
+        gpio_set_direction(CONFIG_HC_TURRET_SENSE_GPIO, GPIO_MODE_INPUT);
+    }
+    if (s_turret.state != was) ESP_LOGI(TAG, "turret %s", turret_pwr_state_name(s_turret.state));
+#else
+    (void)now; (void)mv;
+#endif
+}
+
 /* ---- the speed, kept like the receiver kept it ---- */
 
 static uint8_t speed_load(void)
@@ -164,11 +205,13 @@ static void control_task(void *arg)
         }
         visor_ctl_tick(&s_ctl, now, r[0].ok || r[1].ok ? r : NULL, mv);
         if (visor_ctl_speed_dirty(&s_ctl, now)) speed_save(s_ctl.speed);
+        turret_tick(now, mv);
         if ((int32_t)(now - next_log) >= 0) {
             next_log = now + 10000;
-            ESP_LOGI(TAG, "ch %u, visor %s %.0f%%, servos %s/%s, battery %u mV, %u moves, %u blocked", channel,
-                     s_ctl.target ? "open" : "closed", visor_ctl_travel(&s_ctl) * 100.0, r[0].ok ? "ok" : "silent",
-                     r[1].ok ? "ok" : "silent", mv, s_ctl.executed, s_ctl.blocked);
+            ESP_LOGI(TAG, "ch %u, visor %s %.0f%%, servos %s/%s, battery %u mV, %u moves, %u blocked, turret %s (%u trips)",
+                     channel, s_ctl.target ? "open" : "closed", visor_ctl_travel(&s_ctl) * 100.0, r[0].ok ? "ok" : "silent",
+                     r[1].ok ? "ok" : "silent", mv, s_ctl.executed, s_ctl.blocked,
+                     turret_pwr_state_name(s_turret.state), s_turret.trips);
         }
         vTaskDelay(pdMS_TO_TICKS(10));
     }
@@ -195,6 +238,8 @@ void app_main(void)
     ESP_ERROR_CHECK(uart_param_config(BUS, &uc));
     ESP_ERROR_CHECK(uart_set_pin(BUS, CONFIG_HC_UART_TX, CONFIG_HC_UART_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
     battery_init();
+    turret_pins_init();
+    turret_pwr_init(&s_turret, now_ms());
 
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());

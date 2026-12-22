@@ -25,8 +25,13 @@ exists is the portable core, which runs in the web simulator.
   servo pulse has arrived, a blocked visor included), the turret's servos hold still: with both
   running the battery side would pass 3 A. Badge gone: the hold runs out (at most the travel
   time + 0.3 s).
-- **Laser**: two enables, one on the turret, one on the helmet side (a pogo pin); both have to be
-  on. Not built yet.
+- **Power**: the helmet controller switches the 5 V pin (`helmet-controller/README.md`, "The
+  turret's power"): it powers the turret once pin 3 has read low for 200 ms, so the turret's board
+  must pull pin 3 to ground through 10 kΩ, and it cuts the power within 30 ms of the turret coming
+  off.
+- **Laser**: two enables, one on the turret, one on the helmet side (pin 3 driven high); both have
+  to be on. The helmet drops pin 3 to sensing for 10 ms each second, so the turret's laser gate
+  holds through that with an RC of at least 30 ms. Not built yet.
 
 ## The core (`core/`)
 
@@ -56,7 +61,8 @@ The core needs only `jv_port.h` (clock, sleep, mutex, key storage) and cJSON.
 The web simulator compiles it to WebAssembly (`sim/web/badges/turret_wasm.c`, `build.sh`). The
 glue simulates the servos' lag and read-back steps and the camera (the 3D view from the lens; the
 OV5640 the Sense now ships with); the page carries the left badge's head pose and visor status
-broadcasts to it. Taking the turret off cuts its power; putting it back boots it afresh.
+broadcasts to it. The helmet controller's switch (simulated with its real core) powers it: taking
+the turret off cuts its power, and putting it back boots it afresh once the pins have settled.
 
 Open questions for the hardware: the OV5640's real field of view (assumed 55° x 42°); the cable
 coil round the hub (a 4-core silicone cable, tried by hand over ±170° before it is closed up).

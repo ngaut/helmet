@@ -121,6 +121,7 @@ const badges = await loadBadges(lb, rb, {
 }, performance.now());
 window.__badges = badges;      // for tests: lighting and the Lua script's state
 badges.receiverPower(true);
+badges.turretOnMount(true);
 
 // ---------- the turret: its own Jarvis node (the XIAO in the stage) and its camera ----------
 turret = await loadTurret(tb, {
@@ -326,14 +327,29 @@ for (const k of ['yaw', 'pitch']) {
   });
 }
 
-// The magnetic mount: the pogo pins are the turret's power, so off the helmet it is off.
-$('tAttached').addEventListener('change', async (e) => {
+// The magnetic mount: the pogo pins are the turret's power. The helmet controller sees the turret
+// on the mount (the presence pin) and switches its 5 V on after the pins settle; off the mount the
+// switch turns off (and the contacts on the crown are dead).
+$('tAttached').addEventListener('change', (e) => {
   sim.turretAttached = e.target.checked;
   view.setTurretAttached(sim.turretAttached);
+  badges.turretOnMount(sim.turretAttached);
   if (!sim.turretAttached) $('tTrack').checked = false;
-  log(`T turret ${sim.turretAttached ? 'put back: it boots' : 'came off (magnetic mount): it is off'}`);
-  await turret.power(sim.turretAttached, performance.now());
+  log(`T turret ${sim.turretAttached ? 'put on the mount' : 'came off (magnetic mount)'}`);
 });
+// Follows the controller's switch: on boots the turret, off cuts it; settling changes nothing.
+let turretPowering = Promise.resolve();
+function followTurretPower(now) {
+  const s = badges.turretPower();
+  if (s === sim.turretPower) return;
+  sim.turretPower = s;
+  $('tPower').textContent = s;
+  if (s === 'seating') return;
+  const on = s === 'on';
+  if (on === turret.powered) return;
+  log(`T turret 5 V ${on ? 'on: it boots' : `off (${s})`}`);
+  turretPowering = turretPowering.then(() => turret.power(on, now));
+}
 $('tTrack').addEventListener('change', (e) => {
   turret.track(e.target.checked);
   log(`T tracking ${e.target.checked ? 'on' : 'off'}`);
@@ -607,6 +623,7 @@ function frame(once = false, draw = true, draw3d = true) {
     phase: PHASE_NAME[v.phase], talking: v.phase === PHASE.listening });
   badges.pose(sim.pose.yaw, sim.pose.pitch, sim.pose.roll, sim.stream);
   const changed = badges.step(now);
+  followTurretPower(now);
   for (const side of ['left', 'right']) {
     unpainted[side] ||= changed[side];
     if (!unpainted[side] || !draw) continue;
