@@ -113,12 +113,29 @@ int main(void)
     CHECK(on(), "0.9 s under 3.5 V: still on");
     run(200);
     CHECK(!on() && st() == TURRET_PWR_LOW_BATTERY, "1 s under 3.5 V: off");
-    w.mv = 3550; run(3000);
-    CHECK(!on(), "3.55 V: stays off");
-    w.mv = 3620; run(20);
-    CHECK(on(), "3.6 V: on again");
-    w.mv = 0; run(2000);
+    w.mv = 3650; run(60000);
+    CHECK(!on(), "the unloaded cell recovers to 3.65 V: stays off (no on-off cycling)");
+    w.mv = 3850; run(1900);
+    CHECK(!on(), "3.85 V for 1.9 s: not yet");
+    run(200);
+    CHECK(on(), "3.85 V for 2 s (charged): on again");
+    w.mv = 3700; run(5000);
+    CHECK(on(), "3.7 V: stays on (only under 3.5 V turns it off)");
+    w.mv = 3300; run(1200);
+    CHECK(!on(), "weak again: off");
+    w.mv = 0; run(20);
     CHECK(on(), "no measurement: on");
+
+    /* Faults far apart are not counted together: one a day never locks it. */
+    reset();
+    w.present = true;
+    for (int i = 0; i < 5; i++) {
+        w.shorted = true; run(300);
+        w.shorted = false; run(2100 + TURRET_PWR_SETTLED_MS);
+        CHECK(on() && w.t.tries == 0, "fault %d cleared and settled: on, count back to 0 (%s, %u)", i + 1,
+              turret_pwr_state_name(st()), w.t.tries);
+    }
+    CHECK(w.t.trips == 5, "all five were seen (%u)", w.t.trips);
 
     /* Plugged in on a weak cell: it stays off until the cell is charged. */
     reset();

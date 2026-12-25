@@ -15,14 +15,14 @@ Chrome only lets a person do these steps; no script or automation can install an
 ## Use
 
 1. Open a motion game, e.g. **Cyber Orb**: https://orb.enclavegames.com/ (tilt maze, reads `deviceorientation`). This site is enabled out of the box.
-2. On any other site, click the extension button: the page reloads and the badge shows **ON** for that site only. Click again to turn it off. Games embedded in an iframe from another origin (itch.io and most portals) are covered automatically once the page that embeds them is enabled.
+2. On any other site, click the extension button: the page reloads and the badge shows **ON** for that site only. Click again to turn it off. Games embedded in an iframe from another origin (itch.io and most portals) are covered automatically once the page that embeds them is enabled; that other origin gets motion events only inside an enabled page, not when it is opened by itself or embedded elsewhere.
 3. A small "Helmet Motion" panel appears bottom-right:
    - **Connect helmet**: pick the right-ear badge in Chrome's Bluetooth picker. Until then, the **test pad** stands in for your head: drag to tilt, shift-drag to turn, release to level.
    - **Recenter**: makes the current head pose "level" (also a long press on the badge).
    - **Phone held**: how the game expects the phone to be held: `flat` (screen up, ball/maze games), `upright` (held up in front of you), `landscape` (sideways; also reports a 90° screen angle).
    - **Gain**: head degrees → phone degrees (×1.5 default: 20° of head tilt acts like 30° of phone tilt).
    - **invert L/R / U/D**: if a game moves the wrong way.
-   - **Nod presses**: map a head nod to Space / Enter / ↑ for games that need a button.
+   - **Nod presses** / **Shake presses**: map a head nod or shake to a key (Space, Enter, ↑, Esc) for games that need a button.
 4. Settings are remembered per site.
 
 ## Limits
@@ -34,4 +34,4 @@ Chrome only lets a person do these steps; no script or automation can install an
 
 ## Test
 
-`python tests/test_extension.py` loads this extension into Chrome and runs a local copy of Cyber Orb (same code as orb.enclavegames.com), both as a page of its own and embedded in a cross-origin iframe. It checks that tilting the head moves the orb the right way, the BLE packet path, recenter, presets, and that the pose, settings and nod key presses reach a game inside the iframe (22 checks).
+`python tests/test_extension.py` loads this extension into Chrome and runs a local copy of Cyber Orb (same code as orb.enclavegames.com), both as a page of its own and embedded in a cross-origin iframe. It checks that tilting the head moves the orb the right way, the BLE packet path, recenter, presets, that the pose, settings and nod key presses reach a game inside the iframe, and that the iframe's origin stays untouched outside an enabled page.

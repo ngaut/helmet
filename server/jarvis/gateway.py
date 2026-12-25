@@ -265,7 +265,10 @@ async def ws_helmet(request):
                 except json.JSONDecodeError:
                     continue
                 if isinstance(m, dict):
-                    await handle(sess, ctx, m)
+                    try:
+                        await handle(sess, ctx, m)
+                    except Exception:                  # one bad message (or a backend failing) is not the end of the connection
+                        log.exception("helmet #%d: %s failed", sess.id, str(m.get("type"))[:40])
             elif msg.type == WSMsgType.ERROR:
                 break
     finally:
@@ -316,7 +319,11 @@ async def handle(sess, ctx, m):
                 if eyes:
                     eyes.cancel()
                 await sess.set_phase("thinking")
-                text = (await ctx["asr"].transcribe(pcm) or "").strip()
+                try:
+                    text = (await ctx["asr"].transcribe(pcm) or "").strip()
+                except Exception as e:                # like nothing heard: the question stays up
+                    log.warning("badge_ask answer not transcribed: %s", e)
+                    text = ""
                 await sess.send(P.TRANSCRIPT, text=text)
                 if _asking(sess, ctx):
                     _asking(sess, ctx).said(text)

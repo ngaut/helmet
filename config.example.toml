@@ -3,7 +3,7 @@
 [server]
 host = "0.0.0.0"          # the helmet connects over the LAN
 port = 8765               # 8000 is the LLM, 8001 is ASR / TTS
-device_key = "change-me"  # replaced with a random string on first run; the helmet and simulator use the same key
+device_key = "change-me"  # replaced with a random string on first run; the terminal simulator uses it (badges pair and get their own)
 admin_from_lan = false    # admin page / API are localhost-only (they show conversations and can move the visor)
 
 [llm]                     # your existing OpenAI-compatible LLM server

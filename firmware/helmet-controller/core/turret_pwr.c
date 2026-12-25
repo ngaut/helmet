@@ -16,13 +16,27 @@ static bool since(uint32_t now, uint32_t t0, uint32_t ms) { return (uint32_t)(no
 
 static void battery(turret_pwr_t *t, uint32_t now, uint16_t mv)
 {
-    if (mv != 0 && mv < TURRET_PWR_LOW_MV) {
-        if (!t->weak_since) t->weak_since = now ? now : 1;
-        if (since(now, t->weak_since, TURRET_PWR_LOW_HOLD_MS)) t->weak = true;   /* not a servo's dip */
+    if (mv == 0) {                                     /* not measured: nothing to go by */
+        t->weak = t->weak_timing = t->strong_timing = false;
         return;
     }
-    t->weak_since = 0;
-    if (mv == 0 || mv >= TURRET_PWR_OK_MV) t->weak = false;                         /* in between: as it was */
+    if (mv < TURRET_PWR_LOW_MV) {
+        t->strong_timing = false;
+        if (!t->weak_timing) {
+            t->weak_timing = true;
+            t->weak_since = now;
+        }
+        if (since(now, t->weak_since, TURRET_PWR_LOW_HOLD_MS)) t->weak = true;      /* not a servo's dip */
+    } else if (mv >= TURRET_PWR_OK_MV) {
+        t->weak_timing = false;
+        if (!t->strong_timing) {
+            t->strong_timing = true;
+            t->strong_since = now;
+        }
+        if (since(now, t->strong_since, TURRET_PWR_OK_HOLD_MS)) t->weak = false;    /* not the charger being plugged in and out */
+    } else {                                            /* in between: as it was */
+        t->weak_timing = t->strong_timing = false;
+    }
 }
 
 void turret_pwr_tick(turret_pwr_t *t, uint32_t now, bool line_low, bool fault, uint16_t battery_mv, bool laser)
@@ -36,6 +50,7 @@ void turret_pwr_tick(turret_pwr_t *t, uint32_t now, bool line_low, bool fault, u
     bool seated = t->line_low && since(now, t->low_since, TURRET_PWR_PRESENT_MS);
     bool gone = !t->line_low && since(now, t->high_since, TURRET_PWR_ABSENT_MS);
 
+    turret_pwr_state_t was = t->state;
     switch (t->state) {
     case TURRET_PWR_ABSENT:
     case TURRET_PWR_SEATING:
@@ -54,6 +69,7 @@ void turret_pwr_tick(turret_pwr_t *t, uint32_t now, bool line_low, bool fault, u
             t->fault_at = now;
             t->state = t->tries >= TURRET_PWR_TRIES ? TURRET_PWR_LOCKED : TURRET_PWR_FAULT;
         } else if (t->weak) t->state = TURRET_PWR_LOW_BATTERY;
+        else if (since(now, t->on_since, TURRET_PWR_SETTLED_MS)) t->tries = 0;
         break;
     case TURRET_PWR_FAULT:
         if (gone) t->state = TURRET_PWR_ABSENT;
@@ -67,6 +83,8 @@ void turret_pwr_tick(turret_pwr_t *t, uint32_t now, bool line_low, bool fault, u
         else if (!t->weak) t->state = TURRET_PWR_ON;
         break;
     }
+
+    if (t->state == TURRET_PWR_ON && was != TURRET_PWR_ON) t->on_since = now;
 
     /* The laser enable: high only while on and asked for, back to sensing one tick in each slice. */
     bool drive = false;

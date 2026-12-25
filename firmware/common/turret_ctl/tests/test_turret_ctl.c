@@ -232,6 +232,23 @@ int main(void)
     turret_camera_used(&t, now);
     CHECK(turret_light(&t, now + 500) && !turret_light(&t, now + 1500), "light on for a moment after a picture");
 
+    /* A command to a stop goes to that stop, from either side. */
+    for (int side = -1; side <= 1; side += 2) {
+        for (int from = -1; from <= 1; from += 2) {
+            turret_event_t ev;
+            const char *e = NULL;
+            turret_init(&t, now);
+            turret_attach(&t, true, now, &ev);
+            turret_aim(&t, 1, (float)from * 20.0f, 0, now, &ev, &e);
+            run(&t, 3000, 0, 0, false);
+            CHECK(turret_aim(&t, 2, (float)side * TURRET_YAW_LIMIT, 0, now, &ev, &e), "aim at the %s stop accepted", side < 0 ? "left" : "right");
+            run(&t, 6000, 0, 0, false);
+            float y, p;
+            turret_pose(&t, &y, &p);
+            CHECK(fabsf(y - (float)side * TURRET_YAW_LIMIT) < 0.1f, "from %d to the stop at %d: there (%.2f)", from * 20, side * 170, (double)y);
+        }
+    }
+
     printf("%d/%d checks passed\n", checks - fails, checks);
     return fails != 0;
 }

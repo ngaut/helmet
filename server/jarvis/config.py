@@ -8,7 +8,7 @@ DEFAULTS = {
         "host": "0.0.0.0",          # the helmet connects over the LAN
         "port": 8765,
         "discovery_port": 8766,     # UDP: badges find Jarvis on the LAN (0 = off)
-        "device_key": "change-me",  # the shared key (simulator, mainboard); badges get their own
+        "device_key": "change-me",  # the shared key (the terminal simulator); badges get their own by pairing
         "devices_file": "devices.json",   # paired badges and their keys (private; relative to the repo)
         "log_dir": "logs",
         "scripts_dir": "badge_scripts",   # Lua for the badges: <dir>/<helmet>/<node>.lua (scripts.py; relative to the repo)

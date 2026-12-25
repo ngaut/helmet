@@ -6,6 +6,7 @@ game_dir defaults to a local copy of Cyber Orb (https://github.com/EnclaveGames/
 game behind https://orb.enclavegames.com/), which reads `deviceorientation` beta/gamma.
 Needs: pip install playwright, and Chrome (CHROME env var, default /usr/bin/google-chrome)."""
 import functools
+import json
 import http.server
 import math
 import os
@@ -23,8 +24,11 @@ EXT = ROOT / "extension"
 GAME = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/orb")
 PORT = 8899
 ORIGIN = f"http://127.0.0.1:{PORT}"
-FRAME_PORT, PORTAL_PORT = 8900, 8901                  # game iframe origin / embedding "portal" origin
+FRAME_PORT, PORTAL_PORT, OTHER_PORT = 8900, 8901, 8902   # game iframe origin / embedding "portal" / a portal not enabled
 PORTAL = f"http://127.0.0.1:{PORTAL_PORT}"
+OTHER = f"http://127.0.0.1:{OTHER_PORT}"
+VERSION = json.loads((EXT / "manifest.json").read_text())["version"]
+SHOTS = Path(tempfile.gettempdir()) / "extension_shots"
 FRAME_ORIGIN = f"http://localhost:{FRAME_PORT}"     # a different origin than the portal (like itch.zone vs itch.io)
 results = []
 
@@ -66,6 +70,8 @@ def main():
         f'<p>Some game portal</p><iframe src="{FRAME_ORIGIN}/index.html" width="340" height="500" '
         f'style="border:0"></iframe></body>')
     srv3 = serve(portal, PORTAL_PORT)
+    srv4 = serve(portal, OTHER_PORT)
+    SHOTS.mkdir(exist_ok=True)
     chrome = os.environ.get("CHROME", "/usr/bin/google-chrome")
     with sync_playwright() as pw, tempfile.TemporaryDirectory() as profile:
         ctx = pw.chromium.launch_persistent_context(
@@ -91,7 +97,7 @@ def main():
         page.reload()
         page.wait_for_function("window.__helmetMotion && window.Phaser && Phaser.GAMES && Phaser.GAMES[0]",
                                timeout=10000)
-        check("shim injected after enabling the site", page.evaluate("window.__helmetMotion.version") == "0.2.0")
+        check("shim injected after enabling the site", page.evaluate("window.__helmetMotion.version") == VERSION)
         check("panel shown", page.evaluate("!!document.querySelector('body > div') && "
                                             "!!document.querySelector('body > div').shadowRoot"))
 
@@ -152,7 +158,7 @@ def main():
         check("'upright' preset: level head = phone held up (beta 90)", abs(e["beta"] - 90) < 1, e)
         page.evaluate("__helmetMotion.settings.preset = 'flat'")
 
-        page.screenshot(path=str(ROOT / "tests" / "extension_cyber_orb.png"))
+        page.screenshot(path=str(SHOTS / "cyber_orb.png"))
 
         # ---- the same game embedded in a cross-origin iframe, as on itch.io
         print("cross-origin iframe")
@@ -198,11 +204,29 @@ def main():
         page.wait_for_timeout(300)
         check("nod key press reaches the game inside the iframe", frame.evaluate("__keys") == [" "],
               frame.evaluate("__keys"))
-        page.screenshot(path=str(ROOT / "tests" / "extension_iframe.png"))
+        page.screenshot(path=str(SHOTS / "iframe.png"))
+
+        # ---- the iframe's origin outside the enabled portal: the shim stays out of the way
+        page.goto(FRAME_ORIGIN + "/index.html")
+        page.wait_for_function("window.Phaser && Phaser.GAMES && Phaser.GAMES[0]", timeout=10000)
+        check("the iframe's origin opened as a page of its own: no shim, no panel",
+              page.evaluate("!window.__helmetMotion && !document.querySelector('body > div[style*=\"2147483647\"]')"))
+        page.goto(OTHER + "/portal.html")
+        page.wait_for_timeout(1000)
+        frame = next((f for f in page.frames if f.url.startswith(FRAME_ORIGIN)), None)
+        got = frame.evaluate("""() => new Promise(res => {
+            let n = 0;
+            addEventListener('deviceorientation', () => n++);
+            setTimeout(() => res({n, active: window.__helmetMotion ? __helmetMotion.active() : null,
+                                  orientation: typeof window.orientation}), 400);
+        })""")
+        check("the same iframe inside a site that is not enabled: no motion events",
+              got["n"] == 0 and not got["active"] and got["orientation"] == "undefined", got)
         ctx.close()
     srv.shutdown()
     srv2.shutdown()
     srv3.shutdown()
+    srv4.shutdown()
     print(f"\n{sum(results)}/{len(results)} passed")
     return all(results)
 

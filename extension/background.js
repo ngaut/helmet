@@ -7,9 +7,12 @@
 // than the site the user enabled. When a frame commits inside a tab whose top-level site is
 // enabled, its origin is remembered as belonging to that site: it is injected right away (this
 // load) and registered for document_start injection from then on. The top frame relays the head
-// pose down to such frames with postMessage (see inject.js).
+// pose down to such frames with postMessage (see inject.js). Content scripts match by the frame's
+// own origin, so such an origin is registered "frame only" (frame_only.js): opened as a page of
+// its own, or embedded in a site that is not enabled, the shim stays out of the way.
 
 const SCRIPT_ID = "helmet-motion";
+const FRAME_SCRIPT_ID = "helmet-motion-frames";
 // Enabled out of the box, so the first test needs no click: Cyber Orb, a tilt maze that reads deviceorientation.
 const DEFAULT_ORIGINS = ["https://orb.enclavegames.com"];
 
@@ -18,25 +21,28 @@ async function getState() {
   return { origins, frameOrigins };   // frameOrigins: { "<top origin>": ["<iframe origin>", ...] }
 }
 
-function allMatches({ origins, frameOrigins }) {
-  const set = new Set(origins);
-  for (const top of origins) for (const o of frameOrigins[top] || []) set.add(o);
-  return [...set].map((o) => `${o}/*`);
+// The iframe origins of enabled sites that are not enabled themselves.
+function frameOnlyOrigins({ origins, frameOrigins }) {
+  const set = new Set();
+  for (const top of origins) for (const o of frameOrigins[top] || []) if (!origins.includes(o)) set.add(o);
+  return [...set];
 }
 
 async function syncRegistration(state) {
-  const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [SCRIPT_ID] });
-  if (existing.length) await chrome.scripting.unregisterContentScripts({ ids: [SCRIPT_ID] });
-  const matches = allMatches(state);
-  if (!matches.length) return;
-  await chrome.scripting.registerContentScripts([{
-    id: SCRIPT_ID,
-    matches,
-    js: ["inject.js"],
-    runAt: "document_start",
-    world: "MAIN",
-    allFrames: true,
-  }]);
+  const ids = [SCRIPT_ID, FRAME_SCRIPT_ID];
+  const existing = await chrome.scripting.getRegisteredContentScripts({ ids });
+  if (existing.length) await chrome.scripting.unregisterContentScripts({ ids: existing.map((s) => s.id) });
+  const common = { runAt: "document_start", world: "MAIN", allFrames: true };
+  const scripts = [];
+  if (state.origins.length) {
+    scripts.push({ ...common, id: SCRIPT_ID, matches: state.origins.map((o) => `${o}/*`), js: ["inject.js"] });
+  }
+  const frames = frameOnlyOrigins(state);
+  if (frames.length) {
+    scripts.push({ ...common, id: FRAME_SCRIPT_ID, matches: frames.map((o) => `${o}/*`),
+                   js: ["frame_only.js", "inject.js"] });
+  }
+  if (scripts.length) await chrome.scripting.registerContentScripts(scripts);
 }
 
 const originOf = (url) => { try { return new URL(url).origin; } catch (e) { return null; } };
@@ -83,7 +89,8 @@ chrome.webNavigation.onCommitted.addListener(async ({ tabId, frameId, url }) => 
   }
   try {                                      // and right now, for this load
     await chrome.scripting.executeScript({
-      target: { tabId, frameIds: [frameId] }, files: ["inject.js"], world: "MAIN", injectImmediately: true,
+      target: { tabId, frameIds: [frameId] }, files: ["frame_only.js", "inject.js"], world: "MAIN",
+      injectImmediately: true,
     });
   } catch (e) { /* the frame may already be gone */ }
 });

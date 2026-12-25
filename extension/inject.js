@@ -6,9 +6,13 @@
 // Real (trusted) sensor events are swallowed so the browser's "no sensor" nulls never reach the game.
 // The top frame owns the helmet connection and the panel; it relays the head pose (and settings and
 // nod key presses) to every iframe, so games embedded in a cross-origin iframe work too.
+// An iframe does nothing until the page that embeds it relays a pose: the same origin embedded in
+// a site that is not enabled (or an advert's frame nobody drives) sees no events from here.
 (() => {
   "use strict";
   if (window.__helmetMotion) return;
+  const isTop = window.top === window;
+  if (isTop && window.__helmetMotionFrameOnly) return;   // known as a game's iframe only: not enabled as a site
 
   // ---- BLE motion service of the right-ear badge (see protocol/PROTOCOL.md)
   const SERVICE = "6a4e3e10-6b3a-4c1e-9a7e-0d1e5b7a4a01";
@@ -23,7 +27,7 @@
   const DEFAULTS = { preset: "flat", gain: 1.5, invertX: false, invertY: false, nodKey: "none",
                      shakeKey: "none", collapsed: false };
 
-  const isTop = window.top === window;
+  let active = isTop;                           // an iframe: once the embedding page drives it
   const cfg = Object.assign({}, DEFAULTS, isTop ? readSettings() : {});
   const head = { pitch: 0, roll: 0, yaw: 0 };   // degrees: + nod down, + right ear down, + turn right
   const state = { source: "test pad", connected: false, device: null, q0: null, lastQ: null,
@@ -40,7 +44,7 @@
 
   // ---- swallow real sensor events (on a Mac they only carry nulls)
   for (const type of ["deviceorientation", "devicemotion", "deviceorientationabsolute"]) {
-    window.addEventListener(type, (e) => { if (e.isTrusted) e.stopImmediatePropagation(); }, true);
+    window.addEventListener(type, (e) => { if (active && e.isTrusted) e.stopImmediatePropagation(); }, true);
   }
 
   // ---- landscape preset: report a rotated screen, as a phone held sideways would
@@ -48,10 +52,10 @@
   try {
     Object.defineProperty(ScreenOrientation.prototype, "angle", {
       configurable: true,
-      get() { return cfg.preset === "landscape" ? 90 : (realAngle ? realAngle.get.call(this) : 0); },
+      get() { return active && cfg.preset === "landscape" ? 90 : (realAngle ? realAngle.get.call(this) : 0); },
     });
     Object.defineProperty(window, "orientation", {
-      configurable: true, get() { return cfg.preset === "landscape" ? 90 : 0; },
+      configurable: true, get() { return !active ? undefined : cfg.preset === "landscape" ? 90 : 0; },
     });
   } catch (e) { /* not fatal */ }
 
@@ -73,6 +77,7 @@
   }
 
   function emit() {
+    if (!active) return;
     const now = performance.now();
     const a = phoneAngles();
     window.dispatchEvent(new DeviceOrientationEvent("deviceorientation",
@@ -110,6 +115,7 @@
     window.addEventListener("message", (e) => {
       const d = e.data;
       if (e.source !== window.parent || !d || d[MSG] !== 1) return;
+      active = true;
       if (d.head) Object.assign(head, d.head);
       if (d.cfg) Object.assign(cfg, d.cfg);
       if (d.key) pressKey(d.key);
@@ -242,13 +248,15 @@
               <label><input id="iy" type="checkbox"> invert U/D</label></div>
             <div class="row">Nod presses <select id="nod"><option value="none">nothing</option>
               <option value=" ">Space</option><option value="Enter">Enter</option><option value="ArrowUp">↑</option></select></div>
+            <div class="row">Shake presses <select id="shake"><option value="none">nothing</option>
+              <option value=" ">Space</option><option value="Enter">Enter</option><option value="Escape">Esc</option></select></div>
             <div class="pad" id="pad" title="Test pad: drag to tilt (shift-drag turns). Release = level."><div class="dot" id="dot"></div></div>
             <div class="v" id="ang"></div>
             <div class="s" id="status">Test pad active. Connect the helmet to use head tracking.</div>
           </div>
         </div>`;
       document.body.appendChild(host);
-      for (const id of ["connect", "center", "preset", "gain", "gainv", "ix", "iy", "nod", "pad", "dot", "ang",
+      for (const id of ["connect", "center", "preset", "gain", "gainv", "ix", "iy", "nod", "shake", "pad", "dot", "ang",
                         "status", "src"]) els[id] = root.getElementById(id);
       const panel = root.querySelector(".p");
       panel.classList.toggle("c", cfg.collapsed);
@@ -268,6 +276,8 @@
       els.iy.onchange = () => { cfg.invertY = els.iy.checked; saveSettings(); };
       els.nod.value = cfg.nodKey;
       els.nod.onchange = () => { cfg.nodKey = els.nod.value; saveSettings(); };
+      els.shake.value = cfg.shakeKey;
+      els.shake.onchange = () => { cfg.shakeKey = els.shake.value; saveSettings(); };
       // test pad: drag = tilt the head (±45°), shift-drag = turn; release = back to level
       const pad = els.pad;
       const move = (e) => {
@@ -299,7 +309,8 @@
 
   // ---- small API for tests and debugging (window.__helmetMotion)
   window.__helmetMotion = {
-    version: "0.2.0",
+    version: "0.2.1",
+    active: () => active,
     settings: cfg,
     setHead(p) { Object.assign(head, p); },
     head: () => ({ ...head }),

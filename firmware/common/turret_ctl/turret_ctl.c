@@ -124,7 +124,9 @@ bool turret_aim(turret_t *t, uint32_t tag, float yaw, float pitch, uint32_t now,
     }
     fail(t, replaced, "replaced by a newer turret command");
     t->target_known = false;
-    set_goal(t, quant(yaw, t->yaw.step), quant(pitch, t->pitch.step));
+    /* (rounding to a servo step must not carry a goal at a stop past it: set_goal would take that
+       for "behind" and could send it to the other stop) */
+    set_goal(t, clampf(quant(yaw, t->yaw.step), -TURRET_YAW_LIMIT, TURRET_YAW_LIMIT), quant(pitch, t->pitch.step));
     t->mode = TURRET_MOVING;
     t->busy = true;
     t->tag = tag;

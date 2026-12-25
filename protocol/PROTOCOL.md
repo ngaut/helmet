@@ -39,7 +39,7 @@ WebSocket: `ws://<Mac address>:8765/helmet`. Defined in `server/jarvis/protocol.
    ```
 
    - `device` is the id from pairing, or `shared` for clients using `server.device_key` from
-     `config.toml` (the simulator, the mainboard). `cnonce` is 16 fresh random bytes, in hex.
+     `config.toml` (the terminal simulator). `cnonce` is 16 fresh random bytes, in hex.
    - `caps` lists what this helmet has right now. Jarvis only sees the matching tools (turret tools need `turret`).
    - After a reconnect with the same `node`, Jarvis still remembers the conversation.
    - The nodes of one helmet (the left badge, the turret) are one helmet to Jarvis: their caps
@@ -102,7 +102,7 @@ The server sends `cmd`; the helmet executes it and answers `ack`. With no ack wi
 | --- | --- | --- |
 | `visor_set` | `visor` | `open`: true = open fully, false = close (the visor has no positions in between) |
 | `badge_face` | `face` | `mood`: neutral, happy, sad, angry, surprised, sleepy, thinking, love |
-| `turret_aim` | `turret` | `yaw` −180–180 (+ right), `pitch` −35–60 (+ up); laser stays off |
+| `turret_aim` | `turret` | `yaw` −170–170 (+ right), `pitch` −35–60 (+ up); laser stays off |
 | `turret_home` | `turret` | — |
 | `camera_snap` | `camera` | — (not an LLM tool: Jarvis sends it to take one picture, see below) |
 | `status_get` | — | Handled by the server: reads `state` |
@@ -233,7 +233,8 @@ one its controllers use. It accepts only controllers whose Wi-Fi STA MAC is in i
 | --- | --- |
 | 1 QUERY | ask for the state |
 | 2 SET_POSITION | `position` 0 = closed (A), 1 = open (B) |
-| 3 SET_SPEED / 4 SET_ANGLE / 6 SET_LIGHT | speed 10–50 µs per 10 ms, B angle, light 1 off / 2 on (the badge does not send these) |
+| 3 SET_SPEED | speed 10–50 µs per 10 ms (5–50 with `firmware/visor-receiver`'s patch and on the helmet controller); the badge sends it before a move when the direction's speed differs |
+| 4 SET_ANGLE / 6 SET_LIGHT | B angle, light 1 off / 2 on (the badge does not send these) |
 | 5 STATE | the reply: target `position`, `moving`, `speed`, B angle and its limit, `light` |
 
 - A command runs once: when its session is new or its sequence is higher than the last one run.
@@ -241,6 +242,20 @@ one its controllers use. It accepts only controllers whose Wi-Fi STA MAC is in i
 - `channel` must equal the receiver's current channel, or it drops the packet.
 - The badge resends a command every 180 ms until the matching STATE (at most 5.5 s, the receiver
   may be scanning), and queries every 0.5 s otherwise, which keeps the receiver on its channel.
+- The helmet controller (`firmware/helmet-controller`, ESP32-C5) answers the same packets in the
+  receiver's place. It obeys the left badge's MAC only, reads the servos back (`moving` is the
+  real motion; a blocked close reopens, a blocked open stops) and starts no move under 3.4 V.
+
+# Helmet radio: the left badge's broadcasts (ESP-NOW)
+
+On the badge's Wi-Fi channel, to the broadcast address, little-endian. No encryption or
+authentication: a listener must not let them do more than hold still or steady its aim.
+
+| Packet | Bytes | When | For |
+| --- | --- | --- | --- |
+| Visor status `HVS1` (`jv_visor_status.h`) | 14: magic, boot u32, sequence u32, flags u8 (1 online, 2 open, 4 moving), hold u8 (10 ms units) | on a change, every 100 ms while moving, every second otherwise | the turret holds its servos while the visor may be moving (the two together would pass the battery's 3 A) |
+| Head pose `HHP1` (`jv_head_pose.h`) | 16: magic, sequence u32, yaw, pitch i16 (0.01°), yaw rate, pitch rate i16 (0.1°/s) | every 20 ms | the turret's tracking feed-forward (run forward at most 60 ms; stale after 250 ms) |
+| Side lighting (`firmware/common/helmet_light`) | 16: the Sugarat Reactor's lighting frame | every 50 ms while changing, 500 ms otherwise | the right badge's side art |
 
 # Right-ear badge BLE motion service (for the "Helmet Motion" browser extension)
 

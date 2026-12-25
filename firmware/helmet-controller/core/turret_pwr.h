@@ -14,10 +14,13 @@
  *   - Plugged in: low for TURRET_PWR_PRESENT_MS (the pins settle as the magnets pull it home), then
  *     the switch turns on. Off the mount: high for TURRET_PWR_ABSENT_MS and the switch turns off.
  *   - Fault (the switch reports over-current, e.g. sweat or a short across the contacts): off at
- *     once, on again after TURRET_PWR_RETRY_MS, at most TURRET_PWR_TRIES times; then it stays off
- *     until the turret is taken off and put back.
+ *     once, on again after TURRET_PWR_RETRY_MS, at most TURRET_PWR_TRIES times in a row; then it
+ *     stays off until the turret is taken off and put back. TURRET_PWR_SETTLED_MS on without a
+ *     fault and the count starts over.
  *   - Battery: below TURRET_PWR_LOW_MV for TURRET_PWR_LOW_HOLD_MS the turret is switched off (the
- *     rest of the cell is the visor's: it stops at 3.4 V); on again at TURRET_PWR_OK_MV.
+ *     rest of the cell is the visor's: it stops at 3.4 V). A cell recovers some 0.1 V once the
+ *     load is gone, so it comes back on only at TURRET_PWR_OK_MV held for TURRET_PWR_OK_HOLD_MS,
+ *     which an unloaded weak cell does not reach: in practice after charging.
  *   - Laser: the same pin, driven high, is the helmet's half of the laser's two enables. It is
  *     only high while the turret is on and the caller asks for it, and it drops back to sensing for
  *     one tick every TURRET_PWR_LASER_SLICE_MS, so a turret pulled off with the laser allowed is
@@ -40,9 +43,11 @@ enum {
     TURRET_PWR_ABSENT_MS = 30,
     TURRET_PWR_RETRY_MS = 2000,
     TURRET_PWR_TRIES = 3,
+    TURRET_PWR_SETTLED_MS = 10000,
     TURRET_PWR_LOW_MV = 3500,
-    TURRET_PWR_OK_MV = 3600,
+    TURRET_PWR_OK_MV = 3800,
     TURRET_PWR_LOW_HOLD_MS = 1000,
+    TURRET_PWR_OK_HOLD_MS = 2000,
     TURRET_PWR_LASER_SLICE_MS = 1000,
 };
 
@@ -59,8 +64,8 @@ typedef struct {
     turret_pwr_state_t state;
     bool sensing;           /* the pin is an input now (else driven high: the laser enable) */
     bool line_low;          /* the last valid reading */
-    uint32_t low_since, high_since, fault_at, slice_at, weak_since;
-    bool weak;
+    uint32_t low_since, high_since, fault_at, slice_at, weak_since, strong_since, on_since;
+    bool weak, weak_timing, strong_timing;
     uint8_t tries;
     unsigned trips;         /* faults seen, for the log */
     uint32_t last;

@@ -2,7 +2,7 @@
 
 Keys: every badge gets its own random key when it is paired; they are kept in devices.json (beside
 config.toml, private) and can be revoked one by one. The `server.device_key` from config.toml is
-the shared key, for the simulator and the helmet mainboard, used as device "shared".
+the shared key, for the terminal simulator (sim/helmet_sim.py), used as device "shared".
 
 Handshake (both sides prove they know the key; nothing on the wire lets anyone else connect):
     client  hello      {..., "device": "<id>", "cnonce": "<32 hex>"}

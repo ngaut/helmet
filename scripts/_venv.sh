@@ -30,6 +30,6 @@ ensure_config() {
   if [ ! -f config.toml ]; then
     local key; key=$(.venv/bin/python -c 'import secrets; print(secrets.token_urlsafe(12))')
     sed "s/device_key = \"change-me\"/device_key = \"$key\"/" config.example.toml > config.toml
-    echo "Created config.toml, device key: $key (put the same key in the helmet firmware)"
+    echo "Created config.toml with a random device key (the terminal simulator reads it; badges pair on the admin page)"
   fi
 }

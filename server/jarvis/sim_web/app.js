@@ -338,7 +338,10 @@ $('tAttached').addEventListener('change', (e) => {
   log(`T turret ${sim.turretAttached ? 'put on the mount' : 'came off (magnetic mount)'}`);
 });
 // Follows the controller's switch: on boots the turret, off cuts it; settling changes nothing.
+// (What is asked for is kept apart from turret.powered: booting takes a moment, and a turret
+// pulled off meanwhile must still be switched off after it.)
 let turretPowering = Promise.resolve();
+let turretWanted = true;                       // it booted with the page
 function followTurretPower(now) {
   const s = badges.turretPower();
   if (s === sim.turretPower) return;
@@ -346,7 +349,8 @@ function followTurretPower(now) {
   $('tPower').textContent = s;
   if (s === 'seating') return;
   const on = s === 'on';
-  if (on === turret.powered) return;
+  if (on === turretWanted) return;
+  turretWanted = on;
   log(`T turret 5 V ${on ? 'on: it boots' : `off (${s})`}`);
   turretPowering = turretPowering.then(() => turret.power(on, now));
 }

@@ -106,5 +106,4 @@ left & P1=$!
 build right ear-motion stub_right right_badge.c "$OUT/right.wasm" "$FW/common/motion/motion_fusion.c" "$FW/common/motion/motion_gesture.c" & P2=$!
 turret & P3=$!
 wait $P1 && wait $P2 && wait $P3
-rm -f "$OUT/mainboard.wasm"
 ls -la "$OUT"/left.wasm "$OUT"/right.wasm "$OUT"/turret.wasm

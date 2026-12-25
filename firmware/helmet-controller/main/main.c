@@ -5,7 +5,8 @@
  * logic is in core/visor_ctl.c and core/turret_pwr.c (host tests: tests/run.sh); this file is the
  * radio, the bus, the pins, the ADC and NVS.
  *
- * Pins and servo positions: menuconfig, "Helmet controller" (defaults: the XIAO ESP32-C5). The badge's MAC is private: build.sh writes it in from local/hardware.json.
+ * Pins and servo positions: menuconfig, "Helmet controller" (defaults: the XIAO ESP32-C5). The
+ * badge's MAC is private: build.sh <MAC> writes it into this build's sdkconfig (not in git).
  * SPDX-License-Identifier: Apache-2.0
  */
 #include <stdio.h>

@@ -33,6 +33,17 @@ Pins and the servos' closed / open positions are in `idf.py menuconfig`, "Helmet
 pin defaults are the XIAO's (below). Set each servo's closed and open position by hand once (the
 visor opens 46°, which is 271° of servo travel through the 5.89 gearing).
 
+## Taking over from the visor receiver
+
+The left badge sends its visor packets to one MAC, written into its image when it is flashed
+(`local/hardware.json`, `"visor_receiver"`). So the swap is:
+
+1. Build and flash the controller with the left badge's MAC (above). Its log prints its own:
+   `helmet controller, STA MAC aa:bb:...`.
+2. Put that MAC in `local/hardware.json` as `"visor_receiver"` (private, not in git) and flash
+   the left badge again: `8-badge-flash.command`, left ear. Only the app is written.
+3. Unplug the ESP32-C3 receiver. The badge's firmware and the protocol are the same.
+
 ## The board
 
 **Seeed Studio XIAO ESP32-C5** (21 × 17.8 mm; ESP32-C5HR8, 8 MB flash, 8 MB PSRAM; U.FL antenna,
@@ -88,15 +99,20 @@ middle pin, so sweat or a coin across the contacts meets ground before it reache
   of 1 MΩ still reads 3 V).
 - **What the controller does** (`core/turret_pwr.c`, every 10 ms): low for 200 ms (the magnets have
   pulled it home) → EN on. High for 30 ms → EN off. FAULT → off, on again after 2 s, three tries in
-  all, then off until the turret is taken off and put back. The battery under 3.5 V for a second →
-  off until 3.6 V: the visor gets the last of the cell (it stops at 3.4 V).
+  a row, then off until the turret is taken off and put back (10 s on without a fault starts the
+  count over). The battery under 3.5 V for a second → off: the visor gets the last of the cell (it
+  stops at 3.4 V). A cell recovers about 0.1 V once the turret's load is gone, so it comes back on
+  only at 3.8 V held for 2 s, in practice after charging; otherwise it would switch on and off.
 - **The laser enable**: D9 driven high (3.0 V at the turret through the 1 kΩ / 10 kΩ) while the
   turret is on and a laser is allowed, back to an input for one tick every second to see the turret
   is still there; the turret's laser gate holds through that 10 ms with an RC (≥ 30 ms). No laser is
   built yet and nothing allows it: D9 only senses.
 - **Current**: the turret is limited to 1.5 A. Both visor servos stalled draw about 2 A; the turret
   holds its servos still while the visor moves (the left badge's visor status), so the boost
-  board's 3 A covers the two.
+  board's 3 A covers the two. Both turret servos stalled at once, with the camera running, would
+  pass 1.5 A: the switch then cuts the turret and it boots again 2 s later (the hub's clutch
+  slips at 0.3 N·m, below the yaw servo's stall, so this takes a jammed pitch as well). To be
+  measured on the bench.
 - **Wire**: 22 AWG for 5 V and ground, 28 AWG for pin 3, 260 mm from the contact block in the crown
   window, along the inside of the shell beside the turret well, to the pod's floor opening
   (`cad/check_hardware.py` checks the block and the route).

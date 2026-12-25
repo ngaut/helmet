@@ -51,9 +51,11 @@ node that carries out a command checks it again (interlocks, limits).
 
 - **Left ear** (`firmware/ear-voice/`): joins the home Wi-Fi, finds Jarvis by UDP broadcast (port
   8766), pairs once (approve the six-digit code on the admin page), then hold the screen to talk.
-  It drives the visor's ESP32-C3 receiver over ESP-NOW and broadcasts the visor state for the
-  turret's interlock. The receiver must know the badge's MAC (`7-badge-inspect` says whether it
-  does; otherwise `firmware/visor-receiver`). `firmware/ear-voice/README.md`.
+  It commands the visor over ESP-NOW and broadcasts the visor state and the head pose for the
+  turret. Today the visor's servos hang on an ESP32-C3 receiver, which must know the badge's MAC
+  (`7-badge-inspect` says whether it does; otherwise `firmware/visor-receiver`); the helmet
+  controller (`firmware/helmet-controller`, ESP32-C5: visor with read-back, battery, the turret's
+  power) takes over from it with the same protocol. `firmware/ear-voice/README.md`.
 - **Right ear** (`firmware/ear-motion/`): head tracking (IMU fusion, nod / shake) over BLE for the
   motion games, and the side lighting. `firmware/ear-motion/README.md`.
 - **Screen**: the left badge runs one sandboxed Lua 5.4 program on its own home screen
@@ -131,7 +133,7 @@ and `instruct` (the speaking style, 1.7B models only). Jarvis answers in the wea
 ## Web simulator
 
 `19-web-simulator.command` opens http://127.0.0.1:8765/sim/: both ear badges running their
-firmware (WebAssembly), the visor receiver, the crown turret with its camera, the 3D helmet from
+firmware (WebAssembly), the helmet controller, the crown turret with its camera, the 3D helmet from
 the CAD and the room the camera sees, talking to this Jarvis. `sim/web/README.md`.
 
 ## Tests (no models needed)

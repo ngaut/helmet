@@ -307,6 +307,13 @@ async def main():
               tpw == ["absent", False] and node("turret") is None and not ({"turret", "camera"} & hv.caps), (tpw, hv.caps))
         r = await hv.call("camera_snap", {})
         check("no picture without the turret", not r.get("ok"), r)
+        # put on and pulled off again the moment its power comes on (it is still booting): it ends up off
+        await page.evaluate("document.getElementById('tAttached').click()")
+        await page.wait_for_function("window.__sim.turretPower === 'on'", timeout=5000)
+        await page.evaluate("document.getElementById('tAttached').click()")
+        await asyncio.sleep(1.5)
+        tpw = await page.evaluate("[window.__sim.turretPower, window.__probeTurret.powered]")
+        check("pulled off while it boots: off, not left running", tpw == ["absent", False] and node("turret") is None, tpw)
         await page.evaluate("document.getElementById('tAttached').click()")
         for _ in range(100):
             if {"turret", "camera"} <= hv.caps:

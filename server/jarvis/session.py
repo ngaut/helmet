@@ -24,9 +24,9 @@ class Session:
     def __init__(self, ws: web.WebSocketResponse, hello: dict):
         self.id = next(_ids)
         self.ws = ws
-        self.node = str(hello.get("node") or "helmet")
+        self.node = str(hello.get("node") or "helmet")[:40]
         self.helmet = "main"        # set from the device key after the handshake (gateway.py)
-        self.fw = str(hello.get("fw") or "?")
+        self.fw = str(hello.get("fw") or "?")[:40]
         self.caps = _caps(hello.get("caps"))
         self.state = {}
         self.phase = "idle"
